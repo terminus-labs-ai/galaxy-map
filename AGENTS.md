@@ -1,0 +1,33 @@
+# Galaxy Map engineering instructions
+
+The canonical product spec and Beads tracker live in /data/obsidian. This code
+repo is /home/shepard/git/galaxy-map and is not auto-synced. Preserve user changes;
+feature builds use separate worktrees. No runtime product acceptance is implied
+by the repository setup.
+
+## Commands
+
+Install: python3 -m venv .venv && .venv/bin/python -m pip install -e .
+Full suite: .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
+Unit layer (once authored): .venv/bin/python -m unittest discover -s tests/unit -p 'test_*.py' -v
+E2E layer (once authored): .venv/bin/python -m unittest discover -s tests/e2e -p 'test_*.py' -v
+Do not treat zero discovered tests as a passing feature validation layer.
+
+## Mandates
+
+- Native tmux terminals provide interaction and persistence; no terminal emulator.
+- Beads selection is read-only and explicitly rooted; no ancestor/global fallback.
+- No automatic task turn, prompt answers, native permission changes or task closure.
+- Preserve unrelated processes, tmux sessions, workspace files and native histories.
+- One controller per root and one managed terminal per root/work identity.
+- No deferred event daemon, notification store, plugin framework or recovery system.
+- Keep tracker/process/tmux boundaries testable; prefer plain functions and cohesive
+  modules over abstractions for hypothetical future features.
+
+## Test ownership
+
+A owns tests/unit; E owns tests/e2e. Repository readiness tests are separately
+owned setup infrastructure. Production role C cannot modify tests or fixtures.
+Assign any new shared helper/configuration owner in the feature task contract.
+All tmux tests use private sockets and deterministic process substitutes; clean
+up only those fixture servers. The real harness/SSH check needs no paid model turn.
