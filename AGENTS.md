@@ -26,8 +26,11 @@ Do not treat zero discovered tests as a passing feature validation layer.
 
 ## Test ownership
 
-A owns tests/unit; E owns tests/e2e. Repository readiness tests are separately
-owned setup infrastructure. Production role C cannot modify tests or fixtures.
+On code/journey profiles A owns the declared unit paths and E owns declared
+E2E paths; C cannot modify those artifacts. On a direct profile C owns only the
+production and test paths named in the bead contract; every other test stays
+frozen. The existing tests/test_environment.py is readiness infrastructure and
+must not be edited by feature C. G accepts direct builds independently.
 Assign any new shared helper/configuration owner in the feature task contract.
 All tmux tests use private sockets and deterministic process substitutes; clean
 up only those fixture servers. The real harness/SSH check needs no paid model turn.
