@@ -1,1 +1,1 @@
-"""Galaxy Map cockpit package. Runtime implementation is pending."""
+"""Selected-work native tmux cockpit."""
