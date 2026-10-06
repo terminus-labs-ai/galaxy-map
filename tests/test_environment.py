@@ -44,7 +44,8 @@ class EnvironmentReadiness(unittest.TestCase):
                         break
                     time.sleep(0.05)
                 self.assertEqual(dead, "1", "fixture process did not exit")
-                output = tmux("capture-pane", "-p", "-t", "fixture:0.0").stdout
+                # The exit banner can move retained output into pane history.
+                output = tmux("capture-pane", "-p", "-S", "-", "-t", "fixture:0.0").stdout
                 self.assertIn("GMAP_READINESS_OUTPUT", output)
             finally:
                 tmux("kill-server", check=False)
