@@ -6,6 +6,7 @@ import subprocess
 import termios
 import threading
 import time
+from unittest.mock import patch
 import warnings
 from fixtures import Fixture
 from gmap import sessions, sidebar
@@ -168,3 +169,56 @@ class SidebarTerminal(Fixture):
         self.assertEqual(len(sessions.tmux("list-sessions").splitlines()), 4)
         os.write(fd, b"q")
         self.assertEqual(self.wait_exit(pid), 0)
+
+    def clients(self):
+        rows = sessions.tmux("list-clients", "-F", "#{session_name}").splitlines()
+        return rows.count(self.frontend)
+
+    def test_racing_reattach_attaches_at_most_one_client(self):
+        self.cli("start", "work-a", "--harness", "claude")
+        work = self.until(lambda: self.alive("work-a"), "work-a start")
+        pid, fd, _ = self.frontend_pty()
+        self.until(lambda: len(self.panes()) == 2 and "work-b" in self.screen(), "sidebar")
+        layout = [pane[0] for pane in self.panes()]
+        os.write(fd, b"\x02d")  # Native detach leaves a detached sidebar.
+        self.assertEqual(self.wait_exit(pid), 0)
+        self.assertEqual(self.clients(), 0)
+        real = subprocess.run
+
+        def kept():
+            self.assertEqual([pane[0] for pane in self.panes()], layout)
+            self.assertEqual(self.alive("work-a"), work)
+            self.assertIn("unrelated", sessions.tmux("list-sessions", "-F", "#{session_name}"))
+
+        # Both observe detached: the rival runs entirely inside this invocation's window.
+        def observe_then_rival(args, **kwargs):
+            result = real(args, **kwargs)
+            if "list-sessions" in args:
+                self.assertIn(self.frontend + "\t0", result.stdout)
+                rival, _, output = self.frontend_pty()
+                self.assertEqual(self.wait_exit(rival), 1)
+                self.until(lambda: b"gmap: controller:" in output, "rival rejection")
+            return result
+        with patch("gmap.sidebar.subprocess.run", observe_then_rival), \
+                patch("gmap.sessions.attach") as attach:
+            sidebar.open_frontend(self.root)
+        attach.assert_called_once_with("=" + self.frontend)
+        self.assertEqual(self.clients(), 0)
+        kept()
+
+        # A real client attached; a stale detached observation must still be rejected.
+        pid, _, _ = self.frontend_pty()
+        self.until(lambda: self.clients() == 1, "first client attached")
+
+        def stale(args, **kwargs):
+            result = real(args, **kwargs)
+            if "list-sessions" in args:
+                result.stdout = result.stdout.replace(self.frontend + "\t1", self.frontend + "\t0")
+            return result
+        with patch("gmap.sidebar.subprocess.run", stale), \
+                patch("gmap.sessions.attach") as attach:
+            with self.assertRaisesRegex(ValueError, "^controller: "):
+                sidebar.open_frontend(self.root)
+        attach.assert_not_called()
+        self.assertEqual(self.clients(), 1)
+        kept()

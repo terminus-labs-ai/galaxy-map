@@ -29,22 +29,29 @@ def tmux(*args):
 
 
 @contextmanager
-def controller(root):
+def lock(root, name, busy):
+    """Hold a root-scoped transient flock; yield its fd. Busy raises ValueError(busy)."""
     directory = Path(tempfile.gettempdir()) / f"gmap-{os.getuid()}"
     directory.mkdir(mode=0o700, exist_ok=True)
     info = directory.lstat()
     if directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("controller: unsafe lock directory")
-    fd = os.open(directory / identity(root, "controller"),
+    fd = os.open(directory / identity(root, name),
                  os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise ValueError("controller: another start or sidebar owns this root") from exc
-        yield
+            raise ValueError(busy) from exc
+        yield fd
     finally:
         os.close(fd)
+
+
+@contextmanager
+def controller(root):
+    with lock(root, "controller", "controller: another start or sidebar owns this root"):
+        yield
 
 
 def inspect(root, work_id):

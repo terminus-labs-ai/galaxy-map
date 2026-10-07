@@ -20,26 +20,30 @@ def frontend_name(root):
 def open_frontend(root):
     """Attach the root's single sidebar session, creating it when absent."""
     name = frontend_name(root)
-    listed = subprocess.run(sessions.command("list-sessions", "-F",
-                                             "#{session_name}\t#{session_attached}"),
-                            capture_output=True, text=True, timeout=10).stdout
-    attached = dict(row.split("\t") for row in listed.splitlines() if "\t" in row).get(name)
-    if attached not in (None, "0"):
-        raise ValueError("controller: another gmap sidebar is open for this root")
-    if attached is None:
-        with sessions.controller(root):
-            pass  # Reject while a start or sidebar holds the root controller.
-        size = shutil.get_terminal_size()
-        env = ["-e", "PATH=" + os.environ.get("PATH", "")]
-        if os.environ.get("GMAP_TMUX_SOCKET"):
-            env += ["-e", "GMAP_TMUX_SOCKET=" + os.environ["GMAP_TMUX_SOCKET"]]
-        sessions.tmux("new-session", "-d", "-s", name, "-c", str(root), "-x", str(size.columns),
-                      "-y", str(size.lines), *env, sys.executable, "-m", "gmap.sidebar")
-        # Session-scoped options only; user key bindings stay untouched.
-        sessions.tmux("set-option", "-t", name, "mouse", "on")
-        if os.environ.get("TMUX"):
-            sessions.tmux("set-option", "-t", name, "detach-on-destroy", "off")
-    sessions.attach("=" + name)
+    busy = "controller: another gmap sidebar is open for this root"
+    with sessions.lock(root, "\0sidebar", busy) as fd:
+        listed = subprocess.run(sessions.command("list-sessions", "-F",
+                                                 "#{session_name}\t#{session_attached}"),
+                                capture_output=True, text=True, timeout=10).stdout
+        attached = dict(row.split("\t") for row in listed.splitlines() if "\t" in row).get(name)
+        if attached not in (None, "0"):
+            raise ValueError(busy)
+        if attached is None:
+            with sessions.controller(root):
+                pass  # Reject while a start or sidebar holds the root controller.
+            size = shutil.get_terminal_size()
+            env = ["-e", "PATH=" + os.environ.get("PATH", "")]
+            if os.environ.get("GMAP_TMUX_SOCKET"):
+                env += ["-e", "GMAP_TMUX_SOCKET=" + os.environ["GMAP_TMUX_SOCKET"]]
+            sessions.tmux("new-session", "-d", "-s", name, "-c", str(root), "-x", str(size.columns),
+                          "-y", str(size.lines), *env, sys.executable, "-m", "gmap.sidebar")
+            # Session-scoped options only; user key bindings stay untouched.
+            sessions.tmux("set-option", "-t", name, "mouse", "on")
+            if os.environ.get("TMUX"):
+                sessions.tmux("set-option", "-t", name, "detach-on-destroy", "off")
+        # The exec'd tmux client inherits the lock and holds it while attached.
+        os.set_inheritable(fd, True)
+        sessions.attach("=" + name)
 
 
 def nested(*args):
