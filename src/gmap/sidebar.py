@@ -41,9 +41,19 @@ def open_frontend(root):
             sessions.tmux("set-option", "-t", name, "mouse", "on")
             if os.environ.get("TMUX"):
                 sessions.tmux("set-option", "-t", name, "detach-on-destroy", "off")
+        select_sidebar(name)
         # The exec'd tmux client inherits the lock and holds it while attached.
         os.set_inheritable(fd, True)
         sessions.attach("=" + name)
+
+
+def select_sidebar(name):
+    """Make current the frontend window whose pane runs gmap.sidebar; leave the session unchanged when no single window does."""
+    rows = sessions.tmux("list-panes", "-s", "-t", "=" + name, "-F",
+                         "#{window_id}\t#{pane_start_command}").splitlines()
+    windows = {row.split("\t")[0] for row in rows if "gmap.sidebar" in row}
+    if len(windows) == 1:
+        sessions.tmux("select-window", "-t", windows.pop())
 
 
 def nested(*args):

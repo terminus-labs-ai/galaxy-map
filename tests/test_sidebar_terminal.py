@@ -222,3 +222,34 @@ class SidebarTerminal(Fixture):
         attach.assert_not_called()
         self.assertEqual(self.clients(), 1)
         kept()
+
+    def test_reattach_selects_sidebar_window_over_extra_window(self):
+        pid, fd, _ = self.frontend_pty()
+        self.until(lambda: len(self.panes()) == 2 and "work-b" in self.screen(), "sidebar")
+        os.write(fd, b"\x02d")  # Native detach leaves a detached sidebar.
+        self.assertEqual(self.wait_exit(pid), 0)
+        # An extra window (as from C-b c) becomes current while detached.
+        extra = sessions.tmux("new-window", "-P", "-F", "#{window_id}", "-t",
+                              "=" + self.frontend + ":", "sleep", "600")
+
+        def windows(target):
+            return sessions.tmux("list-windows", "-t", target, "-F",
+                                 "#{window_id} #{window_name}").splitlines()
+        before = windows("=" + self.frontend)
+        bindings = sessions.tmux("list-keys")
+        self.assertEqual(len(before), 2)
+        self.assertEqual(len(self.panes()), 1)
+        pid, fd, _ = self.frontend_pty()
+        self.until(lambda: len(self.panes()) == 2 and "work-b" in self.screen(), "reattach")
+        self.assertEqual(windows("=" + self.frontend), before)
+        self.assertEqual(sessions.tmux("list-panes", "-t", extra, "-F",
+                                       "#{pane_current_command}"), "sleep")
+        self.assertEqual(sessions.tmux("list-keys"), bindings)
+        os.write(fd, b"\x02d")  # q would leave the client on the extra window.
+        self.assertEqual(self.wait_exit(pid), 0)
+
+        # Without a gmap.sidebar pane the session is left as it was.
+        sessions.tmux("new-session", "-d", "-s", "plain", "sleep", "60")
+        before = windows("=plain")
+        sidebar.select_sidebar("plain")
+        self.assertEqual(windows("=plain"), before)
