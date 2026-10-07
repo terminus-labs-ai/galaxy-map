@@ -41,7 +41,7 @@ def controller(root):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise ValueError("controller: another start owns this root") from exc
+            raise ValueError("controller: another start or sidebar owns this root") from exc
         yield
     finally:
         os.close(fd)
@@ -97,40 +97,49 @@ def inspect(root, work_id):
 
 def start(root, record, folder, harness):
     with controller(root):
-        existing = inspect(root, record["id"])
-        if existing:
-            if existing["state"] == "Unknown":
-                raise ValueError("tmux: uncertain launch; inspect owned pane before retry")
-            return existing
-        if record["status"] == "closed":
-            raise ValueError("launch: closed record")
-        if folder is None:
-            raise ValueError("launch: Unfiled record")
-        cwd = workspace(root, folder["path"])
-        native = shutil.which(harness) if harness in ("claude", "codex") else None
-        if not native:
-            raise ValueError("launch: native harness unavailable")
-        name = identity(root, record["id"])
-        # Reserve before launching. Failure leaves evidence; never blindly retry.
-        pane = tmux("new-session", "-d", "-s", name, "-c", str(cwd),
-                    "-P", "-F", "#{pane_id}", "sleep", "86400")
-        for key, value in dict(root=json.dumps(str(root)), work=json.dumps(record["id"]),
-                               harness=harness, workspace=json.dumps(str(cwd)), ready="unknown").items():
-            tmux("set-option", "-p", "-t", pane, "@gmap-" + key, value)
-        tmux("set-option", "-w", "-t", pane, "remain-on-exit", "on")
-        tmux("respawn-pane", "-k", "-t", pane, "-c", str(cwd), "/usr/bin/env", native)
-        tmux("set-option", "-p", "-t", pane, "@gmap-ready", "yes")
-        return inspect(root, record["id"])
+        return launch(root, record, folder, harness)
+
+
+def launch(root, record, folder, harness):
+    """Start or reuse the owned terminal; the caller holds controller(root)."""
+    existing = inspect(root, record["id"])
+    if existing:
+        if existing["state"] == "Unknown":
+            raise ValueError("tmux: uncertain launch; inspect owned pane before retry")
+        return existing
+    if record["status"] == "closed":
+        raise ValueError("launch: closed record")
+    if folder is None:
+        raise ValueError("launch: Unfiled record")
+    cwd = workspace(root, folder["path"])
+    native = shutil.which(harness) if harness in ("claude", "codex") else None
+    if not native:
+        raise ValueError("launch: native harness unavailable")
+    name = identity(root, record["id"])
+    # Reserve before launching. Failure leaves evidence; never blindly retry.
+    pane = tmux("new-session", "-d", "-s", name, "-c", str(cwd),
+                "-P", "-F", "#{pane_id}", "sleep", "86400")
+    for key, value in dict(root=json.dumps(str(root)), work=json.dumps(record["id"]),
+                           harness=harness, workspace=json.dumps(str(cwd)), ready="unknown").items():
+        tmux("set-option", "-p", "-t", pane, "@gmap-" + key, value)
+    tmux("set-option", "-w", "-t", pane, "remain-on-exit", "on")
+    tmux("respawn-pane", "-k", "-t", pane, "-c", str(cwd), "/usr/bin/env", native)
+    tmux("set-option", "-p", "-t", pane, "@gmap-ready", "yes")
+    return inspect(root, record["id"])
 
 
 def open_terminal(session):
     if session is None or session["state"] == "Unknown":
         raise ValueError("open: missing or unverifiable managed terminal")
+    attach(session["name"])
+
+
+def attach(name):
     if os.environ.get("TMUX"):
-        tmux("switch-client", "-t", session["name"])
+        tmux("switch-client", "-t", name)
     else:
         # Inherit the actual terminal. No PTY proxy or automated detach/input.
-        os.execvp("tmux", command("attach-session", "-t", session["name"]))
+        os.execvp("tmux", command("attach-session", "-t", name))
 
 
 def output(session):

@@ -45,10 +45,44 @@ block open/start. No cleanup, resume or task execution is automated.
 
 Status is Not started, Alive, Exited or Unknown. Alive describes process presence,
 not activity or completion. Status prints retained output after native exit.
-Default gmap lists selected work and command help. Refresh by listing again;
-mapping changes leave existing owned terminals in their original folders.
+Without a terminal, default gmap lists selected work and command help. Mapping
+changes leave existing owned terminals in their original folders.
 Transient root locks live outside the tracker. GMAP_TMUX_SOCKET selects a tmux
 socket for isolated use; ordinary invocation uses the normal native tmux server.
+
+## Sidebar
+
+~~~bash
+cd <tracker-root>
+gmap
+~~~
+
+From a terminal, default gmap opens one tmux session for this root: a curses
+sidebar on the left and the selected native terminal on the right. The right
+pane is a native tmux client attached to the owned work session, so input and
+processes stay native. Selecting another record shows its terminal; the others
+keep running. Starts use the same operations as gmap start.
+
+| Key (sidebar focused) | Action |
+|---|---|
+| Up/Down or k/j, mouse click | Select a record and show its terminal |
+| Enter | Focus the native terminal |
+| c / x | Start Claude / Codex for the selected record |
+| r | Refresh the tracker and manifests |
+| q | Quit the sidebar only |
+
+From the native terminal, return to the sidebar with the native tmux keys
+Ctrl-b then ; (last pane), Ctrl-b then an arrow key, or a mouse click on the
+sidebar. Inside the right pane, Ctrl-b Ctrl-b sends the prefix to the nested
+work session. gmap sets only session options (mouse, and detach-on-destroy
+when started inside tmux) on its own sidebar session and changes no key bindings.
+
+A failed Refresh is shown in the sidebar and disables Start until a Refresh
+succeeds; listed terminals stay selectable. The sidebar holds the root lock
+while open, so gmap start and a second gmap for the same root are rejected.
+A detached sidebar session is reattached instead. Quit closes the sidebar
+and its viewer client, releases the lock and leaves work sessions running;
+reopening shows the same terminals without launching new ones.
 
 ## Validation
 
@@ -58,4 +92,20 @@ socket for isolated use; ordinary invocation uses the normal native tmux server.
 
 Tests use temporary tracker/native substitutes and private tmux servers. The
 installed CLI attachment test supplies its own PTY, user input and native detach.
-No paid model turn is required. The persistent sidebar is a separate slice.
+No paid model turn is required. The sidebar terminal test runs default gmap in
+a PTY against a private tmux server: keyboard and SGR mouse selection, native
+input, focus return, resize, Refresh error, Quit, reopen and controller rejection.
+
+Native SSH presentation check (manual, needs no model turn): ssh -t to the
+tracker host, cd to the root and run gmap. Click two records, press Enter, type
+in the native terminal, press Ctrl-b ; and resize the local window. Expect the
+selection to follow clicks and keys, input to reach the native process and both
+panes to resize. The automated test drives a PTY, not a real SSH client or
+terminal emulator; record any manual run with its date and client.
+
+Recorded run, 2026-10-07: a script drove ssh -tt from a Mac PTY into default
+gmap on the tracker host, using fixture tracker/native substitutes and a private
+tmux socket. tmux state showed key and SGR mouse selection, native input,
+Ctrl-b ; focus return, resize with a 46-column sidebar, and Quit keeping both
+work sessions and an unrelated one. No person viewed the screen, and no real
+terminal emulator or native Claude/Codex was used.

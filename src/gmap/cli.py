@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 import subprocess
 import sys
-from gmap import mapping, sessions, tracker
+from gmap import mapping, sessions, sidebar, tracker
 
 
 def main():
@@ -22,6 +22,9 @@ def main():
         folders, warnings = mapping.discover(root)
         for warning in warnings:
             print("mapping: " + mapping.text(warning), file=sys.stderr)
+        if args.command is None and sys.stdin.isatty() and sys.stdout.isatty():
+            sidebar.open_frontend(root)
+            return 0
         if args.command in (None, "list"):
             for record in records:
                 folder, reason = mapping.mapped(record, folders)

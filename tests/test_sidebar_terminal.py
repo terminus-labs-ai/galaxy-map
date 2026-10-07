@@ -1,0 +1,162 @@
+"""Default gmap in a real PTY against a private tmux server and native substitutes."""
+import fcntl
+import os
+import struct
+import subprocess
+import termios
+import threading
+import time
+import warnings
+from fixtures import Fixture
+from gmap import sessions, sidebar
+
+
+class SidebarTerminal(Fixture):
+    def setUp(self):
+        super().setUp()
+        # Private server without user configuration; "unrelated" is not gmap's.
+        subprocess.run(["tmux", "-f", "/dev/null", "-S", self.env["GMAP_TMUX_SOCKET"],
+                        "new-session", "-d", "-s", "unrelated", "sleep", "600"],
+                       check=True, timeout=10)
+        self.frontend = sidebar.frontend_name(self.root)
+
+    def frontend_pty(self, columns=120, lines=30):
+        with warnings.catch_warnings():  # The child only sizes, chdirs and execs.
+            warnings.simplefilter("ignore", DeprecationWarning)
+            pid, fd = os.forkpty()
+        if pid == 0:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", lines, columns, 0, 0))
+            os.chdir(self.root)
+            os.execve(self.gmap, [self.gmap], self.env)
+        output = bytearray()
+
+        def drain():
+            while True:
+                try:
+                    data = os.read(fd, 65536)
+                except OSError:
+                    return
+                if not data:
+                    return
+                output.extend(data)
+        threading.Thread(target=drain, daemon=True).start()
+
+        def stop():
+            try:
+                os.kill(pid, 15)
+                os.waitpid(pid, 0)
+            except (ProcessLookupError, ChildProcessError):
+                pass
+            os.close(fd)
+        self.addCleanup(stop)
+        return pid, fd, output
+
+    def until(self, check, what, timeout=5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                result = check()
+            except ValueError:  # tmux target not created yet.
+                result = None
+            if result:
+                return result
+            time.sleep(.05)
+        self.fail(f"timed out: {what}")
+
+    def panes(self):
+        rows = sessions.tmux("list-panes", "-t", "=" + self.frontend, "-F",
+                             "#{pane_id} #{pane_active} #{pane_width}").splitlines()
+        return [row.split() for row in rows]
+
+    def screen(self):
+        return sessions.tmux("capture-pane", "-p", "-t", self.panes()[0][0])
+
+    def displayed(self):
+        clients = sessions.tmux("list-clients", "-F", "#{session_name}\t#{session_id}")
+        return [row.split("\t")[1] for row in clients.splitlines()
+                if row.split("\t")[0] != self.frontend]
+
+    def width(self, pane):
+        return sessions.tmux("display-message", "-p", "-t", pane, "#{pane_width}")
+
+    def wait_exit(self, pid):
+        def reaped():
+            child, status = os.waitpid(pid, os.WNOHANG)
+            return child and [os.waitstatus_to_exitcode(status)]
+        return self.until(reaped, "frontend exit")[0]
+
+    def test_sidebar_terminals_quit_reopen_and_single_controller(self):
+        pid, fd, _ = self.frontend_pty()
+        self.until(lambda: "work-b" in self.screen(), "sidebar rows")
+        os.write(fd, b"c")  # Start Claude for the selected first record.
+        first = self.until(lambda: sessions.inspect(self.root, "work-a"), "work-a start")
+        os.write(fd, b"jx")  # Keyboard selection, then Start Codex.
+        second = self.until(lambda: sessions.inspect(self.root, "work-b"), "work-b start")
+        self.until(lambda: self.displayed() == [second["name"]], "work-b displayed")
+        os.write(fd, b"k")
+        self.until(lambda: self.displayed() == [first["name"]], "work-a displayed")
+        self.assertEqual(sessions.inspect(self.root, "work-b"), second)
+        viewer = self.panes()[1][0]
+        os.write(fd, b"\r")  # Enter focuses the native terminal.
+        self.until(lambda: self.panes()[1][1] == "1", "native terminal focus")
+        os.write(fd, b"hello\r")
+        self.wait_output(first, "USER:hello")
+        os.write(fd, b"\x02;")  # Documented native tmux key back to the sidebar.
+        self.until(lambda: self.panes()[0][1] == "1", "sidebar focus")
+        os.write(fd, b"\x1b[<0;3;5M\x1b[<0;3;5m")  # Mouse click on the work-b row.
+        self.until(lambda: self.displayed() == [second["name"]], "mouse selection")
+        self.until(lambda: self.width(second["pane"]) == self.width(viewer), "native size")
+        before = self.width(viewer)
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 25, 100, 0, 0))
+        self.until(lambda: self.width(viewer) != before, "viewer resize")
+        self.until(lambda: self.width(second["pane"]) == self.width(viewer), "native resize")
+        self.until(lambda: self.panes()[0][2] == str(sidebar.WIDTH), "sidebar width kept")
+        self.assertIn("work-b", self.screen())
+
+        self.records.append(dict(id="work-c", title="Current C", status="open",
+                                 labels=["gmap:show", "project:a"]))
+        self.save()
+        os.write(fd, b"r")
+        self.until(lambda: "work-c" in self.screen(), "refresh")
+        self.assertIn("another start", self.cli("start", "work-c", "--harness", "claude", ok=False))
+        rival, _, rival_output = self.frontend_pty()
+        self.assertEqual(self.wait_exit(rival), 1)
+        self.until(lambda: b"another gmap sidebar is open" in rival_output, "rejection")
+        self.data["fail"] = True
+        self.save()
+        os.write(fd, b"r")
+        self.until(lambda: "Refresh failed: tracker:" in self.screen(), "refresh error")
+        os.write(fd, b"kc")  # work-c is listed; its start must stay disabled.
+        self.until(lambda: "Start disabled" in self.screen(), "start disabled")
+        self.assertIsNone(sessions.inspect(self.root, "work-c"))
+        self.assertEqual(sessions.inspect(self.root, "work-a"), first)
+        self.assertEqual(sessions.inspect(self.root, "work-b"), second)
+
+        self.data["fail"] = False
+        self.save()
+        os.write(fd, b"q")
+        self.assertEqual(self.wait_exit(pid), 0)
+        names = sessions.tmux("list-sessions", "-F", "#{session_name}").split()
+        self.assertNotIn(self.frontend, names)
+        self.assertIn("unrelated", names)
+        self.assertEqual(self.displayed(), [])
+        with sessions.controller(self.root):
+            pass  # Quit released the root controller.
+        self.assertEqual(sessions.inspect(self.root, "work-a"), first)
+        self.assertEqual(sessions.inspect(self.root, "work-b"), second)
+
+        pid, fd, _ = self.frontend_pty()
+        self.until(lambda: "work-a Current A [open] Alive" in self.screen(), "reopen state")
+        self.until(lambda: self.displayed() == [first["name"]], "association restored")
+        os.write(fd, b"jjc")  # Re-selecting work-b and Start reuse its native process.
+        self.until(lambda: self.displayed() == [second["name"]], "work-b restored")
+        self.assertEqual(sessions.inspect(self.root, "work-a"), first)
+        self.assertEqual(sessions.inspect(self.root, "work-b"), second)
+        self.assertEqual(len(sessions.tmux("list-sessions").splitlines()), 4)
+        os.write(fd, b"\x02d")  # Native detach leaves the sidebar; gmap reattaches it.
+        self.assertEqual(self.wait_exit(pid), 0)
+        pid, fd, _ = self.frontend_pty()
+        self.until(lambda: len(self.panes()) == 2 and "Alive" in self.screen(), "reattach")
+        self.assertEqual(len(sessions.tmux("list-sessions").splitlines()), 4)
+        os.write(fd, b"q")
+        self.assertEqual(self.wait_exit(pid), 0)
