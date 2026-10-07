@@ -60,7 +60,7 @@ def tree(root, records, folders):
     rows = []
     for name, depth, folder in groups:
         members = [dict(record=r, folder=f, reason=reason, depth=depth + 1,
-                        session=None, state="Not started")
+                        session=None, state=sessions.NOT_STARTED)
                    for r, f, reason in placed if f is folder]
         if folder is not None or members:
             rows += [dict(text="  " * depth + name + "/", record=None)] + members
@@ -103,11 +103,9 @@ class Sidebar:
             self.select((kept or choices)[0])
 
     def inspect(self, row):
-        try:
-            row["session"] = sessions.inspect(self.root, row["record"]["id"])
-            row["state"] = row["session"]["state"] if row["session"] else "Not started"
-        except ValueError as exc:
-            row["session"], row["state"], row["reason"] = None, "Unknown", str(exc)
+        row["session"], row["state"], reason = sessions.status(self.root, row["record"]["id"])
+        if reason:
+            row["reason"] = reason
 
     def selected(self):
         return self.rows[self.index] if self.index is not None else None
@@ -127,7 +125,7 @@ class Sidebar:
         """Display the selected owned terminal; other natives keep running."""
         row = self.selected()
         session = row and row["session"]
-        if session and row["state"] != "Unknown":
+        if session and row["state"] != sessions.UNKNOWN:
             key, command = session["name"], nested("attach-session", "-t", session["name"])
         else:
             key, command = None, [*PLACEHOLDER, "No managed terminal here. Sidebar: c Claude, x Codex"]

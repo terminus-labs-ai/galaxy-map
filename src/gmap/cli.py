@@ -29,11 +29,7 @@ def main():
             for record in records:
                 folder, reason = mapping.mapped(record, folders)
                 group = str(folder["path"].relative_to(root)) + "/" + folder["name"] if folder else "Unfiled"
-                try:
-                    session = sessions.inspect(root, record["id"])
-                    state = session["state"] if session else "Not started"
-                except ValueError:
-                    state = "Unknown"
+                _, state, _ = sessions.status(root, record["id"])
                 print(mapping.text(f"{group} | {record['id']} ({record['title']}) | {record['status']} | {state} {reason}"))
             if args.command is None:
                 parser.print_help()
@@ -45,21 +41,15 @@ def main():
         if args.command == "start":
             session = sessions.start(root, record, folder, args.harness)
             print(mapping.text(f"{session['state']}; open with: gmap open {record['id']}"))
+        elif args.command == "open":
+            sessions.open_terminal(sessions.inspect(root, record["id"]))
         else:
-            try:
-                session = sessions.inspect(root, record["id"])
-            except ValueError as exc:
-                if args.command != "status":
-                    raise
-                print("Unknown")
-                print(mapping.text(str(exc)), file=sys.stderr)
-                return 0
-            if args.command == "open":
-                sessions.open_terminal(session)
-            else:
-                print(session["state"] if session else "Not started")
-                if session and session["state"] == "Exited":
-                    print(mapping.text(sessions.output(session)))
+            session, state, reason = sessions.status(root, record["id"])
+            print(state)
+            if reason:
+                print(mapping.text(reason), file=sys.stderr)
+            elif session and state == "Exited":
+                print(mapping.text(sessions.output(session)))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(mapping.text(f"gmap: {exc}"), file=sys.stderr)

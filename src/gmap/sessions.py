@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 from gmap.mapping import workspace
 
+NOT_STARTED, UNKNOWN = "Not started", "Unknown"
+
 
 def identity(root, work_id):
     return "gmap-" + hashlib.sha256((str(root) + "\0" + work_id).encode()).hexdigest()
@@ -88,7 +90,7 @@ def inspect(root, work_id):
         raise ValueError("tmux: unverifiable workspace tag") from exc
     dead, pid = tmux("display-message", "-p", "-t", pane,
                      "#{pane_dead} #{pane_pid}").split()
-    state = "Unknown"
+    state = UNKNOWN
     if tags["ready"] == "yes":
         if dead == "1":
             state = "Exited"
@@ -102,6 +104,17 @@ def inspect(root, work_id):
                 harness=tags["harness"])
 
 
+def status(root, work_id):
+    """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable."""
+    try:
+        session = inspect(root, work_id)
+    except ValueError as exc:
+        return None, UNKNOWN, str(exc)
+    if session is None:
+        return None, NOT_STARTED, ""
+    return session, session["state"], ""
+
+
 def start(root, record, folder, harness):
     with controller(root):
         return launch(root, record, folder, harness)
@@ -111,7 +124,7 @@ def launch(root, record, folder, harness):
     """Start or reuse the owned terminal; the caller holds controller(root)."""
     existing = inspect(root, record["id"])
     if existing:
-        if existing["state"] == "Unknown":
+        if existing["state"] == UNKNOWN:
             raise ValueError("tmux: uncertain launch; inspect owned pane before retry")
         return existing
     if record["status"] == "closed":
@@ -136,7 +149,7 @@ def launch(root, record, folder, harness):
 
 
 def open_terminal(session):
-    if session is None or session["state"] == "Unknown":
+    if session is None or session["state"] == UNKNOWN:
         raise ValueError("open: missing or unverifiable managed terminal")
     attach(session["name"])
 
