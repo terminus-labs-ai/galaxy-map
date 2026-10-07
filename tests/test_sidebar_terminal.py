@@ -18,6 +18,9 @@ class SidebarTerminal(Fixture):
         subprocess.run(["tmux", "-f", "/dev/null", "-S", self.env["GMAP_TMUX_SOCKET"],
                         "new-session", "-d", "-s", "unrelated", "sleep", "600"],
                        check=True, timeout=10)
+        # Scripted keys arrive within tmux paste detection; keep C-b ; a binding.
+        subprocess.run(["tmux", "-S", self.env["GMAP_TMUX_SOCKET"], "set-option", "-g",
+                        "assume-paste-time", "0"], check=True, timeout=10)
         self.frontend = sidebar.frontend_name(self.root)
 
     def frontend_pty(self, columns=120, lines=30):
@@ -68,6 +71,11 @@ class SidebarTerminal(Fixture):
                              "#{pane_id} #{pane_active} #{pane_width}").splitlines()
         return [row.split() for row in rows]
 
+    def alive(self, work_id):
+        # The pane exists before launch tags it ready; snapshot only the settled state.
+        session = sessions.inspect(self.root, work_id)
+        return session if session and session["state"] == "Alive" else None
+
     def screen(self):
         return sessions.tmux("capture-pane", "-p", "-t", self.panes()[0][0])
 
@@ -89,9 +97,9 @@ class SidebarTerminal(Fixture):
         pid, fd, _ = self.frontend_pty()
         self.until(lambda: "work-b" in self.screen(), "sidebar rows")
         os.write(fd, b"c")  # Start Claude for the selected first record.
-        first = self.until(lambda: sessions.inspect(self.root, "work-a"), "work-a start")
+        first = self.until(lambda: self.alive("work-a"), "work-a start")
         os.write(fd, b"jx")  # Keyboard selection, then Start Codex.
-        second = self.until(lambda: sessions.inspect(self.root, "work-b"), "work-b start")
+        second = self.until(lambda: self.alive("work-b"), "work-b start")
         self.until(lambda: self.displayed() == [second["name"]], "work-b displayed")
         os.write(fd, b"k")
         self.until(lambda: self.displayed() == [first["name"]], "work-a displayed")
