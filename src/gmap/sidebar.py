@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import textwrap
 from gmap import mapping, sessions, tracker
 
 WIDTH = 46
@@ -193,8 +194,14 @@ class Sidebar:
             except curses.error:
                 pass
         put(0, "Galaxy Map", curses.A_BOLD)
-        for y, row in enumerate(self.rows[self.top:self.top + body], 1):
+        drawn = self.rows[self.top:self.top + body]
+        for y, row in enumerate(drawn, 1):
             put(y, label(row), curses.A_REVERSE if self.top + y - 1 == self.index else 0)
+        if not self.error and not any(row["record"] for row in self.rows):
+            for y, line in enumerate(textwrap.wrap(tracker.NONE_SELECTED, max(width - 1, 1)), len(drawn) + 1):
+                if y >= height - 3:
+                    break
+                put(y, line)
         put(height - 3, self.message)
         if self.error:
             put(height - 2, f"Refresh failed: {self.error}; starts disabled", curses.A_BOLD)

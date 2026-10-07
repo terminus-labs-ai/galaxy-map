@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 
+NONE_SELECTED = "No work selected: label records gmap:show; .gmap.yaml manifests group them (README Setup)"
+
 
 def selected(root):
     root = Path(root).resolve()

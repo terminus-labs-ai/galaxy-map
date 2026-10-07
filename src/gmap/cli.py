@@ -31,6 +31,8 @@ def main():
                 group = str(folder["path"].relative_to(root)) + "/" + folder["name"] if folder else "Unfiled"
                 _, state, _ = sessions.status(root, record["id"])
                 print(mapping.text(f"{group} | {record['id']} ({record['title']}) | {record['status']} | {state} {reason}"))
+            if not records:
+                print(tracker.NONE_SELECTED, file=sys.stderr)
             if args.command is None:
                 parser.print_help()
             return 0
