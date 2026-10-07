@@ -10,7 +10,16 @@ import textwrap
 from gmap import mapping, sessions, tracker
 
 WIDTH = 46
-HELP = "Enter open c Claude x Codex r Refresh q Quit"
+HELP = "Enter open c Claude x Codex ? Keys q Quit"
+KEYS = ["Keys (? or Esc closes)",
+        "j/k, arrows, click  select work",
+        "Enter               focus its terminal",
+        "Ctrl-b ; or click   back to this sidebar",
+        "Ctrl-b Ctrl-b       prefix in work terminal",
+        "Ctrl-b 0            recover sidebar window",
+        "c / x               start Claude / Codex",
+        "r                   refresh",
+        "q                   quit sidebar; work runs"]
 PLACEHOLDER = [sys.executable, "-c",
                "import sys, time; print(sys.argv[1], flush=True); time.sleep(1e9)"]
 
@@ -104,6 +113,7 @@ class Sidebar:
         self.root, self.viewer = root, viewer
         self.rows, self.index, self.shown, self.top = [], None, None, 0
         self.error = self.message = ""
+        self.keys = False
         self.refresh()
 
     def refresh(self):
@@ -178,6 +188,10 @@ class Sidebar:
         except ValueError as exc:
             self.message = str(exc)
 
+    def toggle_keys(self):
+        """Show or hide the keys panel in place of the rows."""
+        self.keys = not self.keys
+
     def click(self, y):
         if y >= 1:
             self.select(self.top + y - 1)
@@ -194,10 +208,13 @@ class Sidebar:
             except curses.error:
                 pass
         put(0, "Galaxy Map", curses.A_BOLD)
-        drawn = self.rows[self.top:self.top + body]
+        if self.keys:
+            for y, line in enumerate(KEYS[:body], 1):
+                put(y, line)
+        drawn = [] if self.keys else self.rows[self.top:self.top + body]
         for y, row in enumerate(drawn, 1):
             put(y, label(row), curses.A_REVERSE if self.top + y - 1 == self.index else 0)
-        if not self.error and not any(row["record"] for row in self.rows):
+        if not self.keys and not self.error and not any(row["record"] for row in self.rows):
             for y, line in enumerate(textwrap.wrap(tracker.NONE_SELECTED, max(width - 1, 1)), len(drawn) + 1):
                 if y >= height - 3:
                     break
@@ -225,8 +242,13 @@ class Sidebar:
             key = screen.getch()
             if key == ord("q"):
                 return
-            if key in actions:
+            if key == ord("?"):
+                self.toggle_keys()
+            elif key == 27:
+                self.keys = False
+            elif key in actions:
                 self.message = ""
+                self.keys = False
                 actions[key]()
             elif key == curses.KEY_RESIZE and os.environ.get("TMUX_PANE"):
                 sessions.tmux("resize-pane", "-t", os.environ["TMUX_PANE"], "-x", str(WIDTH))
@@ -236,6 +258,7 @@ class Sidebar:
                 except curses.error:
                     continue
                 if state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
+                    self.keys = False
                     self.click(y)
 
 
