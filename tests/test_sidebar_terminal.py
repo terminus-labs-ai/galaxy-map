@@ -1,6 +1,7 @@
 """Default gmap in a real PTY against a private tmux server and native substitutes."""
 import fcntl
 import os
+import shlex
 import struct
 import subprocess
 import termios
@@ -253,3 +254,29 @@ class SidebarTerminal(Fixture):
         before = windows("=plain")
         sidebar.select_sidebar("plain")
         self.assertEqual(windows("=plain"), before)
+
+    def test_busy_rejection_names_client_and_detach_command(self):
+        pid, fd, _ = self.frontend_pty()
+        self.until(lambda: len(self.panes()) == 2 and "work-b" in self.screen(), "sidebar")
+        layout = [pane[0] for pane in self.panes()]
+        tty = self.until(lambda: sessions.tmux("list-clients", "-t", "=" + self.frontend,
+                                               "-F", "#{client_tty}"), "client attached")
+        detach = shlex.join(sessions.command("detach-client", "-t", tty))
+        rival, _, output = self.frontend_pty()
+        self.assertEqual(self.wait_exit(rival), 1)
+        expected = ("controller: another gmap sidebar is open for this root (client " + tty
+                    + "); to take over run: " + detach + ", then rerun gmap")
+        self.until(lambda: expected.encode() in output.replace(b"\r\n", b""), "rejection")
+        subprocess.run(shlex.split(detach), check=True, timeout=10)
+        self.assertEqual(self.wait_exit(pid), 0)
+        self.assertEqual(self.clients(), 0)
+        pid, fd, _ = self.frontend_pty()
+        self.until(lambda: len(self.panes()) == 2 and "work-b" in self.screen(), "reattach")
+        self.assertEqual([pane[0] for pane in self.panes()], layout)
+        self.assertIn("unrelated", sessions.tmux("list-sessions", "-F", "#{session_name}"))
+        os.write(fd, b"q")
+        self.assertEqual(self.wait_exit(pid), 0)
+
+    def test_busy_message_without_client_is_unchanged(self):
+        self.assertEqual(sidebar.busy_message(self.frontend),
+                         "controller: another gmap sidebar is open for this root")

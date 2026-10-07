@@ -2,6 +2,7 @@
 import curses
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,7 @@ def frontend_name(root):
 def open_frontend(root):
     """Attach the root's single sidebar session, creating it when absent."""
     name = frontend_name(root)
-    busy = "controller: another gmap sidebar is open for this root"
+    busy = busy_message(name)
     with sessions.lock(root, "\0sidebar", busy) as fd:
         listed = subprocess.run(sessions.command("list-sessions", "-F",
                                                  "#{session_name}\t#{session_attached}"),
@@ -45,6 +46,18 @@ def open_frontend(root):
         # The exec'd tmux client inherits the lock and holds it while attached.
         os.set_inheritable(fd, True)
         sessions.attach("=" + name)
+
+
+def busy_message(name):
+    """Return the sidebar-busy rejection, naming attached client ttys and the detach command that frees the sidebar."""
+    listed = subprocess.run(sessions.command("list-clients", "-t", "=" + name, "-F", "#{client_tty}"),
+                            capture_output=True, text=True, timeout=10)
+    ttys = [tty for tty in listed.stdout.splitlines() if tty] if listed.returncode == 0 else []
+    busy = "controller: another gmap sidebar is open for this root"
+    if not ttys:
+        return busy
+    commands = "; ".join(shlex.join(sessions.command("detach-client", "-t", tty)) for tty in ttys)
+    return f"{busy} (client {', '.join(ttys)}); to take over run: {commands}, then rerun gmap"
 
 
 def select_sidebar(name):
