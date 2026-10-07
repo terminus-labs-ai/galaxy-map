@@ -19,12 +19,16 @@ class Fixture(TestCase):
         self.bin = Path(self.temp.name) / "bin"
         self.bin.mkdir()
         self.env = dict(os.environ, PATH=str(self.bin) + ":" + os.environ["PATH"],
-                        TERM="xterm", GMAP_TMUX_SOCKET=str(Path(self.temp.name) / "tmux.sock"))
+                        TERM="xterm", GMAP_TMUX_SOCKET=str(Path(self.temp.name) / "tmux.sock"),
+                        TMPDIR=self.temp.name)
         self.env.pop("TMUX", None)
         self.old_env = dict(os.environ)
         os.environ.clear()
         os.environ.update(self.env)
+        self.old_tempdir = tempfile.tempdir
+        tempfile.tempdir = self.temp.name
         self.addCleanup(self.restore)
+        self.addCleanup(self.restore_tempdir)
         self.addCleanup(lambda: subprocess.run(sessions.command("kill-server"), capture_output=True))
         self.gmap = str(Path(__file__).resolve().parents[1] / ".venv/bin/gmap")
         self.records = [dict(id="work-a", title="Current A", status="open",
@@ -59,6 +63,9 @@ for line in sys.stdin:
     def restore(self):
         os.environ.clear()
         os.environ.update(self.old_env)
+
+    def restore_tempdir(self):
+        tempfile.tempdir = self.old_tempdir
 
     def executable(self, name, body):
         import sys
