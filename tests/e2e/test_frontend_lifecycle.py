@@ -111,6 +111,20 @@ class FrontendLifecycleJourneys(Fixture):
                          "PYTHONPATH=" + str(self.source))
         return row
 
+    def viewer_ready(self, sidebar, work):
+        """Wait for the real viewer to finish attaching before freezing its PID."""
+        def ready():
+            viewers = [r.split("\t") for r in self.pane_rows(sidebar[0])
+                       if r.split("\t")[1] != sidebar[1]]
+            if len(viewers) != 1 or viewers[0][2] != "0":
+                return None
+            viewer = viewers[0]
+            clients = sessions.tmux("list-clients", "-t", work["name"], "-F",
+                                    "#{client_pid}").splitlines()
+            text = sessions.tmux("capture-pane", "-p", "-t", viewer[1])
+            return viewer if viewer[3] in clients and "NATIVE" in text else None
+        return self.until(ready, "viewer displays attached native work")
+
     def start_work(self, fd):
         os.write(fd, b"c")
         def alive():
@@ -227,6 +241,7 @@ class FrontendLifecycleJourneys(Fixture):
         work = self.start_work(fd)
         extra = self.extra_window()
         self.select(old)
+        self.viewer_ready(old, work)
         layout = self.pane_rows("=" + self.frontend)
         os.write(fd, b"\x02d")
         self.assertEqual(self.exit_code(pid), 0)
@@ -275,6 +290,7 @@ class FrontendLifecycleJourneys(Fixture):
         work = self.start_work(fd)
         extra = self.extra_window()
         self.select(old)
+        self.viewer_ready(old, work)
         layout = self.pane_rows("=" + self.frontend)
         os.write(fd, b"\x02d")
         self.assertEqual(self.exit_code(pid), 0)
