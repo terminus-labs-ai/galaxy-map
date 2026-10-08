@@ -76,6 +76,7 @@ class SidebarKeys(Fixture):
         self.assertTrue(self.bar.keys)
 
     def test_keys_fit_sidebar_without_colour(self):
+        self.assertIn("Ctrl-b Ctrl-b       send Ctrl-b to work terminal", sidebar.KEYS)
         self.assertTrue(all(len(line) <= sidebar.WIDTH - 1 for line in sidebar.KEYS))
         self.bar.toggle_keys()
         screen = Screen([])
