@@ -47,13 +47,26 @@ class Fixture(TestCase):
 root = pathlib.Path.cwd()
 data = json.loads((root / "data.json").read_text())
 with (root / "reads.log").open("a") as log: log.write(json.dumps(sys.argv[1:]) + "\\n")
-if data.get("fail") or ("update" in sys.argv and data.get("fail_update")):
+if (data.get("fail") or ("update" in sys.argv and data.get("fail_update"))
+        or ("create" in sys.argv and data.get("fail_create"))):
     print("fixture tracker rejected write", file=sys.stderr)
     sys.exit(3)
 if "context" in sys.argv:
     print(json.dumps(dict(beads_dir=data.get("context", str(root / ".beads")), is_redirected=False)))
 elif "wisp" in sys.argv: print(json.dumps(dict(wisps=[dict(id=w["id"]) for w in data["wisps"]])))
 elif "show" in sys.argv: print(json.dumps([w for w in data["wisps"] if w["id"] == sys.argv[-1]]))
+elif "create" in sys.argv:
+    title = sys.argv[sys.argv.index("create") + 1]
+    labels = sys.argv[sys.argv.index("-l") + 1].split(",")
+    assignee = sys.argv[sys.argv.index("-a") + 1]
+    kind = sys.argv[sys.argv.index("-t") + 1]
+    n = 1
+    while any(r["id"] == f"new-{n}" for r in data["records"]): n += 1
+    record = dict(id=f"new-{n}", title=title, status="open", labels=labels,
+                  assignee=assignee, issue_type=kind)
+    data["records"].append(record)
+    (root / "data.json").write_text(json.dumps(data))
+    print(json.dumps([record] if data.get("create_list") else record))
 elif "update" in sys.argv:
     work = sys.argv[sys.argv.index("update") + 1]
     record = next((r for r in data["records"] + data["wisps"] if r["id"] == work), None)

@@ -89,6 +89,13 @@ launch. After a successful label write, a launch error leaves the record selecte
 retry with its ordinary harness key. gmap select adds the same label from the CLI
 and prints the record's list line.
 
+In the record list, press + to enter a title. Backspace edits it; Enter creates
+a durable task assigned to diego with the topic label, gmap:show and gmap:session,
+then offers the harness keys. Esc or an empty title returns without creating.
+Creation errors prevent launch. A launch error keeps the new record selected;
+retry with its ordinary harness key. Close or hide session records manually
+with bd close or by removing gmap:show through bd.
+
 From the native terminal, return to the sidebar with the native tmux keys
 Ctrl-b then ; (last pane), Ctrl-b then an arrow key, or a mouse click on the
 sidebar. Inside the right pane, Ctrl-b Ctrl-b sends the prefix to the nested

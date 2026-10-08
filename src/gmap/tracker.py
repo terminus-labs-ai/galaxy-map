@@ -1,4 +1,4 @@
-"""Explicitly rooted live Beads reads and selected-work label writes."""
+"""Explicitly rooted live Beads reads, selections and session creation."""
 import json
 import os
 from pathlib import Path
@@ -62,6 +62,17 @@ def select(root, work_id):
     """Add gmap:show without changing any other record fields."""
     verify(root)
     return invoke(root, "update", work_id, "--add-label", "gmap:show", readonly=False)
+
+
+def create(root, title, label):
+    """Create a durable task for the topic, selected for a native session."""
+    verify(root)
+    result = invoke(root, "create", title, "-t", "task", "-l",
+                    f"{label},gmap:show,gmap:session", "-a", "diego", readonly=False)
+    records = validate([result] if isinstance(result, dict) else result)
+    if len(records) != 1:
+        raise ValueError("tracker: expected one created record")
+    return records[0]
 
 
 def selected(root):

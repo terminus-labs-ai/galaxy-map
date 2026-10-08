@@ -230,16 +230,36 @@ class Sidebar:
     def picker_key(self, key):
         character = key if isinstance(key, str) else chr(key) if 0 <= key <= 255 else ""
         key = ord(key) if isinstance(key, str) else key
-        if self.picker is None or key == ord("q"):
+        if self.picker is None or (key == ord("q") and self.picker["step"] != "title"):
             return False
         picker = self.picker
         if key == 27:
             if picker["step"] == "topic":
                 self.picker = None
-            elif picker["step"] == "harness":
+            elif picker["step"] in ("harness", "title"):
                 picker["step"] = "record"
             else:
                 picker.update(step="topic", index=0)
+            self.message = ""
+        elif picker["step"] == "title":
+            if key in (10, 13, curses.KEY_ENTER):
+                title = picker["title"].strip()
+                if not title:
+                    picker["step"] = "record"
+                else:
+                    try:
+                        record = tracker.create(self.root, title, picker["topic"]["label"])
+                        picker["records"].insert(0, record)
+                        self.pick_record(record)
+                        self.message = ""
+                    except (OSError, ValueError) as exc:
+                        self.message = str(exc)
+            elif key in (curses.KEY_BACKSPACE, 127, 8):
+                picker["title"] = picker["title"][:-1]
+            elif character.isprintable():
+                picker["title"] += character
+        elif picker["step"] == "record" and key == ord("+"):
+            picker.update(step="title", title="")
             self.message = ""
         elif picker["step"] == "harness":
             harness = {ord("c"): "claude", ord("x"): "codex", ord("s"): "spectre"}.get(key)
@@ -294,7 +314,10 @@ class Sidebar:
         if self.picker:
             picker = self.picker
             put(0, f"New: {picker['step']} {picker['filter']}", curses.A_BOLD)
-            if picker["step"] == "harness":
+            if picker["step"] == "title":
+                put(1, "Title: " + picker["title"])
+                put(2, "Enter Create  Esc Back")
+            elif picker["step"] == "harness":
                 put(1, f"{picker['record']['id']} {picker['record']['title']}")
                 put(2, "c Claude  x Codex  s Spectre  Esc Back")
             else:
