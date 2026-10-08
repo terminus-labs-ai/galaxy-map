@@ -3,6 +3,7 @@ import curses
 import io
 import os
 import json
+import subprocess
 from unittest.mock import patch
 
 from tests.fixtures import Fixture
@@ -153,3 +154,82 @@ class SpectreChoice(Fixture):
                 self.assertIsNone(sessions.inspect(self.root, "work-a"))
                 self.assertEqual(self.writes(), [])
                 self.assertEqual((self.root / "data.json").read_text(), before)
+
+    def run_chooser_quit_lifecycle(self, origin, failure=None):
+        calls, queries = [], []
+        real_run = subprocess.run
+        before = (self.root / "data.json").read_text()
+        frontend = "=" + sidebar.frontend_name(self.root)
+        viewer = self.bar.viewer
+        error = ("tmux: cannot identify the current frontend client" if failure == "ambiguous"
+                 else "tmux: fixture query rejected")
+
+        def process(argv, **kwargs):
+            if argv[0] != "tmux":
+                return real_run(argv, **kwargs)
+            args = argv[3:]
+            calls.append(args)
+            if args[0] == "split-window":
+                return subprocess.CompletedProcess(argv, 0, viewer + "\n", "")
+            if args[0] in ("resize-pane", "detach-client", "kill-pane"):
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            if args[0] == "list-clients":
+                queries.append(args)
+                self.assertEqual(args, ["list-clients", "-t", frontend, "-F", "#{client_tty}"])
+                with self.assertRaises(ValueError):
+                    with sessions.controller(self.root):
+                        pass
+                if failure and len(queries) == 1:
+                    if failure == "ambiguous":
+                        return subprocess.CompletedProcess(argv, 0, "/dev/pts/current\n/dev/pts/rival\n", "")
+                    raise OSError("fixture query rejected")
+                return subprocess.CompletedProcess(argv, 0, "/dev/pts/current\n", "")
+            return real_run(argv, **kwargs)
+
+        def retry(screen):
+            self.assertIn(error, " ".join(screen.frames[-1]))
+            self.assert_choice(screen, -1, "miranda")
+            self.assertFalse(any(args[0] in ("detach-client", "kill-pane") for args in calls))
+            with self.assertRaises(ValueError):
+                with sessions.controller(self.root):
+                    pass
+            return "q"
+
+        screen = ChoiceScreen([*origin, "s", "q", *([retry] if failure else [])])
+        previous = os.getcwd()
+        try:
+            os.chdir(self.root)
+            with patch.dict(os.environ, TMUX_PANE="%sidebar"), \
+                    patch("gmap.sidebar.subprocess.run", side_effect=process), \
+                    patch("gmap.sidebar.curses.wrapper", side_effect=lambda run: run(screen)), \
+                    patch("gmap.sidebar.curses.mousemask"), \
+                    patch("gmap.sidebar.curses.mouseinterval"), patch("gmap.sidebar.curses.curs_set"):
+                result = sidebar.main()
+        finally:
+            os.chdir(previous)
+        self.assertEqual(result, 0)
+        self.assertEqual(len(queries), 2 if failure else 1)
+        self.assertEqual(screen.keys, [])
+        self.assertEqual([args for args in calls if args[0] in ("detach-client", "kill-pane")],
+                         [["detach-client", "-t", "/dev/pts/current"], ["kill-pane", "-t", viewer]])
+        self.assertLess(next(i for i, args in enumerate(calls) if args[0] == "detach-client"),
+                        next(i for i, args in enumerate(calls) if args[0] == "kill-pane"))
+        self.assertTrue(all(args[0] in ("split-window", "resize-pane", "list-clients",
+                                      "detach-client", "kill-pane", "list-panes") for args in calls), calls)
+        self.assertEqual(self.writes(), [])
+        self.assertEqual((self.root / "data.json").read_text(), before)
+        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+        self.assertIsNone(sessions.inspect(self.root, "work-c"))
+        with sessions.controller(self.root):
+            pass
+
+    def test_chooser_q_detaches_only_frontend_client_before_owned_cleanup(self):
+        for origin in ((), ("n", 10, 10)):
+            with self.subTest(origin=origin):
+                self.run_chooser_quit_lifecycle(origin)
+
+    def test_chooser_q_detach_verification_failure_keeps_ownership_until_retry(self):
+        for origin in ((), ("n", 10, 10)):
+            for failure in ("ambiguous", "query"):
+                with self.subTest(origin=origin, failure=failure):
+                    self.run_chooser_quit_lifecycle(origin, failure)
