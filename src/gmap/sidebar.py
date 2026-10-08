@@ -447,11 +447,8 @@ class Sidebar:
             self.draw(screen)
             key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
             code = ord(key) if isinstance(key, str) else key
-            if self.agent_choice is not None:
-                if code == ord("q"):
-                    return
-                if self.agent_key(code):
-                    continue
+            if self.agent_choice is not None and self.agent_key(code):
+                continue
             if self.picker_key(key):
                 continue
             key = code
