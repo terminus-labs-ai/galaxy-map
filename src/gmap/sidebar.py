@@ -154,6 +154,7 @@ class Sidebar:
     def __init__(self, root, viewer):
         self.root, self.viewer = root, viewer
         self.rows, self.index, self.shown, self.top = [], None, None, 0
+        self.follow = True
         self.error = self.message = ""
         self.keys = False
         self.picker = None
@@ -191,6 +192,7 @@ class Sidebar:
     def select(self, index):
         if 0 <= index < len(self.rows) and self.rows[index]["record"]:
             self.index = index
+            self.follow = True  # Keyboard and clicks restore the selection-following view.
             self.show()
 
     def move(self, delta):
@@ -204,6 +206,11 @@ class Sidebar:
         row = self.selected()
         session = row and row["session"]
         if session and row["state"] != sessions.UNKNOWN:
+            try:  # The wheel belongs to the agent pane, not to the viewer's copy-mode.
+                # Window targets ("name:") work across tmux builds; bare "=name" does not.
+                sessions.tmux("set-option", "-t", "=" + session["name"] + ":", "mouse", "on")
+            except ValueError as exc:
+                self.message = str(exc)
             key, command = session["name"], nested("attach-session", "-t", session["name"])
         else:
             key, command = None, [*PLACEHOLDER, "No managed terminal here. Sidebar: c Claude, x Codex"]
@@ -372,13 +379,20 @@ class Sidebar:
         if y >= 1:
             self.select(self.top + y - 1)
 
+    def wheel(self, delta):
+        """Scroll the visible rows without moving the selection or the viewer."""
+        self.follow = False
+        self.top += delta
+
     def draw(self, screen):
         screen.erase()
         height, width = screen.getmaxyx()
         footer = (AGENT_HELP if self.agent_choice else
                   PICKER_HELP[self.picker["step"]] if self.picker else [HELP])
         body = max(height - len(footer) - 3, 1)
-        self.top = max(0, (self.index or 0) - body + 1)
+        if self.follow:
+            self.top = max(0, (self.index or 0) - body + 1)
+        self.top = min(max(self.top, 0), max(0, len(self.rows) - body))
 
         def put(y, text, attr=0):
             try:
@@ -447,6 +461,26 @@ class Sidebar:
             self.draw(screen)
             key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
             code = ord(key) if isinstance(key, str) else key
+            if code == curses.KEY_MOUSE:
+                # Read the event before picker_key: wheel-up (0x10000) would feed \x10 as filter text.
+                try:
+                    _, _, row_y, _, state = curses.getmouse()
+                except curses.error:
+                    continue
+                if state & (curses.BUTTON4_PRESSED | curses.BUTTON5_PRESSED):
+                    step = curses.KEY_UP if state & curses.BUTTON4_PRESSED else curses.KEY_DOWN
+                    if self.agent_choice is not None:
+                        self.agent_key(step)
+                    elif self.picker is not None:
+                        self.picker_key(step)
+                    elif self.keys:
+                        pass  # The keys panel has no scrollable list.
+                    else:
+                        self.wheel(-1 if step == curses.KEY_UP else 1)
+                elif state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
+                    self.keys = False
+                    self.click(row_y)
+                continue
             if self.agent_choice is not None and self.agent_key(code):
                 continue
             if self.picker_key(key):
@@ -470,14 +504,6 @@ class Sidebar:
                 actions[key]()
             elif key == curses.KEY_RESIZE and os.environ.get("TMUX_PANE"):
                 sessions.tmux("resize-pane", "-t", os.environ["TMUX_PANE"], "-x", str(WIDTH))
-            elif key == curses.KEY_MOUSE:
-                try:
-                    _, _, y, _, state = curses.getmouse()
-                except curses.error:
-                    continue
-                if state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
-                    self.keys = False
-                    self.click(y)
 
 
 def main():

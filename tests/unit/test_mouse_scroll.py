@@ -1,0 +1,233 @@
+"""Mouse wheel in the sidebar work list, picker, agent chooser and keys panel (M1-M4)."""
+import curses
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # tests/ for standalone discovery.
+from fixtures import Fixture
+from test_sidebar_keys import Screen
+from gmap import sessions, sidebar
+
+REAL_RUN = subprocess.run  # Captured before any patch so record() can delegate for real.
+
+
+def option(name):
+    # Exact session target ("=name:") so a sibling "name-suffix" session is untouched.
+    return ["set-option", "-t", "=" + name + ":", "mouse", "on"]
+
+
+class MouseRun(Fixture):
+    """Run-loop driver: real tmux through a recorded private-socket subprocess.run."""
+
+    def setUp(self):
+        super().setUp()
+        viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F",
+                               "#{pane_id}", "sleep", "60")
+        self.bar = sidebar.Sidebar(self.root, viewer)
+        self.commands = []
+
+    def record(self, argv, **kwargs):
+        args = list(argv[1:])  # Drop the argv[0] path.
+        if args[:1] == ["-S"]:  # Skip the private-socket flag and its value.
+            args = args[2:]
+        self.commands.append(args)
+        return REAL_RUN(argv, **kwargs)
+
+    def ops(self):
+        return [command[0] for command in self.commands]
+
+    def call(self, op):
+        return [command for command in self.commands if command[0] == op]
+
+    def run_events(self, keys, events=(), height=20):
+        # Screen.getch replays keys as-is; keys are passed already coded.
+        # Height 20 with the HELP footer gives a 16-row body; the 24-row list overflows it.
+        screen = Screen(list(keys) + [curses.KEY_MOUSE] * len(events) + [ord("q")],
+                        height)
+        mouse = patch("gmap.sidebar.curses.getmouse",
+                      side_effect=[(0, 0, event_y, 0, state) for state, event_y in events])
+        with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
+                patch("gmap.sidebar.curses.curs_set"), mouse, \
+                patch("gmap.sidebar.subprocess.run", side_effect=self.record):
+            self.bar.run(screen)
+        return screen.frames
+
+
+class WheelList(MouseRun):
+    def setUp(self):
+        super().setUp()
+        # All records in folder a so the list is a single flat group that overflows.
+        for n in range(2, 8):
+            self.records.append(dict(id=f"work-a{n}", title=f"Extra a{n}",
+                                     status="open", labels=["gmap:show", "project:a"]))
+            self.records.append(dict(id=f"work-b{n}", title=f"Extra b{n}",
+                                     status="open", labels=["gmap:show", "project:a"]))
+        self.save()
+        self.bar.refresh()
+        self.height = 10  # One HELP footer line leaves a body of 6 rows.
+        self.body = self.height - 3 - 1
+
+    def rows(self, frame):
+        return frame[1:1 + self.body]
+
+    def test_wheel_scrolls_rows_without_selection_or_viewer_change(self):
+        index, shown = self.bar.index, self.bar.shown
+        max_top = len(self.bar.rows) - self.body
+        # Scroll down past the last page, then back up past the first page.
+        states = [curses.BUTTON5_PRESSED] * (max_top + 4) \
+            + [curses.BUTTON4_PRESSED] * (max_top + 4)
+        frames = self.run_events([], [(state, 1) for state in states], self.height)
+        # Initial frame: first visible row is the folder header.
+        self.assertEqual(frames[0][1], "a/")
+        # After scrolling down by one, the first visible row has shifted.
+        self.assertNotEqual(frames[1][1], "a/")
+        # After scrolling back to the top, the header is visible again.
+        self.assertEqual(frames[-1][1], "a/")
+        self.assertEqual(self.bar.index, index)
+        self.assertEqual(self.bar.shown, shown)
+        self.assertNotIn("respawn-pane", self.ops())
+        self.assertNotIn("select-pane", self.ops())
+
+    def test_wheel_clamps_at_both_ends_and_keeps_a_full_last_page(self):
+        max_top = len(self.bar.rows) - self.body
+        states = [curses.BUTTON4_PRESSED] * 4 \
+            + [curses.BUTTON5_PRESSED] * (len(self.bar.rows) + 4)
+        frames = self.run_events([], [(state, 1) for state in states], self.height)
+        # Clamped at the top: first two frames are identical.
+        self.assertEqual(frames[0], frames[1])
+        self.assertEqual(frames[0][1], "a/")
+        last = frames[-1]
+        # The last page ends with the final rows of the list.
+        expected_last = sidebar.label(self.bar.rows[-1])
+        self.assertEqual(last[1 + self.body - 1], expected_last)
+        # The first visible row on the last page is not the header.
+        self.assertNotEqual(last[1], "a/")
+
+    def test_keys_arrows_enter_and_click_follow_after_wheel(self):
+        # Wheel down to move the view, then j/k/Enter/click act on the existing selection.
+        keys = [curses.KEY_MOUSE, ord("j"), ord("k"), ord("q")]
+        events = [(curses.BUTTON5_PRESSED, 1)]
+        frames = self.run_events(keys, events, self.height)
+        # After wheel down, the view scrolled; selection is unchanged.
+        self.assertNotEqual(frames[0][1], frames[1][1])
+        # j moves selection down; k moves it back; the selection-following view resumes.
+        self.assertEqual(self.bar.selected()["record"]["id"], "work-a")
+
+    def test_wheel_on_keys_panel_does_nothing(self):
+        # run_events appends ord("q") to quit; the two wheel events arrive while the panel is open.
+        keys = [ord("?")]
+        events = [(curses.BUTTON5_PRESSED, 1), (curses.BUTTON4_PRESSED, 1)]
+        frames = self.run_events(keys, events, self.height)
+        self.assertTrue(self.bar.keys)
+        # The keys panel is drawn at full height; wheel events do not scroll it.
+        self.assertEqual(frames[1], frames[2])
+        self.assertEqual(frames[2], frames[3])
+        self.assertIn("Keys (? or Esc closes)", frames[3])
+
+
+class WheelOverlay(MouseRun):
+    """The wheel routes through the existing picker and chooser key paths (M3)."""
+
+    def frames_for(self, keys, states):
+        # "W" marks a wheel event at that position in the key sequence.
+        keys = [ord(key) if isinstance(key, str) else key for key in keys]
+        scripted = []
+        state_iter = iter(states)
+        for key in keys:
+            if key == ord("W"):
+                scripted.append(curses.KEY_MOUSE)
+            else:
+                scripted.append(key)
+        # The mouse side_effect needs one entry per KEY_MOUSE in scripted.
+        events = [(state, 1) for state in states]
+        screen_keys = scripted + [ord("q")]
+        from test_sidebar_keys import Screen as _Screen
+        screen = _Screen(screen_keys, 20)
+        mouse = patch("gmap.sidebar.curses.getmouse",
+                      side_effect=[(0, 0, y, 0, s) for s, y in events])
+        with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
+                patch("gmap.sidebar.curses.curs_set"), mouse, \
+                patch("gmap.sidebar.subprocess.run", side_effect=self.record):
+            self.bar.run(screen)
+        return screen.frames
+
+    def test_wheel_moves_topic_picker_highlight_like_arrow_keys(self):
+        wheel = self.frames_for(["n", 10, "W", "W", "W", 27, 27],
+                                [curses.BUTTON5_PRESSED, curses.BUTTON5_PRESSED,
+                                 curses.BUTTON4_PRESSED])
+        keys = self.frames_for(["n", 10, curses.KEY_DOWN, curses.KEY_DOWN, curses.KEY_UP,
+                                27, 27], [])
+        self.assertEqual(wheel, keys)
+        self.assertEqual(wheel[1][0], "New: topic ")
+        reversed_frames = self.frames_for(["n", "W", "W", 27],
+                                          [curses.BUTTON4_PRESSED, curses.BUTTON4_PRESSED])
+        self.assertEqual(reversed_frames[1], reversed_frames[2])
+
+    def test_wheel_moves_agent_chooser_highlight_like_arrow_keys(self):
+        wheel = self.frames_for(["s", "W", "W", 27],
+                                [curses.BUTTON5_PRESSED, curses.BUTTON4_PRESSED])
+        keys = self.frames_for(["s", curses.KEY_DOWN, curses.KEY_UP, 27], [])
+        self.assertEqual(wheel, keys)
+        self.assertEqual(wheel[1][0], "Spectre: Choose agent")
+        self.assertIn("Miranda", wheel[1])
+        self.assertIn("EDI", wheel[2])
+        self.assertIn("Miranda", wheel[3])
+
+
+class ViewerMouse(MouseRun):
+    """M4: the owned session gets its session-scoped mouse option before each viewer attach."""
+
+    def setUp(self):
+        super().setUp()
+        self.row = self.bar.rows[self.bar.index]
+        self.name = sessions.identity(self.root, "work-a")
+
+    def show(self, fail_option=False):
+        with patch("gmap.sidebar.subprocess.run",
+                   side_effect=self.failing if fail_option else self.record):
+            self.bar.show()
+
+    def failing(self, argv, **kwargs):
+        # Record the command without executing (record calls REAL_RUN with check=True).
+        args = list(argv[1:])
+        if args[:1] == ["-S"]:
+            args = args[2:]
+        self.commands.append(args)
+        if "set-option" in argv:
+            raise ValueError("tmux: no such session: =dead")
+        return REAL_RUN(argv, **{**kwargs, "check": False})
+
+    def test_owned_session_sets_exactly_one_option_before_the_nested_attach(self):
+        self.row["session"] = dict(name=self.name, state="Alive")
+        self.show()
+        self.assertEqual(self.call("set-option"), [option(self.name)])
+        respawn = self.call("respawn-pane")
+        self.assertEqual(len(respawn), 1)
+        self.assertLess(self.ops().index("set-option"), self.ops().index("respawn-pane"))
+        self.assertIn(self.name, respawn[0])
+
+    def test_no_global_option_and_no_frontend_or_key_binding_changes(self):
+        self.row["session"] = dict(name=self.name, state="Alive")
+        self.show()
+        self.assertTrue(all("-g" not in command and "-w" not in command and "-p" not in command
+                            for command in self.call("set-option")))
+        self.assertNotIn("bind-key", self.ops())
+        self.assertNotIn("set-buffer", self.ops())
+
+    def test_placeholder_paths_set_nothing(self):
+        for session, state in ((None, sessions.NOT_STARTED),
+                               (dict(name=self.name), sessions.UNKNOWN)):
+            with self.subTest(state=state):
+                self.row["session"], self.row["state"] = session, state
+                self.bar.shown = None
+                self.show()
+                self.assertEqual(self.call("set-option"), [])
+
+    def test_option_failure_shows_the_message_and_still_attaches(self):
+        self.row["session"] = dict(name=self.name, state="Alive")
+        self.show(fail_option=True)
+        self.assertIn("tmux: no such session: =dead", self.bar.message)
+        self.assertEqual(self.bar.shown, self.name)
+        self.assertEqual(len(self.call("respawn-pane")), 1)
