@@ -105,3 +105,19 @@ class InstalledCLI(Fixture):
         self.assertNotIn("\x1b", self.cli("list"))
         self.assertIn("Unfiled", self.cli("start", "work-a", "--harness", "claude", ok=False))
         self.assertIn("closed", self.cli("start", "work-b", "--harness", "codex", ok=False))
+
+    def test_select_adds_only_show_and_unknown_id_fails(self):
+        before = dict(self.records[2], labels=list(self.records[2]["labels"]))
+        self.assertIn("work-c (Hidden idea)", self.cli("select", "work-c"))
+        after = json.loads((self.root / "data.json").read_text())["records"][2]
+        self.assertEqual(after, dict(before, labels=before["labels"] + ["gmap:show"]))
+        self.assertIn("work-c (Hidden idea)", self.cli("list"))
+        self.assertIn("tracker:", self.cli("select", "unknown", ok=False))
+        calls = [json.loads(line) for line in (self.root / "reads.log").read_text().splitlines()]
+        writes = [call for call in calls if "update" in call]
+        self.assertEqual(len(writes), 2)
+        for call in writes:
+            self.assertNotIn("--readonly", call)
+            self.assertIn("--sandbox", call)
+            self.assertEqual(call[call.index("--db") + 1], str(self.root / ".beads"))
+            self.assertEqual(call[call.index("update") + 2:], ["--add-label", "gmap:show"])

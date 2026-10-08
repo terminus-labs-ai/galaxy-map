@@ -34,7 +34,9 @@ class Fixture(TestCase):
         self.records = [dict(id="work-a", title="Current A", status="open",
                              labels=["gmap:show", "project:a"], assignee="liara"),
                         dict(id="work-b", title="Current B", status="in_progress",
-                             labels=["gmap:show", "project:b"])]
+                             labels=["gmap:show", "project:b"]),
+                        dict(id="work-c", title="Hidden idea", status="deferred",
+                             labels=["project:a"], updated_at="2026-10-08", assignee="diego")]
         self.data = dict(records=self.records, wisps=[])
         self.save()
         for label in ("a", "b"):
@@ -45,12 +47,35 @@ class Fixture(TestCase):
 root = pathlib.Path.cwd()
 data = json.loads((root / "data.json").read_text())
 with (root / "reads.log").open("a") as log: log.write(json.dumps(sys.argv[1:]) + "\\n")
-if data.get("fail"): sys.exit(3)
+if data.get("fail") or ("update" in sys.argv and data.get("fail_update")):
+    print("fixture tracker rejected write", file=sys.stderr)
+    sys.exit(3)
 if "context" in sys.argv:
     print(json.dumps(dict(beads_dir=data.get("context", str(root / ".beads")), is_redirected=False)))
 elif "wisp" in sys.argv: print(json.dumps(dict(wisps=[dict(id=w["id"]) for w in data["wisps"]])))
 elif "show" in sys.argv: print(json.dumps([w for w in data["wisps"] if w["id"] == sys.argv[-1]]))
-else: print(json.dumps(data["records"]))
+elif "update" in sys.argv:
+    work = sys.argv[sys.argv.index("update") + 1]
+    record = next((r for r in data["records"] + data["wisps"] if r["id"] == work), None)
+    if record is None:
+        print("unknown work ID", file=sys.stderr)
+        sys.exit(1)
+    label = sys.argv[sys.argv.index("--add-label") + 1]
+    if label not in record.setdefault("labels", []): record["labels"].append(label)
+    (root / "data.json").write_text(json.dumps(data))
+    print(json.dumps(record))
+else:
+    records = data["records"]
+    if "--label" in sys.argv:
+        label = sys.argv[sys.argv.index("--label") + 1]
+        records = [r for r in records if label in r.get("labels", [])
+                   or any(key not in r for key in ("id", "title", "status"))]
+    if "--status" in sys.argv:
+        statuses = sys.argv[sys.argv.index("--status") + 1].split(",")
+        records = [r for r in records if r["status"] in statuses]
+    if "--sort" in sys.argv:
+        records = sorted(records, key=lambda r: r.get("updated_at", ""), reverse=True)
+    print(json.dumps(records))
 ''')
         for harness in ("claude", "codex", "sr2-spectre"):
             self.executable(harness, '''import os, sys

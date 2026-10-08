@@ -23,7 +23,9 @@ description: Optional folder description
 ~~~
 
 Select work with its existing gmap:show label and manifest membership label.
-Galaxy Map reads the live tracker, including wisps, without changing records.
+Galaxy Map reads the live tracker, including wisps. Its only tracker writes are
+adding gmap:show and creating session records; it never changes status, assignee,
+closure or other labels on existing records.
 Duplicate or conflicting mappings are Unfiled and cannot launch. Symlinks and
 nested tracker roots are excluded; invalid manifests produce warnings.
 
@@ -32,6 +34,7 @@ nested tracker roots are excluded; invalid manifests produce warnings.
 ~~~bash
 cd <tracker-root>
 gmap list
+gmap select <work-id>
 gmap start <work-id> --harness claude
 gmap start <other-work-id> --harness codex
 gmap start <spectre-work-id> --harness spectre
@@ -73,8 +76,18 @@ keep running. Starts use the same operations as gmap start.
 | Up/Down or k/j, mouse click | Select a record and show its terminal |
 | Enter | Focus the native terminal |
 | c / x / s | Start Claude / Codex / Spectre for the selected record |
+| n | Pick a topic and work record, then a harness |
 | r | Refresh the tracker and manifests |
 | q | Quit the sidebar only |
+
+Press n to list mapped topics by path. Enter opens the topic's open, in_progress,
+blocked and deferred records, newest updated first; * marks selected records.
+Type an ID or title substring to filter, Backspace to edit, j/k or arrows to move,
+and Enter to choose. Press c, x or s to add gmap:show and launch the harness.
+Esc returns one step, or closes the topic list; q quits. A label error prevents
+launch. After a successful label write, a launch error leaves the record selected:
+retry with its ordinary harness key. gmap select adds the same label from the CLI
+and prints the record's list line.
 
 From the native terminal, return to the sidebar with the native tmux keys
 Ctrl-b then ; (last pane), Ctrl-b then an arrow key, or a mouse click on the

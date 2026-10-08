@@ -10,7 +10,7 @@ import textwrap
 from gmap import mapping, sessions, tracker
 
 WIDTH = 58
-HELP = "Enter open c Claude x Codex s Spectre ? Keys q Quit"
+HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
 KEYS = ["Keys (? or Esc closes)",
         "j/k, arrows, click  select work",
         "Enter               focus its terminal",
@@ -18,6 +18,7 @@ KEYS = ["Keys (? or Esc closes)",
         "Ctrl-b Ctrl-b       prefix in work terminal",
         "Ctrl-b 0            recover sidebar window",
         "c / x / s           start Claude / Codex / Spectre",
+        "n                   pick topic and work to start",
         "r                   refresh",
         "q                   quit sidebar; work runs"]
 PLACEHOLDER = [sys.executable, "-c",
@@ -114,6 +115,7 @@ class Sidebar:
         self.rows, self.index, self.shown, self.top = [], None, None, 0
         self.error = self.message = ""
         self.keys = False
+        self.picker = None
         self.refresh()
 
     def refresh(self):
@@ -188,6 +190,87 @@ class Sidebar:
         except ValueError as exc:
             self.message = str(exc)
 
+    def open_picker(self):
+        try:
+            topics, warnings = mapping.discover(self.root)
+            self.picker = dict(step="topic", topics=sorted(topics, key=lambda f: f["path"]),
+                               topic=None, records=[], filter="", index=0, record=None)
+            self.keys = False
+            self.message = "; ".join(warnings)
+        except (OSError, ValueError) as exc:
+            self.message = str(exc)
+
+    def picker_choices(self):
+        picker = self.picker
+        if picker["step"] == "topic":
+            return picker["topics"]
+        query = picker["filter"].lower()
+        return [r for r in picker["records"] if query in f"{r['id']} {r['title']}".lower()]
+
+    def pick_record(self, record):
+        self.picker.update(step="harness", record=record)
+
+    def pick_harness(self, harness):
+        record = self.picker["record"]
+        try:
+            if "gmap:show" not in record.get("labels", []):
+                tracker.select(self.root, record["id"])
+                record.setdefault("labels", []).append("gmap:show")
+            self.picker = None
+            self.refresh()
+            for i, row in enumerate(self.rows):
+                if row["record"] and row["record"]["id"] == record["id"]:
+                    self.select(i)
+                    self.start(harness)
+                    return
+            self.message = self.error or "selection: chosen record is absent after Refresh"
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self.message = str(exc)
+
+    def picker_key(self, key):
+        character = key if isinstance(key, str) else chr(key) if 0 <= key <= 255 else ""
+        key = ord(key) if isinstance(key, str) else key
+        if self.picker is None or key == ord("q"):
+            return False
+        picker = self.picker
+        if key == 27:
+            if picker["step"] == "topic":
+                self.picker = None
+            elif picker["step"] == "harness":
+                picker["step"] = "record"
+            else:
+                picker.update(step="topic", index=0)
+            self.message = ""
+        elif picker["step"] == "harness":
+            harness = {ord("c"): "claude", ord("x"): "codex", ord("s"): "spectre"}.get(key)
+            if harness:
+                self.message = ""
+                self.pick_harness(harness)
+        elif key in (ord("j"), curses.KEY_DOWN, ord("k"), curses.KEY_UP):
+            delta = 1 if key in (ord("j"), curses.KEY_DOWN) else -1
+            picker["index"] = min(max(picker["index"] + delta, 0),
+                                  max(len(self.picker_choices()) - 1, 0))
+        elif key in (10, 13, curses.KEY_ENTER):
+            choices = self.picker_choices()
+            if choices:
+                choice = choices[picker["index"]]
+                if picker["step"] == "topic":
+                    try:
+                        records = tracker.candidates(self.root, choice["label"])
+                        picker.update(step="record", topic=choice, records=records, filter="", index=0)
+                        self.message = ""
+                    except (OSError, ValueError) as exc:
+                        self.message = str(exc)
+                else:
+                    self.pick_record(choice)
+        elif picker["step"] == "record":
+            if key in (curses.KEY_BACKSPACE, 127, 8):
+                picker["filter"] = picker["filter"][:-1]
+            elif character.isprintable():
+                picker["filter"] += character
+            picker["index"] = 0
+        return True
+
     def toggle_keys(self):
         """Show or hide the keys panel in place of the rows."""
         self.keys = not self.keys
@@ -208,13 +291,29 @@ class Sidebar:
             except curses.error:
                 pass
         put(0, "Galaxy Map", curses.A_BOLD)
-        if self.keys:
+        if self.picker:
+            picker = self.picker
+            put(0, f"New: {picker['step']} {picker['filter']}", curses.A_BOLD)
+            if picker["step"] == "harness":
+                put(1, f"{picker['record']['id']} {picker['record']['title']}")
+                put(2, "c Claude  x Codex  s Spectre  Esc Back")
+            else:
+                choices = self.picker_choices()
+                top = max(0, picker["index"] - body + 1)
+                for y, choice in enumerate(choices[top:top + body], 1):
+                    text = str(choice["path"].relative_to(self.root)) + "/" if picker["step"] == "topic" else (
+                        ("* " if "gmap:show" in choice.get("labels", []) else "  ")
+                        + f"{choice['id']} {choice['title']} [{choice['status']}]")
+                    put(y, text, curses.A_REVERSE if top + y - 1 == picker["index"] else 0)
+                if not choices:
+                    put(1, "No mapped topics" if picker["step"] == "topic" else "No matching records")
+        elif self.keys:
             for y, line in enumerate(KEYS[:body], 1):
                 put(y, line)
-        drawn = [] if self.keys else self.rows[self.top:self.top + body]
+        drawn = [] if self.keys or self.picker else self.rows[self.top:self.top + body]
         for y, row in enumerate(drawn, 1):
             put(y, label(row), curses.A_REVERSE if self.top + y - 1 == self.index else 0)
-        if not self.keys and not self.error and not any(row["record"] for row in self.rows):
+        if not self.keys and not self.picker and not self.error and not any(row["record"] for row in self.rows):
             for y, line in enumerate(textwrap.wrap(tracker.NONE_SELECTED, max(width - 1, 1)), len(drawn) + 1):
                 if y >= height - 3:
                     break
@@ -236,10 +335,14 @@ class Sidebar:
                    ord("k"): lambda: self.move(-1), curses.KEY_UP: lambda: self.move(-1),
                    10: self.open, 13: self.open, curses.KEY_ENTER: self.open,
                    ord("c"): lambda: self.start("claude"), ord("x"): lambda: self.start("codex"),
-                   ord("s"): lambda: self.start("spectre"), ord("r"): self.refresh}
+                   ord("s"): lambda: self.start("spectre"), ord("r"): self.refresh,
+                   ord("n"): self.open_picker}
         while True:
             self.draw(screen)
-            key = screen.getch()
+            key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
+            if self.picker_key(key):
+                continue
+            key = ord(key) if isinstance(key, str) else key
             if key == ord("q"):
                 return
             if key == ord("?"):

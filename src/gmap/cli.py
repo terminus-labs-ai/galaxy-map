@@ -10,6 +10,7 @@ def main():
     parser = argparse.ArgumentParser(prog="gmap")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("list")
+    commands.add_parser("select").add_argument("work_id")
     for name in ("start", "open", "status"):
         command = commands.add_parser(name)
         command.add_argument("work_id")
@@ -18,6 +19,8 @@ def main():
     args = parser.parse_args()
     try:
         root = Path.cwd().resolve()
+        if args.command == "select":
+            tracker.select(root, args.work_id)
         records = tracker.selected(root)
         folders, warnings = mapping.discover(root)
         for warning in warnings:
@@ -25,8 +28,10 @@ def main():
         if args.command is None and sys.stdin.isatty() and sys.stdout.isatty():
             sidebar.open_frontend(root)
             return 0
-        if args.command in (None, "list"):
+        if args.command in (None, "list", "select"):
             for record in records:
+                if args.command == "select" and record["id"] != args.work_id:
+                    continue
                 folder, reason = mapping.mapped(record, folders)
                 group = str(folder["path"].relative_to(root)) + "/" + folder["name"] if folder else "Unfiled"
                 _, state, _ = sessions.status(root, record["id"])

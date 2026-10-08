@@ -16,7 +16,9 @@ Do not treat zero discovered tests as a passing feature validation layer.
 ## Mandates
 
 - Native tmux terminals provide interaction and persistence; no terminal emulator.
-- Beads selection is read-only and explicitly rooted; no ancestor/global fallback.
+- Beads reads are explicitly rooted with no ancestor/global fallback. gmap's only
+  tracker writes are adding gmap:show and creating session records; never status,
+  assignee, closure or other labels.
 - No automatic task turn, prompt answers, native permission changes or task closure.
 - Preserve unrelated processes, tmux sessions, workspace files and native histories.
 - One controller per root and one managed terminal per root/work identity.
