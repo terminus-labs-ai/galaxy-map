@@ -15,23 +15,34 @@ class SidebarSelection(Fixture):
             time.sleep(.03)
         self.fail(f"viewer shows {clients}, expected {session}")
 
-    def test_tree_selection_and_starts_reuse_slice_one(self):
+    def ids(self, bar):
+        return [row["record"] and row["record"]["id"] for row in bar.rows]
+
+    def choose(self, bar, work_id):
+        bar.select(self.ids(bar).index(work_id))
+
+    def test_flat_selection_and_starts_reuse_slice_one(self):
         self.records.append(dict(id="loose", title="No folder", status="open",
                                  labels=["gmap:show"]))
         self.save()
         viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F", "#{pane_id}",
                                "sleep", "60")
         bar = sidebar.Sidebar(self.root, viewer)
-        self.assertEqual([sidebar.label(row) for row in bar.rows], [
-            "a/", "  work-a Current A [open] Not started",
-            "b/", "  work-b Current B [in_progress] Not started",
-            "Unfiled/", "  loose No folder [open] Not started (no matching manifest)"])
+        # One flat list, no folder headings: in_progress first, then open rows by full ID.
+        self.assertEqual(self.ids(bar), ["work-b", "loose", "work-a"])
+        self.assertEqual(bar.selected()["record"]["id"], "work-b")
+        bar.move(1)
+        self.assertEqual(bar.selected()["record"]["id"], "loose")
+        bar.move(5)
         self.assertEqual(bar.selected()["record"]["id"], "work-a")
+        bar.move(-5)
+        self.assertEqual(bar.selected()["record"]["id"], "work-b")
         with patch("gmap.sessions.launch", wraps=sessions.launch) as launch:
+            self.choose(bar, "work-a")
             bar.start("claude")
-            bar.move(1)
+            self.choose(bar, "work-b")
             bar.start("codex")
-            bar.move(1)
+            self.choose(bar, "loose")
             bar.start("claude")
         self.assertEqual(launch.call_count, 3)
         self.assertIn("Unfiled", bar.message)
@@ -40,16 +51,18 @@ class SidebarSelection(Fixture):
         first = sessions.inspect(self.root, "work-a")
         second = sessions.inspect(self.root, "work-b")
         self.assertEqual((first["state"], second["state"]), ("Alive", "Alive"))
-        bar.move(-1)
+        self.choose(bar, "work-b")
         self.shown(second)
-        bar.move(-1)
+        self.choose(bar, "work-a")
         self.shown(first)
         self.assertEqual(sessions.inspect(self.root, "work-b"), second)
         bar.start("codex")  # Existing owned terminal is reused, not relaunched.
         self.assertEqual(sessions.inspect(self.root, "work-a"), first)
-        bar.click(4)  # Screen row 4 is work-b below the title line.
+        bar.click(self.ids(bar).index("work-b") - bar.top + 1)  # Screen rows start below the title line.
         self.assertEqual(bar.selected()["record"]["id"], "work-b")
         self.shown(second)
         bar.refresh()
+        # Both Alive rows now share the second tier ahead of loose; selection stays on work-b.
+        self.assertEqual(self.ids(bar), ["work-a", "work-b", "loose"])
         self.assertEqual(bar.selected()["session"], second)
-        self.assertIn("  work-a Current A [open] Alive", [sidebar.label(r) for r in bar.rows])
+        self.assertEqual(bar.rows[0]["state"], "Alive")

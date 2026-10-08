@@ -81,6 +81,13 @@ class SidebarTerminal(Fixture):
     def screen(self):
         return sessions.tmux("capture-pane", "-p", "-t", self.panes()[0][0])
 
+    def row(self, work_id):
+        """Screen row of the record whose full ID is shown (fixture IDs keep no prefix)."""
+        rows = [y for y, text in enumerate(self.screen().splitlines()) if work_id in text]
+        if len(rows) != 1:
+            raise ValueError(f"{work_id} rows: {rows}")
+        return rows[0]
+
     def displayed(self):
         clients = sessions.tmux("list-clients", "-F", "#{session_name}\t#{session_id}")
         return [row.split("\t")[1] for row in clients.splitlines()
@@ -98,12 +105,11 @@ class SidebarTerminal(Fixture):
     def test_sidebar_terminals_quit_reopen_and_single_controller(self):
         pid, fd, _ = self.frontend_pty()
         self.until(lambda: "work-b" in self.screen(), "sidebar rows")
-        os.write(fd, b"c")  # Start Claude for the selected first record.
-        first = self.until(lambda: self.alive("work-a"), "work-a start")
-        os.write(fd, b"jx")  # Keyboard selection, then Start Codex.
+        os.write(fd, b"x")  # Start Codex for the selected first row: in_progress work-b sorts first.
         second = self.until(lambda: self.alive("work-b"), "work-b start")
         self.until(lambda: self.displayed() == [second["name"]], "work-b displayed")
-        os.write(fd, b"k")
+        os.write(fd, b"jc")  # Keyboard selection, then Start Claude.
+        first = self.until(lambda: self.alive("work-a"), "work-a start")
         self.until(lambda: self.displayed() == [first["name"]], "work-a displayed")
         self.assertEqual(sessions.inspect(self.root, "work-b"), second)
         viewer = self.panes()[1][0]
@@ -113,7 +119,8 @@ class SidebarTerminal(Fixture):
         self.wait_output(first, "USER:hello")
         os.write(fd, b"\x02;")  # Documented native tmux key back to the sidebar.
         self.until(lambda: self.panes()[0][1] == "1", "sidebar focus")
-        os.write(fd, b"\x1b[<0;3;5M\x1b[<0;3;5m")  # Mouse click on the work-b row.
+        y = self.row("work-b") + 1  # SGR mouse rows are 1-based.
+        os.write(fd, b"\x1b[<0;3;%dM\x1b[<0;3;%dm" % (y, y))  # Mouse click on the work-b row.
         self.until(lambda: self.displayed() == [second["name"]], "mouse selection")
         self.until(lambda: self.width(second["pane"]) == self.width(viewer), "native size")
         before = self.width(viewer)
@@ -136,7 +143,7 @@ class SidebarTerminal(Fixture):
         self.save()
         os.write(fd, b"r")
         self.until(lambda: "Refresh failed: tracker:" in self.screen(), "refresh error")
-        os.write(fd, b"kc")  # work-c is listed; its start must stay disabled.
+        os.write(fd, b"jc")  # work-c is listed below both Alive rows; its start must stay disabled.
         self.until(lambda: "Start disabled" in self.screen(), "start disabled")
         self.assertIsNone(sessions.inspect(self.root, "work-c"))
         self.assertEqual(sessions.inspect(self.root, "work-a"), first)
@@ -156,9 +163,9 @@ class SidebarTerminal(Fixture):
         self.assertEqual(sessions.inspect(self.root, "work-b"), second)
 
         pid, fd, _ = self.frontend_pty()
-        self.until(lambda: "work-a Current A [open] Alive" in self.screen(), "reopen state")
+        self.until(lambda: "▶" in self.screen().splitlines()[self.row("work-a")], "reopen state")
         self.until(lambda: self.displayed() == [first["name"]], "association restored")
-        os.write(fd, b"jjc")  # Re-selecting work-b and Start reuse its native process.
+        os.write(fd, b"jc")  # Re-selecting work-b and Start reuse its native process.
         self.until(lambda: self.displayed() == [second["name"]], "work-b restored")
         self.assertEqual(sessions.inspect(self.root, "work-a"), first)
         self.assertEqual(sessions.inspect(self.root, "work-b"), second)
@@ -166,7 +173,7 @@ class SidebarTerminal(Fixture):
         os.write(fd, b"\x02d")  # Native detach leaves the sidebar; gmap reattaches it.
         self.assertEqual(self.wait_exit(pid), 0)
         pid, fd, _ = self.frontend_pty()
-        self.until(lambda: len(self.panes()) == 2 and "Alive" in self.screen(), "reattach")
+        self.until(lambda: len(self.panes()) == 2 and "▶" in self.screen(), "reattach")
         self.assertEqual(len(sessions.tmux("list-sessions").splitlines()), 4)
         os.write(fd, b"q")
         self.assertEqual(self.wait_exit(pid), 0)
