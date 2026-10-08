@@ -104,7 +104,9 @@ class SpectreChoice(Fixture):
                 self.run_keys(*origin, "s", *arrows, confirm, "q")
                 session = sessions.inspect(self.root, work_id)
                 self.assertIsNotNone(session)
-                output = self.wait_output(session, "NATIVE")
+                self.wait_output(session, "NATIVE")
+                output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-",
+                                       "-t", session["pane"])
                 self.assertIn(str(self.root / "a"), output)
                 self.assertIn(repr(["--agent", agent, "--interface", "tui",
                                     "--session-id", work_id]), output)

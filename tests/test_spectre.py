@@ -1,4 +1,5 @@
 """Spectre uses the same owned native terminals as the existing harnesses."""
+import json
 import time
 from unittest.mock import patch
 from fixtures import Fixture
@@ -12,8 +13,10 @@ class Spectre(Fixture):
 
     def test_cli_launch_agents_cwd_reuse_open_and_exit(self):
         self.assertEqual(self.cli("status", "work-a").strip(), "Not started")
-        for work, folder, agent in (("work-a", "a", "liara"), ("work-b", "b", "edi")):
-            self.assertIn("Alive", self.cli("start", work, "--harness", "spectre"))
+        for work, folder, agent in (("work-a", "a", "liara"), ("work-b", "b", "miranda")):
+            args = ("--agent", "liara") if work == "work-a" else ()
+            before = (self.root / "data.json").read_text()
+            self.assertIn("Alive", self.cli("start", work, "--harness", "spectre", *args))
             session = sessions.inspect(self.root, work)
             self.assertEqual(session["harness"], "spectre")
             argv = ["--agent", agent, "--interface", "tui", "--session-id", work]
@@ -21,8 +24,14 @@ class Spectre(Fixture):
             output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
             self.assertIn(str(self.root / folder) + " " + repr(argv), output)
             self.assertEqual(self.cli("status", work).strip(), "Alive")
-            self.cli("start", work, "--harness", "spectre")
+            self.cli("start", work, "--harness", "spectre", "--agent", "tali")
             self.assertEqual(sessions.inspect(self.root, work), session)
+            self.assertEqual((self.root / "data.json").read_text(), before)
+            writes = [json.loads(line) for line in (self.root / "reads.log").read_text().splitlines()
+                      if "update" in json.loads(line) or "create" in json.loads(line)]
+            self.assertEqual(writes, [])
+            output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
+            self.assertIn(str(self.root / folder) + " " + repr(argv), output)
             self.attach(work)
             self.assertEqual(sessions.inspect(self.root, work), session)
         first = sessions.inspect(self.root, "work-a")
@@ -38,7 +47,7 @@ class Spectre(Fixture):
         self.assertEqual(sessions.inspect(self.root, "work-a")["pane"], first["pane"])
         self.assertEqual(sessions.inspect(self.root, "work-b")["state"], "Alive")
 
-    def test_agent_allowlist_and_fallback(self):
+    def test_default_miranda_is_independent_of_record_assignee(self):
         for agent in ("edi", "liara", "miranda", "tali", None, "", "diego"):
             with self.subTest(agent=agent):
                 self.records[0]["assignee"] = agent
@@ -47,8 +56,7 @@ class Spectre(Fixture):
                 session = sessions.inspect(self.root, "work-a")
                 self.wait_output(session, "NATIVE")
                 output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
-                expected = agent if agent in ("edi", "liara", "miranda", "tali") else "edi"
-                self.assertIn(repr(["--agent", expected, "--interface", "tui",
+                self.assertIn(repr(["--agent", "miranda", "--interface", "tui",
                                     "--session-id", "work-a"]), output)
                 sessions.tmux("kill-session", "-t", session["name"])
 
@@ -76,12 +84,15 @@ class Spectre(Fixture):
         viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F",
                                "#{pane_id}", "sleep", "60")
         bar = sidebar.Sidebar(self.root, viewer)
-        screen = Screen([ord("s"), ord("q")])
+        screen = Screen([ord("s"), 10, ord("q")])
         with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
                 patch("gmap.sidebar.curses.curs_set"):
             bar.run(screen)
         session = sessions.inspect(self.root, "work-a")
         self.assertEqual(session["harness"], "spectre")
-        self.assertIn("'liara'", self.wait_output(session, "NATIVE"))
+        self.wait_output(session, "NATIVE")
+        output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
+        self.assertIn(repr(["--agent", "miranda", "--interface", "tui",
+                            "--session-id", "work-a"]), output)
         self.assertIn("s Spectre", sidebar.HELP)
         self.assertIn("c / x / s           start Claude / Codex / Spectre", sidebar.KEYS)
