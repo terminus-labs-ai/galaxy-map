@@ -78,7 +78,7 @@ keep running. Starts use the same operations as gmap start.
 | c / x / s | Start Claude / Codex / Spectre for the selected record |
 | n | Pick a topic and work record, then a harness |
 | r | Refresh the tracker and manifests |
-| q | Quit the sidebar only |
+| q | Detach this frontend client and quit its sidebar |
 
 Press n to list mapped topics by path. Enter opens the topic's open, in_progress,
 blocked and deferred records, newest updated first; * marks selected records.
@@ -109,9 +109,12 @@ when started inside tmux) on its own sidebar session and changes no key bindings
 A failed Refresh is shown in the sidebar and disables Start until a Refresh
 succeeds; listed terminals stay selectable. The sidebar holds the root lock
 while open, so gmap start and a second gmap for the same root are rejected.
-A detached sidebar session is reattached instead. Quit closes the sidebar
-and its viewer client, releases the lock and leaves work sessions running;
-reopening shows the same terminals without launching new ones.
+A detached sidebar session is reattached instead. Quit first detaches its
+frontend client, then closes the sidebar and its viewer, releases the lock and
+leaves work sessions running. Extra frontend windows and their processes stay
+intact. Reopening reuses a healthy sidebar, or creates a fresh sidebar window
+when the old sidebar is gone or dead, without replacing surviving windows.
+Multiple living sidebar windows or unverifiable state prevent recovery.
 
 ## Validation
 

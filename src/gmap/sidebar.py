@@ -23,7 +23,7 @@ KEYS = ["Keys (? or Esc closes)",
         "j/k, arrows, click  select work",
         "Enter               focus its terminal",
         "Ctrl-b ; or click   back to this sidebar",
-        "Ctrl-b Ctrl-b       prefix in work terminal",
+        "Ctrl-b Ctrl-b       send Ctrl-b to work terminal",
         "Ctrl-b 0            recover sidebar window",
         "c / x / s           start Claude / Codex / Spectre",
         "n                   pick topic and work to start",
@@ -38,30 +38,40 @@ def frontend_name(root):
 
 
 def open_frontend(root):
-    """Attach the root's single sidebar session, creating it when absent."""
+    """Reuse a living sidebar or create one without replacing surviving windows."""
     name = frontend_name(root)
     busy = busy_message(name)
     with sessions.lock(root, "\0sidebar", busy) as fd:
         listed = subprocess.run(sessions.command("list-sessions", "-F",
                                                  "#{session_name}\t#{session_attached}"),
-                                capture_output=True, text=True, timeout=10).stdout
-        attached = dict(row.split("\t") for row in listed.splitlines() if "\t" in row).get(name)
+                                capture_output=True, text=True, timeout=10)
+        if listed.returncode and not any(message in listed.stderr for message in
+                                         ("no server running", "No such file")):
+            raise ValueError("tmux: cannot verify frontend: " + listed.stderr.strip())
+        rows = listed.stdout.splitlines() if listed.returncode == 0 else []
+        if any(len(row.split("\t")) != 2 for row in rows):
+            raise ValueError("tmux: cannot verify frontend sessions")
+        attached = dict(row.split("\t") for row in rows).get(name)
         if attached not in (None, "0"):
             raise ValueError(busy)
-        if attached is None:
+        window = select_sidebar(name) if attached is not None else None
+        if window is None:
             with sessions.controller(root):
-                pass  # Reject while a start or sidebar holds the root controller.
-            size = shutil.get_terminal_size()
-            env = ["-e", "PATH=" + os.environ.get("PATH", "")]
-            if os.environ.get("GMAP_TMUX_SOCKET"):
-                env += ["-e", "GMAP_TMUX_SOCKET=" + os.environ["GMAP_TMUX_SOCKET"]]
-            sessions.tmux("new-session", "-d", "-s", name, "-c", str(root), "-x", str(size.columns),
-                          "-y", str(size.lines), *env, sys.executable, "-m", "gmap.sidebar")
-            # Session-scoped options only; user key bindings stay untouched.
-            sessions.tmux("set-option", "-t", name, "mouse", "on")
-            if os.environ.get("TMUX"):
-                sessions.tmux("set-option", "-t", name, "detach-on-destroy", "off")
-        select_sidebar(name)
+                size = shutil.get_terminal_size()
+                env = [item for key in ("PATH", "PYTHONPATH", "GMAP_TMUX_SOCKET")
+                       if key in os.environ for item in ("-e", key + "=" + os.environ[key])]
+                if attached is None:
+                    sessions.tmux("new-session", "-d", "-s", name, "-c", str(root),
+                                  "-x", str(size.columns), "-y", str(size.lines), *env,
+                                  sys.executable, "-m", "gmap.sidebar")
+                    # Session-scoped options only; user key bindings stay untouched.
+                    sessions.tmux("set-option", "-t", name, "mouse", "on")
+                    if os.environ.get("TMUX"):
+                        sessions.tmux("set-option", "-t", name, "detach-on-destroy", "off")
+                else:
+                    sessions.tmux("new-window", "-d", "-t", "=" + name + ":", "-c", str(root),
+                                  *env, sys.executable, "-m", "gmap.sidebar")
+            select_sidebar(name)
         # The exec'd tmux client inherits the lock and holds it while attached.
         os.set_inheritable(fd, True)
         sessions.attach("=" + name)
@@ -80,12 +90,31 @@ def busy_message(name):
 
 
 def select_sidebar(name):
-    """Make current the frontend window whose pane runs gmap.sidebar; leave the session unchanged when no single window does."""
+    """Select the unique living sidebar window, returning its ID when present."""
     rows = sessions.tmux("list-panes", "-s", "-t", "=" + name, "-F",
-                         "#{window_id}\t#{pane_start_command}").splitlines()
-    windows = {row.split("\t")[0] for row in rows if "gmap.sidebar" in row}
-    if len(windows) == 1:
-        sessions.tmux("select-window", "-t", windows.pop())
+                         "#{window_id}\t#{pane_dead}\t#{pane_start_command}").splitlines()
+    panes = [row.split("\t", 2) for row in rows]
+    if not panes or any(len(row) != 3 or row[1] not in ("0", "1") for row in panes):
+        raise ValueError("tmux: cannot verify frontend panes")
+    windows = {window for window, dead, command in panes
+               if dead == "0" and "gmap.sidebar" in command}
+    if len(windows) > 1:
+        raise ValueError("tmux: multiple living sidebar windows")
+    if windows:
+        window = windows.pop()
+        sessions.tmux("select-window", "-t", window)
+        return window
+    return None
+
+
+def detach_frontend(root):
+    """Detach the sole client of this exact frontend, never the nested viewer."""
+    name = frontend_name(root)
+    clients = sessions.tmux("list-clients", "-t", "=" + name, "-F", "#{client_tty}").splitlines()
+    if len(clients) > 1:
+        raise ValueError("tmux: cannot identify the current frontend client")
+    if clients:
+        sessions.tmux("detach-client", "-t", clients[0])
 
 
 def nested(*args):
@@ -376,6 +405,12 @@ class Sidebar:
                 continue
             key = ord(key) if isinstance(key, str) else key
             if key == ord("q"):
+                try:
+                    if os.environ.get("TMUX_PANE"):
+                        detach_frontend(self.root)
+                except ValueError as exc:
+                    self.message = str(exc)
+                    continue
                 return
             if key == ord("?"):
                 self.toggle_keys()
