@@ -72,6 +72,34 @@ class Picker(Fixture):
         self.assertEqual(self.bar.picker["index"], 0)
         self.assertFalse(any("update" in call for call in self.calls()))
 
+    def test_each_record_navigation_key_changes_selection(self):
+        self.run_keys("n", 10, "q")
+        self.assertEqual(self.bar.picker["index"], 0)
+        for key, index, work_id in (("j", 1, "work-a"), ("k", 0, "work-c"),
+                                    (curses.KEY_DOWN, 1, "work-a"),
+                                    (curses.KEY_UP, 0, "work-c")):
+            with self.subTest(key=key):
+                self.run_keys(key, "q")
+                self.assertEqual(self.bar.picker["index"], index)
+                self.run_keys(10, "q")
+                self.assertEqual(self.bar.picker["step"], "harness")
+                self.assertEqual(self.bar.picker["record"]["id"], work_id)
+                self.run_keys(27, "q")
+        self.assertFalse(any("update" in call for call in self.calls()))
+
+    def test_filter_matches_case_insensitive_id_only_substring(self):
+        query = "ORK-C"
+        self.assertTrue(all(query.lower() not in r["title"].lower() for r in self.records))
+        frames = self.run_keys("n", 10, *query, "q")
+        self.assertEqual(self.bar.picker["filter"], query)
+        self.assertEqual([r["id"] for r in self.bar.picker_choices()], ["work-c"])
+        self.assertTrue(any("work-c" in line for line in frames[-1]))
+        self.assertFalse(any("work-a" in line for line in frames[-1]))
+        self.run_keys(10, "q")
+        self.assertEqual(self.bar.picker["step"], "harness")
+        self.assertEqual(self.bar.picker["record"]["id"], "work-c")
+        self.assertFalse(any("update" in call for call in self.calls()))
+
     def test_empty_topics_and_empty_records_can_cancel(self):
         for topic in ("a", "b"):
             (self.root / topic / ".gmap.yaml").unlink()
