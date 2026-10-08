@@ -1,4 +1,5 @@
 """Persistent curses sidebar composed beside native tmux work terminals."""
+from contextlib import ExitStack
 import curses
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import time
 from gmap import mapping, sessions, tracker
 
 WIDTH = 58
@@ -63,15 +65,16 @@ def open_frontend(root):
                 if attached is None:
                     sessions.tmux("new-session", "-d", "-s", name, "-c", str(root),
                                   "-x", str(size.columns), "-y", str(size.lines), *env,
-                                  sys.executable, "-m", "gmap.sidebar")
+                                  sys.executable, "-m", "gmap.sidebar", "--startup")
                     # Session-scoped options only; user key bindings stay untouched.
                     sessions.tmux("set-option", "-t", name, "mouse", "on")
                     if os.environ.get("TMUX"):
                         sessions.tmux("set-option", "-t", name, "detach-on-destroy", "off")
                 else:
                     sessions.tmux("new-window", "-d", "-t", "=" + name + ":", "-c", str(root),
-                                  *env, sys.executable, "-m", "gmap.sidebar")
-            select_sidebar(name)
+                                  *env, sys.executable, "-m", "gmap.sidebar", "--startup")
+            if select_sidebar(name) is None:
+                raise ValueError("tmux: cannot verify created sidebar")
         # The exec'd tmux client inherits the lock and holds it while attached.
         os.set_inheritable(fd, True)
         sessions.attach("=" + name)
@@ -436,7 +439,19 @@ def main():
     root = Path.cwd().resolve()
     pane = os.environ["TMUX_PANE"]
     try:
-        with sessions.controller(root):  # Held for the frontend lifetime.
+        with ExitStack() as ownership:  # Held for the frontend lifetime.
+            # Creation holds the parent controller lock. Only its new child
+            # waits for that handoff; ordinary controller calls fail fast.
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    ownership.enter_context(sessions.controller(root))
+                    break
+                except ValueError as exc:
+                    if (sys.argv[1:] != ["--startup"] or time.monotonic() >= deadline
+                            or str(exc) != "controller: another start or sidebar owns this root"):
+                        raise
+                    time.sleep(0.02)
             viewer = sessions.tmux("split-window", "-h", "-d", "-t", pane, "-P", "-F",
                                    "#{pane_id}", *PLACEHOLDER, "Select work in the sidebar. Ctrl-b ; returns to it.")
             try:
