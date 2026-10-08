@@ -48,7 +48,7 @@ class SidebarKeys(Fixture):
         return frame[1:1 + len(sidebar.KEYS)]
 
     def test_footer_advertises_keys(self):
-        self.assertEqual(sidebar.HELP, "Enter open c Claude x Codex ? Keys q Quit")
+        self.assertEqual(sidebar.HELP, "Enter open c Claude x Codex s Spectre ? Keys q Quit")
         frame = self.run_keys("q")[0]
         self.assertEqual(frame[-1], sidebar.HELP)
 

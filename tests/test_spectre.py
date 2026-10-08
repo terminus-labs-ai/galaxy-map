@@ -1,0 +1,87 @@
+"""Spectre uses the same owned native terminals as the existing harnesses."""
+import time
+from unittest.mock import patch
+from fixtures import Fixture
+import test_cli
+from test_sidebar_keys import Screen
+from gmap import sessions, sidebar
+
+
+class Spectre(Fixture):
+    attach = test_cli.InstalledCLI.attach
+
+    def test_cli_launch_agents_cwd_reuse_open_and_exit(self):
+        self.assertEqual(self.cli("status", "work-a").strip(), "Not started")
+        for work, folder, agent in (("work-a", "a", "liara"), ("work-b", "b", "edi")):
+            self.assertIn("Alive", self.cli("start", work, "--harness", "spectre"))
+            session = sessions.inspect(self.root, work)
+            self.assertEqual(session["harness"], "spectre")
+            argv = ["--agent", agent, "--interface", "tui", "--session-id", work]
+            self.wait_output(session, "NATIVE")
+            output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
+            self.assertIn(str(self.root / folder) + " " + repr(argv), output)
+            self.assertEqual(self.cli("status", work).strip(), "Alive")
+            self.cli("start", work, "--harness", "spectre")
+            self.assertEqual(sessions.inspect(self.root, work), session)
+            self.attach(work)
+            self.assertEqual(sessions.inspect(self.root, work), session)
+        first = sessions.inspect(self.root, "work-a")
+        sessions.tmux("send-keys", "-t", first["pane"], "quit", "Enter")
+        self.wait_output(first, "USER:quit")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and sessions.inspect(self.root, "work-a")["state"] != "Exited":
+            time.sleep(.03)
+        self.assertIn("Exited", self.cli("status", "work-a"))
+        self.assertIn("USER:quit", self.cli("status", "work-a"))
+        self.attach("work-a", interactive=False)
+        self.cli("start", "work-a", "--harness", "spectre")
+        self.assertEqual(sessions.inspect(self.root, "work-a")["pane"], first["pane"])
+        self.assertEqual(sessions.inspect(self.root, "work-b")["state"], "Alive")
+
+    def test_agent_allowlist_and_fallback(self):
+        for agent in ("edi", "liara", "miranda", "tali", None, "", "diego"):
+            with self.subTest(agent=agent):
+                self.records[0]["assignee"] = agent
+                self.save()
+                self.cli("start", "work-a", "--harness", "spectre")
+                session = sessions.inspect(self.root, "work-a")
+                self.wait_output(session, "NATIVE")
+                output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
+                expected = agent if agent in ("edi", "liara", "miranda", "tali") else "edi"
+                self.assertIn(repr(["--agent", expected, "--interface", "tui",
+                                    "--session-id", "work-a"]), output)
+                sessions.tmux("kill-session", "-t", session["name"])
+
+    def test_unknown_owned_terminal_blocks_open_and_retry(self):
+        self.cli("start", "work-a", "--harness", "spectre")
+        session = sessions.inspect(self.root, "work-a")
+        sessions.tmux("set-option", "-p", "-t", session["pane"], "@gmap-ready", "unknown")
+        self.assertEqual(self.cli("status", "work-a").strip(), "Unknown")
+        self.assertIn("unverifiable", self.cli("open", "work-a", ok=False))
+        self.assertIn("uncertain launch", self.cli("start", "work-a", "--harness", "spectre", ok=False))
+        self.assertEqual(sessions.inspect(self.root, "work-a")["pane"], session["pane"])
+
+    def test_missing_native_does_not_reserve_terminal(self):
+        (self.bin / "sr2-spectre").unlink()
+        with patch("gmap.sessions.shutil.which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "launch: native harness unavailable"):
+                sessions.start(self.root, self.records[0], dict(path=self.root / "a"), "spectre")
+        # Hide any real Spectre binary as well; keep Python, bd and tmux available.
+        with patch.dict(self.env, PATH=str(self.bin) + ":/usr/bin:/bin"):
+            self.assertIn("launch: native harness unavailable",
+                          self.cli("start", "work-a", "--harness", "spectre", ok=False))
+        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+
+    def test_sidebar_s_launch_and_keys(self):
+        viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F",
+                               "#{pane_id}", "sleep", "60")
+        bar = sidebar.Sidebar(self.root, viewer)
+        screen = Screen([ord("s"), ord("q")])
+        with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
+                patch("gmap.sidebar.curses.curs_set"):
+            bar.run(screen)
+        session = sessions.inspect(self.root, "work-a")
+        self.assertEqual(session["harness"], "spectre")
+        self.assertIn("'liara'", self.wait_output(session, "NATIVE"))
+        self.assertIn("s Spectre", sidebar.HELP)
+        self.assertIn("c / x / s           start Claude / Codex / Spectre", sidebar.KEYS)

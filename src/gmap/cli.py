@@ -14,7 +14,7 @@ def main():
         command = commands.add_parser(name)
         command.add_argument("work_id")
         if name == "start":
-            command.add_argument("--harness", choices=("claude", "codex"), required=True)
+            command.add_argument("--harness", choices=sessions.HARNESSES, required=True)
     args = parser.parse_args()
     try:
         root = Path.cwd().resolve()

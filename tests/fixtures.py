@@ -32,7 +32,7 @@ class Fixture(TestCase):
         self.addCleanup(lambda: subprocess.run(sessions.command("kill-server"), capture_output=True))
         self.gmap = str(Path(__file__).resolve().parents[1] / ".venv/bin/gmap")
         self.records = [dict(id="work-a", title="Current A", status="open",
-                             labels=["gmap:show", "project:a"]),
+                             labels=["gmap:show", "project:a"], assignee="liara"),
                         dict(id="work-b", title="Current B", status="in_progress",
                              labels=["gmap:show", "project:b"])]
         self.data = dict(records=self.records, wisps=[])
@@ -52,7 +52,7 @@ elif "wisp" in sys.argv: print(json.dumps(dict(wisps=[dict(id=w["id"]) for w in 
 elif "show" in sys.argv: print(json.dumps([w for w in data["wisps"] if w["id"] == sys.argv[-1]]))
 else: print(json.dumps(data["records"]))
 ''')
-        for harness in ("claude", "codex"):
+        for harness in ("claude", "codex", "sr2-spectre"):
             self.executable(harness, '''import os, sys
 print("NATIVE", os.getcwd(), repr(sys.argv[1:]), flush=True)
 for line in sys.stdin:

@@ -1,11 +1,12 @@
 # Galaxy Map
 
-Selected live Beads work and persistent native Claude Code or Codex terminals.
+Selected live Beads work and persistent native Claude Code, Codex or Spectre terminals.
 Run on the tracker host from a root containing a real .beads directory.
 
 ## Setup
 
 Requires Python 3.12+, Beads, tmux and the installed native harnesses on PATH.
+For Spectre, sr2-spectre must be on PATH.
 
 ~~~bash
 python3 -m venv .venv
@@ -33,9 +34,13 @@ cd <tracker-root>
 gmap list
 gmap start <work-id> --harness claude
 gmap start <other-work-id> --harness codex
+gmap start <spectre-work-id> --harness spectre
 gmap open <work-id>
 gmap status <work-id>
 ~~~
+
+Spectre starts with the record's assignee when it is edi, liara, miranda or tali;
+otherwise it uses edi. Its session ID is the work ID.
 
 Open attaches the real native tmux terminal. Supply task context and answer setup
 prompts there. Detach with native tmux Ctrl-b then d and open another record.
@@ -67,7 +72,7 @@ keep running. Starts use the same operations as gmap start.
 |---|---|
 | Up/Down or k/j, mouse click | Select a record and show its terminal |
 | Enter | Focus the native terminal |
-| c / x | Start Claude / Codex for the selected record |
+| c / x / s | Start Claude / Codex / Spectre for the selected record |
 | r | Refresh the tracker and manifests |
 | q | Quit the sidebar only |
 

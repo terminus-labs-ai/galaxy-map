@@ -10,7 +10,20 @@ import subprocess
 import tempfile
 from gmap.mapping import workspace
 
+HARNESSES = ("claude", "codex", "spectre")
+SPECTRE_AGENTS = ("edi", "liara", "miranda", "tali")
 NOT_STARTED, UNKNOWN = "Not started", "Unknown"
+
+
+def native_command(harness, record):
+    """Build the native harness argv for this work record."""
+    if harness == "spectre":
+        agent = record.get("assignee")
+        if agent not in SPECTRE_AGENTS:
+            agent = "edi"
+        return ["sr2-spectre", "--agent", agent, "--interface", "tui",
+                "--session-id", record["id"]]
+    return [harness]
 
 
 def identity(root, work_id):
@@ -80,7 +93,7 @@ def inspect(root, work_id):
     tags = {key: tmux("show-options", "-p", "-v", "-t", pane, "@gmap-" + key)
             for key in ("root", "work", "harness", "workspace", "ready")}
     if (tags["root"] != json.dumps(str(root)) or tags["work"] != json.dumps(work_id)
-            or tags["harness"] not in ("claude", "codex")):
+            or tags["harness"] not in HARNESSES):
         raise ValueError("tmux: foreign or unverifiable session; launch disabled")
     try:
         folder = json.loads(tags["workspace"])
@@ -132,7 +145,8 @@ def launch(root, record, folder, harness):
     if folder is None:
         raise ValueError("launch: Unfiled record")
     cwd = workspace(root, folder["path"])
-    native = shutil.which(harness) if harness in ("claude", "codex") else None
+    argv = native_command(harness, record)
+    native = shutil.which(argv[0]) if harness in HARNESSES else None
     if not native:
         raise ValueError("launch: native harness unavailable")
     name = identity(root, record["id"])
@@ -143,7 +157,7 @@ def launch(root, record, folder, harness):
                            harness=harness, workspace=json.dumps(str(cwd)), ready="unknown").items():
         tmux("set-option", "-p", "-t", pane, "@gmap-" + key, value)
     tmux("set-option", "-w", "-t", pane, "remain-on-exit", "on")
-    tmux("respawn-pane", "-k", "-t", pane, "-c", str(cwd), "/usr/bin/env", native)
+    tmux("respawn-pane", "-k", "-t", pane, "-c", str(cwd), "/usr/bin/env", native, *argv[1:])
     tmux("set-option", "-p", "-t", pane, "@gmap-ready", "yes")
     return inspect(root, record["id"])
 

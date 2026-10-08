@@ -9,15 +9,15 @@ import sys
 import textwrap
 from gmap import mapping, sessions, tracker
 
-WIDTH = 46
-HELP = "Enter open c Claude x Codex ? Keys q Quit"
+WIDTH = 58
+HELP = "Enter open c Claude x Codex s Spectre ? Keys q Quit"
 KEYS = ["Keys (? or Esc closes)",
         "j/k, arrows, click  select work",
         "Enter               focus its terminal",
         "Ctrl-b ; or click   back to this sidebar",
         "Ctrl-b Ctrl-b       prefix in work terminal",
         "Ctrl-b 0            recover sidebar window",
-        "c / x               start Claude / Codex",
+        "c / x / s           start Claude / Codex / Spectre",
         "r                   refresh",
         "q                   quit sidebar; work runs"]
 PLACEHOLDER = [sys.executable, "-c",
@@ -236,7 +236,7 @@ class Sidebar:
                    ord("k"): lambda: self.move(-1), curses.KEY_UP: lambda: self.move(-1),
                    10: self.open, 13: self.open, curses.KEY_ENTER: self.open,
                    ord("c"): lambda: self.start("claude"), ord("x"): lambda: self.start("codex"),
-                   ord("r"): self.refresh}
+                   ord("s"): lambda: self.start("spectre"), ord("r"): self.refresh}
         while True:
             self.draw(screen)
             key = screen.getch()
