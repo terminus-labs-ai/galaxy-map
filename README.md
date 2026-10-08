@@ -82,14 +82,18 @@ keep running. Starts use the same operations as gmap start.
 
 Press n to list mapped topics by path. Enter opens the topic's open, in_progress,
 blocked and deferred records, newest updated first; * marks selected records.
-Type an ID or title substring to filter, Backspace to edit, j/k or arrows to move,
-and Enter to choose. Press c, x or s to add gmap:show and launch the harness.
+Each picker step shows its own shortcuts in the footer, including + Create
+when the record list is empty. Type an ID or title substring to filter,
+Backspace to edit, j/k or arrows to move, and Enter to choose. In the record
+filter, j/k, arrows, + and q are reserved for their actions; c/x/s/n/r/? remain
+filter text. Press c, x or s to add gmap:show and launch the harness.
 Esc returns one step, or closes the topic list; q quits. A label error prevents
 launch. After a successful label write, a launch error leaves the record selected:
 retry with its ordinary harness key. gmap select adds the same label from the CLI
 and prints the record's list line.
 
-In the record list, press + to enter a title. Backspace edits it; Enter creates
+In the record list, press + to enter a title. All printable characters, including
+q, are title text. Backspace edits it; Enter creates
 a durable task assigned to diego with the topic label, gmap:show and gmap:session,
 then offers the harness keys. Esc or an empty title returns without creating.
 Creation errors prevent launch. A launch error keeps the new record selected;

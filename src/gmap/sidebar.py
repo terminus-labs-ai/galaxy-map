@@ -11,6 +11,14 @@ from gmap import mapping, sessions, tracker
 
 WIDTH = 58
 HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
+PICKER_HELP = {
+    "topic": ["j/k, arrows move  Enter Choose  Esc Cancel  q Quit"],
+    "record": ["Other text filters ID/title; Backspace edits",
+               "j/k, arrows  Enter Choose  + Create  Esc Back  q Quit"],
+    "title": ["Type printable text (including q); Backspace edits",
+              "Enter Create  Esc Back"],
+    "harness": ["c Claude  x Codex  s Spectre  Esc Back  q Quit"],
+}
 KEYS = ["Keys (? or Esc closes)",
         "j/k, arrows, click  select work",
         "Enter               focus its terminal",
@@ -302,7 +310,8 @@ class Sidebar:
     def draw(self, screen):
         screen.erase()
         height, width = screen.getmaxyx()
-        body = max(height - 4, 1)
+        footer = PICKER_HELP[self.picker["step"]] if self.picker else [HELP]
+        body = max(height - len(footer) - 3, 1)
         self.top = max(0, (self.index or 0) - body + 1)
 
         def put(y, text, attr=0):
@@ -316,10 +325,8 @@ class Sidebar:
             put(0, f"New: {picker['step']} {picker['filter']}", curses.A_BOLD)
             if picker["step"] == "title":
                 put(1, "Title: " + picker["title"])
-                put(2, "Enter Create  Esc Back")
             elif picker["step"] == "harness":
                 put(1, f"{picker['record']['id']} {picker['record']['title']}")
-                put(2, "c Claude  x Codex  s Spectre  Esc Back")
             else:
                 choices = self.picker_choices()
                 top = max(0, picker["index"] - body + 1)
@@ -341,10 +348,12 @@ class Sidebar:
                 if y >= height - 3:
                     break
                 put(y, line)
-        put(height - 3, self.message)
+        put(height - len(footer) - 2, self.message)
         if self.error:
-            put(height - 2, f"Refresh failed: {self.error}; starts disabled", curses.A_BOLD)
-        put(height - 1, HELP)
+            put(height - len(footer) - 1,
+                f"Refresh failed: {self.error}; starts disabled", curses.A_BOLD)
+        for y, line in enumerate(footer, height - len(footer)):
+            put(y, line)
         screen.refresh()
 
     def run(self, screen):
