@@ -16,7 +16,10 @@ def main():
         command.add_argument("work_id")
         if name == "start":
             command.add_argument("--harness", choices=sessions.HARNESSES, required=True)
+            command.add_argument("--agent", choices=sessions.SPECTRE_AGENTS)
     args = parser.parse_args()
+    if args.command == "start" and args.agent is not None and args.harness != "spectre":
+        parser.error("--agent requires --harness spectre")
     try:
         root = Path.cwd().resolve()
         if args.command == "select":
@@ -46,7 +49,7 @@ def main():
             raise ValueError("selection: work ID is not selected in this root")
         folder, reason = mapping.mapped(record, folders)
         if args.command == "start":
-            session = sessions.start(root, record, folder, args.harness)
+            session = sessions.start(root, record, folder, args.harness, args.agent)
             print(mapping.text(f"{session['state']}; open with: gmap open {record['id']}"))
         elif args.command == "open":
             sessions.open_terminal(sessions.inspect(root, record["id"]))

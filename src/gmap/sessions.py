@@ -11,16 +11,16 @@ import tempfile
 from gmap.mapping import workspace
 
 HARNESSES = ("claude", "codex", "spectre")
-SPECTRE_AGENTS = ("edi", "liara", "miranda", "tali")
+SPECTRE_AGENTS = ("miranda", "edi", "liara", "tali")
 NOT_STARTED, UNKNOWN = "Not started", "Unknown"
 
 
-def native_command(harness, record):
+def native_command(harness, record, agent=None):
     """Build the native harness argv for this work record."""
+    if agent is not None and (harness != "spectre" or agent not in SPECTRE_AGENTS):
+        raise ValueError("launch: agent must be supported and used with Spectre")
     if harness == "spectre":
-        agent = record.get("assignee")
-        if agent not in SPECTRE_AGENTS:
-            agent = "edi"
+        agent = "miranda" if agent is None else agent
         return ["sr2-spectre", "--agent", agent, "--interface", "tui",
                 "--session-id", record["id"]]
     return [harness]
@@ -128,13 +128,14 @@ def status(root, work_id):
     return session, session["state"], ""
 
 
-def start(root, record, folder, harness):
+def start(root, record, folder, harness, agent=None):
     with controller(root):
-        return launch(root, record, folder, harness)
+        return launch(root, record, folder, harness, agent)
 
 
-def launch(root, record, folder, harness):
+def launch(root, record, folder, harness, agent=None):
     """Start or reuse the owned terminal; the caller holds controller(root)."""
+    argv = native_command(harness, record, agent)
     existing = inspect(root, record["id"])
     if existing:
         if existing["state"] == UNKNOWN:
@@ -145,7 +146,6 @@ def launch(root, record, folder, harness):
     if folder is None:
         raise ValueError("launch: Unfiled record")
     cwd = workspace(root, folder["path"])
-    argv = native_command(harness, record)
     native = shutil.which(argv[0]) if harness in HARNESSES else None
     if not native:
         raise ValueError("launch: native harness unavailable")

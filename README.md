@@ -38,12 +38,14 @@ gmap select <work-id>
 gmap start <work-id> --harness claude
 gmap start <other-work-id> --harness codex
 gmap start <spectre-work-id> --harness spectre
+gmap start <other-spectre-work-id> --harness spectre --agent tali
 gmap open <work-id>
 gmap status <work-id>
 ~~~
 
-Spectre starts with the record's assignee when it is edi, liara, miranda or tali;
-otherwise it uses edi. Its session ID is the work ID.
+Spectre defaults to Miranda regardless of the record's assignee. Use --agent
+miranda, edi, liara or tali to choose explicitly; --agent requires Spectre.
+Its session ID is the work ID. Agent choice never changes tracker fields.
 
 Open attaches the real native tmux terminal. Supply task context and answer setup
 prompts there. Detach with native tmux Ctrl-b then d and open another record.
@@ -75,7 +77,7 @@ keep running. Starts use the same operations as gmap start.
 |---|---|
 | Up/Down or k/j, mouse click | Select a record and show its terminal |
 | Enter | Focus the native terminal |
-| c / x / s | Start Claude / Codex / Spectre for the selected record |
+| c / x / s | Start Claude / Codex, or choose a Spectre agent |
 | n | Pick a topic and work record, then a harness |
 | r | Refresh the tracker and manifests |
 | q | Detach this frontend client and quit its sidebar |
@@ -86,7 +88,14 @@ Each picker step shows its own shortcuts in the footer, including + Create
 when the record list is empty. Type an ID or title substring to filter,
 Backspace to edit, j/k or arrows to move, and Enter to choose. In the record
 filter, j/k, arrows, + and q are reserved for their actions; c/x/s/n/r/? remain
-filter text. Press c, x or s to add gmap:show and launch the harness.
+filter text. Press c or x to add gmap:show and launch the harness. Press s
+to choose a Spectre agent, then confirm to add gmap:show and launch.
+
+From either the work list or harness picker, s opens the agent chooser with
+Miranda selected each time. Up/Down move through Miranda, EDI, Liara and Tali,
+stopping at each end. Enter launches; Esc returns to the originating screen
+without a launch or selection-label write; q quits. Choosing another agent
+reuses an existing owned terminal without replacing its process.
 Esc returns one step, or closes the topic list; q quits. A label error prevents
 launch. After a successful label write, a launch error leaves the record selected:
 retry with its ordinary harness key. gmap select adds the same label from the CLI

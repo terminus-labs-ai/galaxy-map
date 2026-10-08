@@ -31,6 +31,7 @@ KEYS = ["Keys (? or Esc closes)",
         "n                   pick topic and work to start",
         "r                   refresh",
         "q                   quit sidebar; work runs"]
+AGENT_HELP = ["Up/Down Choose agent  Enter Launch  Esc Back  q Quit"]
 PLACEHOLDER = [sys.executable, "-c",
                "import sys, time; print(sys.argv[1], flush=True); time.sleep(1e9)"]
 
@@ -156,6 +157,7 @@ class Sidebar:
         self.error = self.message = ""
         self.keys = False
         self.picker = None
+        self.agent_choice = None
         self.refresh()
 
     def refresh(self):
@@ -216,15 +218,18 @@ class Sidebar:
         else:
             self.message = "No managed terminal to open"
 
-    def start(self, harness):
+    def start(self, harness, agent=None):
         row = self.selected()
         if row is None:
             return
         if self.error:
             self.message = "Start disabled until Refresh succeeds"
             return
+        if harness == "spectre" and agent is None:
+            self.choose_agent(row["record"], "work")
+            return
         try:
-            row["session"] = sessions.launch(self.root, row["record"], row["folder"], harness)
+            row["session"] = sessions.launch(self.root, row["record"], row["folder"], harness, agent)
             row["state"] = row["session"]["state"]
             self.show()
         except ValueError as exc:
@@ -250,9 +255,13 @@ class Sidebar:
     def pick_record(self, record):
         self.picker.update(step="harness", record=record)
 
-    def pick_harness(self, harness):
+    def pick_harness(self, harness, agent=None):
         record = self.picker["record"]
+        if harness == "spectre" and agent is None:
+            self.choose_agent(record, "harness")
+            return
         try:
+            sessions.native_command(harness, record, agent)
             if "gmap:show" not in record.get("labels", []):
                 tracker.select(self.root, record["id"])
                 record.setdefault("labels", []).append("gmap:show")
@@ -261,11 +270,35 @@ class Sidebar:
             for i, row in enumerate(self.rows):
                 if row["record"] and row["record"]["id"] == record["id"]:
                     self.select(i)
-                    self.start(harness)
+                    self.start(harness, agent)
                     return
             self.message = self.error or "selection: chosen record is absent after Refresh"
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             self.message = str(exc)
+
+    def choose_agent(self, record, origin):
+        self.agent_choice = dict(record=record, origin=origin, index=0)
+        self.message = ""
+
+    def agent_key(self, key):
+        if self.agent_choice is None or key == ord("q"):
+            return False
+        choice = self.agent_choice
+        if key == 27:
+            self.agent_choice = None
+            self.message = ""
+        elif key in (curses.KEY_DOWN, curses.KEY_UP):
+            delta = 1 if key == curses.KEY_DOWN else -1
+            choice["index"] = min(max(choice["index"] + delta, 0),
+                                  len(sessions.SPECTRE_AGENTS) - 1)
+        elif key in (10, 13, curses.KEY_ENTER):
+            agent = sessions.SPECTRE_AGENTS[choice["index"]]
+            self.agent_choice = None
+            if choice["origin"] == "harness":
+                self.pick_harness("spectre", agent)
+            else:
+                self.start("spectre", agent)
+        return True
 
     def picker_key(self, key):
         character = key if isinstance(key, str) else chr(key) if 0 <= key <= 255 else ""
@@ -342,7 +375,8 @@ class Sidebar:
     def draw(self, screen):
         screen.erase()
         height, width = screen.getmaxyx()
-        footer = PICKER_HELP[self.picker["step"]] if self.picker else [HELP]
+        footer = (AGENT_HELP if self.agent_choice else
+                  PICKER_HELP[self.picker["step"]] if self.picker else [HELP])
         body = max(height - len(footer) - 3, 1)
         self.top = max(0, (self.index or 0) - body + 1)
 
@@ -352,7 +386,15 @@ class Sidebar:
             except curses.error:
                 pass
         put(0, "Galaxy Map", curses.A_BOLD)
-        if self.picker:
+        if self.agent_choice:
+            choice = self.agent_choice
+            put(0, "Spectre: Choose agent", curses.A_BOLD)
+            record = choice["record"]
+            put(1, f"{record['id']} {record['title']}")
+            for i, agent in enumerate(sessions.SPECTRE_AGENTS):
+                put(i + 2, "EDI" if agent == "edi" else agent.title(),
+                    curses.A_REVERSE if i == choice["index"] else 0)
+        elif self.picker:
             picker = self.picker
             put(0, f"New: {picker['step']} {picker['filter']}", curses.A_BOLD)
             if picker["step"] == "title":
@@ -372,10 +414,10 @@ class Sidebar:
         elif self.keys:
             for y, line in enumerate(KEYS[:body], 1):
                 put(y, line)
-        drawn = [] if self.keys or self.picker else self.rows[self.top:self.top + body]
+        drawn = [] if self.keys or self.picker or self.agent_choice else self.rows[self.top:self.top + body]
         for y, row in enumerate(drawn, 1):
             put(y, label(row), curses.A_REVERSE if self.top + y - 1 == self.index else 0)
-        if not self.keys and not self.picker and not self.error and not any(row["record"] for row in self.rows):
+        if not (self.keys or self.picker or self.agent_choice or self.error) and not any(row["record"] for row in self.rows):
             for y, line in enumerate(textwrap.wrap(tracker.NONE_SELECTED, max(width - 1, 1)), len(drawn) + 1):
                 if y >= height - 3:
                     break
@@ -404,9 +446,15 @@ class Sidebar:
         while True:
             self.draw(screen)
             key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
+            code = ord(key) if isinstance(key, str) else key
+            if self.agent_choice is not None:
+                if code == ord("q"):
+                    return
+                if self.agent_key(code):
+                    continue
             if self.picker_key(key):
                 continue
-            key = ord(key) if isinstance(key, str) else key
+            key = code
             if key == ord("q"):
                 try:
                     if os.environ.get("TMUX_PANE"):
