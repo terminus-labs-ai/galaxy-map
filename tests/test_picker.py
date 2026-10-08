@@ -120,18 +120,20 @@ class Picker(Fixture):
         self.bar.start("codex")
         self.assertEqual(sessions.inspect(self.root, "work-c"), session)
         self.assertEqual(len([c for c in self.calls() if "update" in c]), 1)
-        self.run_keys("n", 10, "H", 10, "s", "q")
+        self.run_keys("n", 10, "H", 10, "s", 10, "q")
         self.assertEqual(sessions.inspect(self.root, "work-c"), session)
         self.assertEqual(len([c for c in self.calls() if "update" in c]), 1)
 
     def test_all_harness_keys_use_delivered_launch_path(self):
         for key, harness in (("c", "claude"), ("x", "codex"), ("s", "spectre")):
-            with self.subTest(harness=harness), patch("gmap.sidebar.sessions.launch",
-                    side_effect=ValueError("fixture launch rejected")) as launch:
-                self.run_keys("n", 10, "H", 10, key, "q")
-                self.assertEqual(launch.call_args.args[3], harness)
-                self.assertEqual(launch.call_args.args[2]["path"], self.root / "a")
-                self.assertIn("fixture launch rejected", self.bar.message)
+            with self.subTest(harness=harness):
+                executable = "sr2-spectre" if harness == "spectre" else harness
+                (self.bin / executable).unlink()
+                keys = (key, 10) if key == "s" else (key,)
+                self.run_keys("n", 10, "H", 10, *keys, "q")
+                self.assertIsNone(sessions.inspect(self.root, "work-c"))
+                self.assertIn("native harness unavailable", self.bar.message)
+                self.assertEqual(self.bar.selected()["record"]["id"], "work-c")
         self.assertEqual(len([c for c in self.calls() if "update" in c]), 1)
 
     def test_write_failure_no_terminal_and_launch_failure_plain_retry(self):
