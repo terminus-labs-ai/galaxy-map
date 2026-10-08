@@ -1,6 +1,7 @@
 """Frontend recovery safety at the tmux process boundary."""
 import subprocess
 import time
+from unittest import TestCase
 from unittest.mock import patch
 from tests.fixtures import Fixture
 from gmap import sessions, sidebar
@@ -143,46 +144,50 @@ class FrontendLifecycle(Fixture):
         self.attach.assert_not_called()
 
 
-class FrontendStartupLock(Fixture):
+class FrontendStartupLock(TestCase):
     def test_delayed_tmux_return_keeps_fresh_and_recovered_sidebar_alive(self):
         real_run = subprocess.run
         for recovered in (False, True):
             with self.subTest(recovered=recovered):
-                real_run(sessions.command("kill-server"), capture_output=True)
-                name = sidebar.frontend_name(self.root)
-                if recovered:
-                    sessions.tmux("new-session", "-d", "-s", name, "sleep 600")
-                survivors = sessions.tmux("list-panes", "-s", "-t", "=" + name,
-                                         "-F", "#{window_id} #{pane_id} #{pane_pid}") if recovered else None
+                fixture = Fixture()
+                try:
+                    fixture.setUp()
+                    name = sidebar.frontend_name(fixture.root)
+                    if recovered:
+                        sessions.tmux("new-session", "-d", "-s", name, "sleep 600")
+                    survivors = sessions.tmux("list-panes", "-s", "-t", "=" + name,
+                                             "-F", "#{window_id} #{pane_id} #{pane_pid}") if recovered else None
 
-                def delayed_creation(argv, **kwargs):
-                    result = real_run(argv, **kwargs)
-                    if argv[3] in ("new-session", "new-window"):
-                        time.sleep(0.7)
-                    return result
+                    def delayed_creation(argv, **kwargs):
+                        result = real_run(argv, **kwargs)
+                        if argv[3] in ("new-session", "new-window"):
+                            time.sleep(0.7)
+                        return result
 
-                def attach_verified(target):
-                    self.assertEqual(target, "=" + name)
-                    deadline = time.monotonic() + 3
-                    while time.monotonic() < deadline:
-                        try:
-                            with sessions.controller(self.root):
-                                pass
-                        except ValueError:
-                            break
-                        time.sleep(0.02)
-                    else:
-                        self.fail("sidebar did not acquire lifetime root ownership")
-                    panes = sessions.tmux("list-panes", "-s", "-t", target,
-                                          "-F", "#{pane_dead} #{pane_start_command}")
-                    self.assertEqual(sum(line.startswith("0 ") and "gmap.sidebar" in line
-                                         for line in panes.splitlines()), 1)
-                    if survivors:
-                        after = sessions.tmux("list-panes", "-s", "-t", target,
-                                              "-F", "#{window_id} #{pane_id} #{pane_pid}")
-                        self.assertTrue(set(survivors.splitlines()) <= set(after.splitlines()))
+                    def attach_verified(target):
+                        self.assertEqual(target, "=" + name)
+                        deadline = time.monotonic() + 3
+                        while time.monotonic() < deadline:
+                            try:
+                                with sessions.controller(fixture.root):
+                                    pass
+                            except ValueError:
+                                break
+                            time.sleep(0.02)
+                        else:
+                            self.fail("sidebar did not acquire lifetime root ownership")
+                        panes = sessions.tmux("list-panes", "-s", "-t", target,
+                                              "-F", "#{pane_dead} #{pane_start_command}")
+                        self.assertEqual(sum(line.startswith("0 ") and "gmap.sidebar" in line
+                                             for line in panes.splitlines()), 1)
+                        if survivors:
+                            after = sessions.tmux("list-panes", "-s", "-t", target,
+                                                  "-F", "#{window_id} #{pane_id} #{pane_pid}")
+                            self.assertTrue(set(survivors.splitlines()) <= set(after.splitlines()))
 
-                with patch("gmap.sidebar.subprocess.run", side_effect=delayed_creation), \
-                        patch("gmap.sessions.attach", side_effect=attach_verified) as attach:
-                    sidebar.open_frontend(self.root)
-                    attach.assert_called_once_with("=" + name)
+                    with patch("gmap.sidebar.subprocess.run", side_effect=delayed_creation), \
+                            patch("gmap.sessions.attach", side_effect=attach_verified) as attach:
+                        sidebar.open_frontend(fixture.root)
+                        attach.assert_called_once_with("=" + name)
+                finally:
+                    fixture.doCleanups()
