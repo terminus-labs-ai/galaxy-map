@@ -64,6 +64,12 @@ def select(root, work_id):
     return invoke(root, "update", work_id, "--add-label", "gmap:show", readonly=False)
 
 
+def hide(root, work_id):
+    """Remove gmap:show without changing any other record fields."""
+    verify(root)
+    return invoke(root, "update", work_id, "--remove-label", "gmap:show", readonly=False)
+
+
 def create(root, title, label):
     """Create a durable task for the topic, selected for a native session."""
     verify(root)

@@ -41,7 +41,7 @@ KEYS = ["Keys (? or Esc closes)",
         "n                   pick topic and work to start",
         "r                   refresh",
         "a                   show active / all",
-        "h                   hide work (coming next)",
+        "h                   hide work unless Alive",
         "q                   quit sidebar; work runs",
         "",
         "Icons  ▶ Alive  ■ Exited  · Not started  ? Unknown",
@@ -413,6 +413,20 @@ class Sidebar:
         except ValueError as exc:
             self.message = str(exc)
 
+    def hide(self):
+        row = self.selected()
+        if row is None:
+            return
+        if row["state"] == "Alive":
+            self.message = "Cannot hide Alive work; wait for it to exit"
+            return
+        try:
+            tracker.hide(self.root, row["record"]["id"])
+        except (OSError, ValueError) as exc:
+            self.message = str(exc)
+            return
+        self.refresh()
+
     def open_picker(self):
         try:
             topics, warnings = mapping.discover(self.root)
@@ -641,7 +655,8 @@ class Sidebar:
                    10: self.open, 13: self.open, curses.KEY_ENTER: self.open,
                    ord("c"): lambda: self.start("claude"), ord("x"): lambda: self.start("codex"),
                    ord("s"): lambda: self.start("spectre"), ord("r"): self.refresh,
-                   ord("n"): self.open_picker, ord("a"): self.toggle_active}
+                   ord("n"): self.open_picker, ord("a"): self.toggle_active,
+                   ord("h"): self.hide}
         while True:
             self.draw(screen)
             key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()

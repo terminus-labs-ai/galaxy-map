@@ -25,7 +25,8 @@ id_prefix: example # Optional; defaults to the project label slug
 
 Select work with its existing gmap:show label and manifest membership label.
 Galaxy Map reads the live tracker, including wisps. Its only tracker writes are
-adding gmap:show and creating session records; it never changes status, assignee,
+adding gmap:show, removing it when hiding a row, and creating session records;
+it never changes status, assignee,
 closure or other labels on existing records.
 Duplicate or conflicting mappings are Unfiled and cannot launch. Symlinks and
 nested tracker roots are excluded; invalid manifests produce warnings.
@@ -96,7 +97,7 @@ Session icons: ▶ Alive (green), ■ Exited (yellow), · Not started (gray),
 Gray uses color 8 on terminals with at least 16 colors, otherwise dim text.
 Monochrome terminals retain the glyphs, bold titles and reverse selection.
 Shortcut keys are green when colors are available. Press ? for the keys panel
-and icon legend; h is documented there for the next sidebar increment.
+and icon legend.
 
 | Key (sidebar focused) | Action |
 |---|---|
@@ -107,8 +108,15 @@ and icon legend; h is documented there for the next sidebar increment.
 | n | Pick a topic and work record, then a harness |
 | r | Refresh the tracker and manifests |
 | a | Toggle active sessions / all selected work |
+| h | Hide the selected row unless its session is Alive |
 | ? | Toggle the keys panel and icon legend |
 | q | Detach this frontend client and quit its sidebar |
+
+Press h to remove only gmap:show from a Not started, Exited or Unknown row.
+The list refreshes immediately. Alive sessions refuse hiding; a failed write
+keeps the row and shows the error. Hiding leaves native sessions, panes,
+processes and history intact. Select the bead again through the picker to
+restore its row.
 
 Press n to list mapped topics by path. Enter opens the topic's open, in_progress,
 blocked and deferred records, newest updated first; * marks selected records.
