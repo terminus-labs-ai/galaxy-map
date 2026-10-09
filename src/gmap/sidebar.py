@@ -12,6 +12,13 @@ import time
 from gmap import mapping, sessions, tracker
 
 WIDTH = 58
+GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
+TOPIC_CELLS = 10
+SESSION_ICONS = {"Alive": ("▶", curses.COLOR_GREEN), "Exited": ("■", curses.COLOR_YELLOW),
+                 sessions.NOT_STARTED: ("·", GRAY), sessions.UNKNOWN: ("?", curses.COLOR_RED)}
+BEAD_ICONS = {"open": ("○", None), "in_progress": ("◐", curses.COLOR_CYAN),
+              "blocked": ("●", curses.COLOR_RED), "deferred": ("‖", GRAY),
+              "closed": ("✓", GRAY), "pinned": ("▪", None), "hooked": ("◇", curses.COLOR_CYAN)}
 HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
 PICKER_HELP = {
     "topic": ["j/k, arrows move  Enter Choose  Esc Cancel  q Quit"],
@@ -30,7 +37,12 @@ KEYS = ["Keys (? or Esc closes)",
         "c / x / s           start Claude / Codex / Spectre",
         "n                   pick topic and work to start",
         "r                   refresh",
-        "q                   quit sidebar; work runs"]
+        "q                   quit sidebar; work runs",
+        "",
+        "Icons  ▶ Alive  ■ Exited  · Not started  ? Unknown",
+        "       ○ open  ◐ in_progress  ● blocked",
+        "       ‖ deferred  ✓ closed  ▪ pinned",
+        "       ◇ hooked  - any other status"]
 AGENT_HELP = ["Up/Down Choose agent  Enter Launch  Esc Back  q Quit"]
 PLACEHOLDER = [sys.executable, "-c",
                "import sys, time; print(sys.argv[1], flush=True); time.sleep(1e9)"]
@@ -128,26 +140,196 @@ def nested(*args):
     return ["/usr/bin/env", "-u", "TMUX", *base, *args]
 
 
-def tree(root, records, folders):
-    placed = [(record, *mapping.mapped(record, folders)) for record in records]
-    groups = [(f["name"], max(len(f["path"].relative_to(root).parts) - 1, 0), f)
-              for f in sorted(folders, key=lambda f: f["path"])] + [("Unfiled", 0, None)]
+def short_id(work_id, folder):
+    """Strip exactly one matching '<prefix>-' with a non-empty remainder (FR 5)."""
+    if folder is None:
+        return work_id
+    prefix = folder.get("id_prefix")
+    if not prefix:
+        label = folder.get("label", "")
+        prefix = label[len("project:"):] if label.startswith("project:") else None
+    if prefix and work_id.startswith(prefix + "-") and len(work_id) > len(prefix) + 1:
+        return work_id[len(prefix) + 1:]
+    return work_id
+
+
+def tier(row):
+    """Priority tier (FR 8): 1 needs Diego now, 4 is closed."""
+    if row["state"] in (sessions.UNKNOWN, "Exited"):
+        return 1
+    if row["state"] == "Alive" or row["record"]["status"] in ("in_progress", "hooked"):
+        return 2
+    if row["record"]["status"] == "closed":
+        return 4
+    return 3
+
+
+def work_key(row):
+    record = row["record"]
+    # Descending updated_at via per-character complements: longer timestamps sort first,
+    # and the empty key of a missing timestamp compares last in its tier.
+    return (tier(row), tuple(-ord(c) for c in record.get("updated_at", "")), record["id"])
+
+
+def work_rows(root, records, folders):
+    """One flat list of record rows; tiers depend on session state, so rows are
+    priority-sorted after the session probe (FR 1, FR 8)."""
     rows = []
-    for name, depth, folder in groups:
-        members = [dict(record=r, folder=f, reason=reason, depth=depth + 1,
-                        session=None, state=sessions.NOT_STARTED)
-                   for r, f, reason in placed if f is folder]
-        if folder is not None or members:
-            rows += [dict(text="  " * depth + name + "/", record=None)] + members
+    for record in records:
+        folder, reason = mapping.mapped(record, folders)
+        rows.append(dict(record=record, folder=folder, reason=reason,
+                         session=None, state=sessions.NOT_STARTED))
     return rows
 
 
-def label(row):
-    if row["record"] is None:
-        return row["text"]
+def topic_cell(row):
+    name = row["folder"]["name"] if row["folder"] else "unfiled"
+    name = mapping.text(name)
+    if len(name) > TOPIC_CELLS:
+        name = name[:TOPIC_CELLS - 1] + "…"
+    return name.ljust(TOPIC_CELLS)
+
+
+def footer_segments(text):
+    """Shortcut words green, everything else the terminal default (FR 7)."""
+    words = text.split()
+    segments = []
+    for index, word in enumerate(words):
+        segments.append((word, "green" if index % 2 == 0 else None))
+        if index + 1 < len(words):
+            segments.append((" ", None))
+    if not segments:
+        segments = [(text, None)]
+    return segments
+
+
+def keys_segments(line):
+    """Shortcut keys green and labels default; icon-legend lines stay default."""
+    if any(glyph in line for glyph in ("▶", "■", "·", "?", "○", "◐", "●", "‖", "✓", "▪", "◇")):
+        return [(line, None)]
+    return footer_segments(line)
+
+
+class Palette:
+    """Gray is color 8 on 256-pair terminals. Elsewhere a gray cell carries no
+    color pair: at 8 colors it dims, and on monochrome terminals the
+    ALT_CHARSET bit maps high codepoints to blank screen codes, so raw glyphs
+    never masquerade as color pairs and styling falls back to bold, dim and
+    reverse (FR 7)."""
+
+    def __init__(self, screen):
+        self.screen = screen
+        self.colorable = curses.has_colors() and curses.COLOR_PAIRS > 1
+        self.width = WIDTH
+        # COLOR_PAIRS is 64 before real init_color, so gray pairs only on 256-pair terminals.
+        self.gray_pair = 1 if (self.colorable and curses.COLORS >= 16
+                               and curses.COLOR_PAIRS >= 256) else 0
+        self.pairs = {8: 1} if self.gray_pair else {}
+        if self.gray_pair:
+            curses.start_color()
+            curses.use_default_colors()
+            curses.init_pair(1, GRAY, -1)
+        self.monochrome = not curses.COLORS
+        self.dim = curses.A_DIM if curses.COLORS else 0
+
+    def cells(self, text):
+        """Readable text with every cell bound to the text's own codepoint."""
+        return [(ch, curses.A_ALTCHARSET | ord(ch)) if self.monochrome and ord(ch) > 0xff
+                else (ch, 0) for ch in text]
+
+    def gray(self):
+        return curses.color_pair(self.gray_pair) if self.gray_pair else (
+            curses.A_DIM if curses.COLORS else 0)
+
+    def color(self, color):
+        """Attribute for one glyph; color 8 means gray, None means terminal default."""
+        if color == GRAY:
+            return self.gray()
+        if not self.colorable or color is None:
+            return 0
+        if color not in self.pairs:
+            self.pairs[color] = len(self.pairs) + 1
+            curses.init_pair(self.pairs[color], color, -1)
+        return curses.color_pair(self.pairs[color])
+
+    def error(self):
+        return self.color(curses.COLOR_RED) | curses.A_BOLD if curses.COLORS >= 16 else curses.A_BOLD
+
+    def draw(self, screen, y, segments, reverse=False):
+        """Write segments left to right from column 0 of row y; a reverse row
+        fills to the last writable column so selection reads as full width."""
+        x = 0
+        last = self.color(GRAY)
+        for text, color in segments:
+            text = mapping.text(text)
+            if x >= self.width:
+                break
+            if color == "bold":
+                attr = curses.A_BOLD
+            elif color == "error":
+                attr = self.error()
+            else:
+                attr = self.color(GRAY if color == "gray" else
+                                  curses.COLOR_GREEN if color == "green" else None)
+            last = attr
+            full = reverse and text and x + len(text) > self.width
+            if full:
+                text = text[:self.width - x]
+            self.put(y, x, text, attr, reverse)
+            x += len(text)
+            if full:
+                return
+        if reverse and x < self.width:
+            self.put(y, x, " " * (self.width - x), last, True)
+
+    def put(self, y, x, text, attr, reverse=False):
+        if reverse:
+            attr |= curses.A_REVERSE
+        if self.monochrome and not (attr & curses.A_REVERSE) and str(text):
+            for ch in str(text):
+                if x >= self.width:
+                    return
+                self.put(y, x, ch, attr | (curses.A_ALTCHARSET | ord(ch)) if ord(ch) > 0xff else attr)
+                x += 1
+            return
+        try:
+            self.screen.addnstr(y, x, str(text), max(self.width - x, 1), attr)
+        except curses.error:
+            pass
+
+    def pad(self, y, x, reverse=False):
+        """Extend the row's final attribute to the last writable column."""
+        if reverse:
+            step = max(self.width - x, 1)
+            for offset in range(0, self.width - x, step):
+                self.put(y, x + offset, " " * min(step, self.width - x - offset), 0, True)
+
+
+def row_draw(palette, screen, y, row, id_width, limit, selected):
+    """Draw one work row: gray topic, colored session and bead icons, gray short
+    ID, bold title, gray reason. Truncation drops the reason first, then ends
+    the title with an ellipsis; the icon and ID columns never shift (FR 1-7)."""
     record = row["record"]
-    text = f"{record['id']} {record['title']} [{record['status']}] {row['state']}"
-    return "  " * row["depth"] + text + (f" ({row['reason']})" if row["reason"] else "")
+    session_glyph, session_color = SESSION_ICONS.get(row["state"], ("?", curses.COLOR_RED))
+    bead_glyph, bead_color = BEAD_ICONS.get(record["status"], ("-", GRAY))
+    short = mapping.text(short_id(record["id"], row["folder"]))
+    title = mapping.text(record["title"])
+    reason = mapping.text(row["reason"]) if row["reason"] else ""
+    topic = topic_cell(row)
+    fixed = len(topic) + 3 + id_width + 1  # topic + " s b " (3 gaps) + id and pad + gap
+    if len(title) > limit - fixed:
+        title, reason = title[:max(limit - fixed - 1, 0)] + "\u2026", ""
+    elif fixed + len(title) + (3 + len(reason) if reason else 0) > limit:
+        reason = ""
+    segments = [(topic, "gray"), (" ", None),
+                (session_glyph, session_color), (" ", None),
+                (bead_glyph, bead_color), (" ", None),
+                (short.ljust(id_width), "gray"), (" ", None),
+                (title, "bold")]
+    if reason:
+        segments.append((" ", None))
+        segments.append(("(" + reason + ")", "gray"))
+    palette.draw(screen, y, segments, reverse=selected)
 
 
 class Sidebar:
@@ -170,10 +352,10 @@ class Sidebar:
             return
         selected = self.selected()
         self.error, self.message = "", "; ".join(warnings)
-        self.rows = tree(self.root, records, folders)
+        self.rows = work_rows(self.root, records, folders)
         for row in self.rows:
-            if row["record"]:
-                self.inspect(row)
+            self.inspect(row)
+        self.rows.sort(key=work_key)  # Priority order once tiers know their session state.
         choices = [i for i, row in enumerate(self.rows) if row["record"]]
         kept = [i for i in choices if selected and
                 self.rows[i]["record"]["id"] == selected["record"]["id"]]
@@ -387,12 +569,17 @@ class Sidebar:
     def draw(self, screen):
         screen.erase()
         height, width = screen.getmaxyx()
+        palette = Palette(screen)
         footer = (AGENT_HELP if self.agent_choice else
                   PICKER_HELP[self.picker["step"]] if self.picker else [HELP])
-        body = max(height - len(footer) - 3, 1)
+        # The footer is a single logical line (curses wraps a narrow one), so the
+        # list body leaves one line for the title plus one gap and the message.
+        body = max(height - 3, 1)
         if self.follow:
             self.top = max(0, (self.index or 0) - body + 1)
         self.top = min(max(self.top, 0), max(0, len(self.rows) - body))
+        # Row 0 is the title; the list starts below one blank line.
+        first = 1
 
         def put(y, text, attr=0):
             try:
@@ -426,22 +613,28 @@ class Sidebar:
                 if not choices:
                     put(1, "No mapped topics" if picker["step"] == "topic" else "No matching records")
         elif self.keys:
-            for y, line in enumerate(KEYS[:body], 1):
-                put(y, line)
+            for y, line in enumerate(KEYS[:body], first):
+                palette.draw(screen, y, keys_segments(line))
         drawn = [] if self.keys or self.picker or self.agent_choice else self.rows[self.top:self.top + body]
-        for y, row in enumerate(drawn, 1):
-            put(y, label(row), curses.A_REVERSE if self.top + y - 1 == self.index else 0)
+        if drawn:
+            id_width = max(len(short_id(row["record"]["id"], row["folder"])) for row in drawn)
+            for y, row in enumerate(drawn, first):
+                row_draw(palette, screen, y, row, id_width, width - 1,
+                         self.top + y - first == self.index)
         if not (self.keys or self.picker or self.agent_choice or self.error) and not any(row["record"] for row in self.rows):
             for y, line in enumerate(textwrap.wrap(tracker.NONE_SELECTED, max(width - 1, 1)), len(drawn) + 1):
-                if y >= height - 3:
+                if y >= height - 2:
                     break
                 put(y, line)
         put(height - len(footer) - 2, self.message)
         if self.error:
-            put(height - len(footer) - 1,
-                f"Refresh failed: {self.error}; starts disabled", curses.A_BOLD)
+            palette.draw(screen, height - len(footer) - 1,
+                         [(f"Refresh failed: {self.error}; starts disabled", "error")])
         for y, line in enumerate(footer, height - len(footer)):
-            put(y, line)
+            if line is HELP:
+                palette.draw(screen, y, keys_segments(line))
+            else:
+                put(y, line)
         screen.refresh()
 
     def run(self, screen):

@@ -62,6 +62,9 @@ def discover(root):
                 raise ValueError("label/name/description must be text")
             if not data.get("label", "").strip() or data["label"] == "gmap:show":
                 raise ValueError("invalid membership label")
+            if "id_prefix" in data and (not isinstance(data["id_prefix"], str)
+                                        or not data["id_prefix"].strip()):
+                raise ValueError("id_prefix must be non-blank text")
             folders.append(dict(data, path=folder, name=data.get("name", folder.name)))
         except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
             warnings.append(f"{manifest}: {exc}")
