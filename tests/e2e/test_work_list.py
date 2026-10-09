@@ -131,8 +131,11 @@ class WorkListJourneys(Fixture):
             panes = [r.split("\t")[0] for r in rows if "gmap.sidebar" in r]
             if len(panes) == 1:
                 self.pane = panes[0]
-                return "Done" in self.screen()
-        self.until(ready, "full work list")
+                return "Living" in self.screen() and "active" in self.screen().splitlines()[0]
+        self.until(ready, "active work list")
+        os.write(self.fd, b"a")
+        self.until(lambda: "Done" in self.screen() and "all" in self.screen().splitlines()[0],
+                   "all work list for legacy J1")
         self.assertEqual(sessions.tmux("display-message", "-p", "-t", self.pane,
                                        "#{pane_width}"), "58")
 

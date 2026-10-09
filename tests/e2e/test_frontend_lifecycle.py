@@ -106,7 +106,7 @@ class FrontendLifecycleJourneys(Fixture):
             text = sessions.tmux("capture-pane", "-p", "-t", pane)
             active = sessions.tmux("list-panes", "-t", "=" + self.frontend,
                                    "-F", "#{pane_id}\t#{pane_active}").splitlines()
-            return rows[0] if "work-a Current A" in text and pane + "\t1" in active else None
+            return rows[0] if ("work-a Current A" in text or "No active work. a shows all" in text) and pane + "\t1" in active else None
         row = self.until(ready, "usable sidebar selected")
         self.assertEqual(sessions.tmux("show-environment", "-t", "=" + self.frontend, "PYTHONPATH"),
                          "PYTHONPATH=" + str(self.source))
@@ -127,6 +127,10 @@ class FrontendLifecycleJourneys(Fixture):
         return self.until(ready, "viewer displays attached native work")
 
     def start_work(self, fd):
+        # Enter all mode for the original full-list launch journey.
+        os.write(fd, b"a")
+        self.until(lambda: "work-a Current A" in sessions.tmux(
+            "capture-pane", "-p", "-t", self.sidebar_ready()[1]), "all work ready")
         # Priority order initially puts work-b before open work-a.
         os.write(fd, b"j")
         self.until(lambda: re.search(r"\x1b\[[0-9;]*7[0-9;]*m[^\n]*work-a",
