@@ -2,6 +2,7 @@ import time
 from unittest.mock import patch
 from fixtures import Fixture
 from gmap import sessions, sidebar
+from test_sidebar_keys import Screen
 
 
 class SidebarSelection(Fixture):
@@ -30,6 +31,11 @@ class SidebarSelection(Fixture):
         bar = sidebar.Sidebar(self.root, viewer)
         # One flat list, no folder headings: in_progress first, then open rows by full ID.
         self.assertEqual(self.ids(bar), ["work-b", "loose", "work-a"])
+        screen = Screen([], width=sidebar.WIDTH)
+        bar.draw(screen)
+        unfiled = [line for line in screen.frames[0] if "No folder" in line]
+        self.assertEqual(len(unfiled), 1, screen.frames[0])
+        self.assertIn("no matching manifest", unfiled[0])  # The mapping reason still renders (FR 6).
         self.assertEqual(bar.selected()["record"]["id"], "work-b")
         bar.move(1)
         self.assertEqual(bar.selected()["record"]["id"], "loose")

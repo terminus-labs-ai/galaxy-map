@@ -409,13 +409,20 @@ class WorkList(TestCase):
 
     def test_footer_and_keys_panel_shortcuts_are_green_labels_default(self):
         frames = self.render(self.mixed_rows(), keys=("?", "q"))
-        footer = frames[0]
-        y = find(footer, "Quit")
-        for key, label in (("q", "Quit"), ("c", "Claude"), ("x", "Codex"), ("?", "Keys")):
-            with self.subTest(footer=key):
-                self.key_and_label(footer, y, key, label)
+        footers = [("work", frames[0], (("Enter", "open"), ("n", "New"), ("c", "Claude"), ("x", "Codex"),
+                                        ("s", "Spectre"), ("?", "Keys"), ("q", "Quit"))),
+                   ("topic picker", self.render(self.mixed_rows(), keys=("n", "q"))[1],
+                    (("Enter", "Choose"), ("Esc", "Cancel"), ("q", "Quit"))),
+                   ("agent chooser", self.render(self.mixed_rows(), keys=("s", "q"))[1],
+                    (("Enter", "Launch"), ("Esc", "Back"), ("q", "Quit")))]
+        for name, footer, pairs in footers:
+            y = find(footer, "Quit")
+            for key, label in pairs:
+                with self.subTest(footer=name, key=key):
+                    self.key_and_label(footer, y, key, label)
         panel = frames[1]
-        for key, label in (("r", "refresh"), ("q", "quit sidebar")):
+        for key, label in (("Enter", "focus its terminal"), ("n", "pick topic"), ("r", "refresh"),
+                           ("q", "quit sidebar")):
             with self.subTest(panel=key):
                 self.key_and_label(panel, find(panel, label), key, label)
 

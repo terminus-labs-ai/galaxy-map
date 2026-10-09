@@ -179,6 +179,7 @@ class PickerFooter(Fixture):
         for width in (sidebar.WIDTH, 18):
             with self.subTest(width=width):
                 screen = self.run_keys(*keys, width=width)
+                self.assertFalse(screen.overflow, "a write ran past the window width")
                 self.assertEqual(screen.frames[-1][-1], sidebar.HELP[:width - 1])
                 if width == sidebar.WIDTH:
                     for cut, visible in zip(screen.cut_frames, screen.frames):

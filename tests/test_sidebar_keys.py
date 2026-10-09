@@ -103,3 +103,17 @@ class SidebarKeys(Fixture):
         self.assertEqual([screen.text(y) for y in range(1, 1 + len(sidebar.KEYS))], sidebar.KEYS)
         # Without colour support no colour pair is used anywhere below the title (FR 7).
         self.assertFalse(any(attr & curses.A_COLOR for row in screen.cells[1:] for _, attr in row))
+        # Labels stay default, not bold: the label half of each base keys line and the footer words.
+        for label in ("select work", "focus its terminal", "back to this sidebar",
+                      "send Ctrl-b to work terminal", "recover sidebar window",
+                      "start Claude / Codex / Spectre", "pick topic and work to start", "refresh",
+                      "quit sidebar; work runs"):
+            with self.subTest(label=label):
+                rows = [y for y in range(1, screen.height) if screen.text(y)[20:] == label]
+                self.assertEqual(len(rows), 1, label)
+                self.assertEqual({attr for _, attr in screen.cells[rows[0]][20:]}, {0}, label)
+        footer = screen.text(screen.height - 1)
+        for word in ("open", "New", "Claude", "Codex", "Spectre", "Keys", "Quit"):
+            with self.subTest(footer=word):
+                x = footer.index(word)
+                self.assertEqual({attr for _, attr in screen.cells[screen.height - 1][x:x + len(word)]}, {0}, word)
