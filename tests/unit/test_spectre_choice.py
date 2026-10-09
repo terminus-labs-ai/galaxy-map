@@ -195,7 +195,7 @@ class SpectreChoice(Fixture):
                     pass
             return "q"
 
-        screen = ChoiceScreen([*origin, "s", "q", *([retry] if failure else [])])
+        screen = ChoiceScreen([*(origin or ("a",)), "s", "q", *([retry] if failure else [])])
         previous = os.getcwd()
         try:
             os.chdir(self.root)
