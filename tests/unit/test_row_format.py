@@ -478,3 +478,62 @@ class WorkList(TestCase):
         self.assertEqual(order, ["Unknown new", "Exited old", "Progress tie", "Hooked tie", "Alive missing",
                                  "Blocked newer", "Deferred older", "Open missing", "Closed newest"])
         self.assertEqual(self.bar.selected()["record"]["id"], "galaxy-map-2")
+
+
+    def test_fractional_updated_at_sorts_after_whole_second_chronologically(self):
+        records = [
+            self.record("galaxy-map-a", "Whole second", label="project:galaxy-map",
+                        updated="2026-10-09T15:00:00Z"),
+            self.record("llr-z", "Fraction newer", label="project:llama-router",
+                        updated="2026-10-09T15:00:00.900Z"),
+            self.record("loose-0", "Missing timestamp")]
+        frame = self.render(records, keys=("q",))[0]
+        order = sorted((r["title"] for r in records), key=lambda title: find(frame, title))
+        self.assertEqual(order, ["Fraction newer", "Whole second", "Missing timestamp"])
+
+    def test_equivalent_timestamp_offsets_tie_break_by_full_id(self):
+        for equivalent in ("2026-10-09T17:00:00+02:00", "2026-10-09T08:00:00-07:00"):
+            for offset_id, utc_id in (("galaxy-map-a", "llr-z"), ("loose-z", "llr-a")):
+                with self.subTest(updated_at=equivalent, offset_id=offset_id):
+                    records = [
+                        self.record(utc_id, "UTC representation", label="project:llama-router",
+                                    updated="2026-10-09T15:00:00Z"),
+                        self.record(offset_id, "Offset representation", label="project:galaxy-map",
+                                    updated=equivalent)]
+                    frame = self.render(records, keys=("q",))[0]
+                    order = sorted((r["title"] for r in records), key=lambda title: find(frame, title))
+                    expected = [r["title"] for r in sorted(records, key=lambda r: r["id"])]
+                    self.assertEqual(order, expected)
+
+    # O1, O2
+    def test_launch_reorders_by_alive_tier_and_preserves_selected_record(self):
+        for origin in ("work", "picker"):
+            for key, harness in (("c", "claude"), ("x", "codex"), ("s", "spectre")):
+                with self.subTest(origin=origin, harness=harness):
+                    records = [
+                        self.record("llr-new", "Newer idle", label="project:llama-router",
+                                    updated="2026-10-09T15:00:00Z"),
+                        self.record("galaxy-map-old", "Older launch", label="project:galaxy-map",
+                                    updated="2026-10-08T15:00:00Z")]
+                    def launch(root, record, folder, chosen_harness, agent):
+                        session = dict(name="$" + record["id"], pane="%launched", state="Alive")
+                        self.states[record["id"]] = (session, "Alive", "")
+                        return session
+                    prefix = ("j",) if origin == "work" else ("n", 10, 10)
+                    confirm = (10,) if harness == "spectre" else ()
+                    with patch("gmap.sessions.launch", side_effect=launch) as launched, \
+                            patch("gmap.sessions.native_command", return_value=["native"]), \
+                            patch("gmap.tracker.candidates", return_value=[copy.deepcopy(records[1])]):
+                        frames = self.render(records, keys=(*prefix, key, *confirm, "q"))
+                    self.assertEqual(launched.call_count, 1)
+                    self.assertEqual(launched.call_args.args[1]["id"], "galaxy-map-old")
+                    self.assertEqual(launched.call_args.args[3], harness)
+                    self.assertEqual(self.bar.selected()["record"]["id"], "galaxy-map-old")
+                    frame = frames[-1]
+                    y = find(frame, "Older launch")
+                    parsed = self.parse(frame, y)
+                    self.assertEqual(parsed["text"][parsed["session"]], "▶")
+                    x = parsed["title"]
+                    self.assertTrue(all(attr & curses.A_REVERSE
+                                        for _, attr in frame[y][x:x + len("Older launch")]))
+                    self.assertLess(y, find(frame, "Newer idle"))
