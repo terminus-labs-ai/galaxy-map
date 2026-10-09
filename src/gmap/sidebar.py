@@ -2,6 +2,8 @@
 from contextlib import ExitStack
 import curses
 import os
+import re
+import unicodedata
 from pathlib import Path
 import shlex
 import shutil
@@ -37,6 +39,8 @@ KEYS = ["Keys (? or Esc closes)",
         "c / x / s           start Claude / Codex / Spectre",
         "n                   pick topic and work to start",
         "r                   refresh",
+        "a                   show active / all (coming next)",
+        "h                   hide work (coming next)",
         "q                   quit sidebar; work runs",
         "",
         "Icons  ▶ Alive  ■ Exited  · Not started  ? Unknown",
@@ -166,9 +170,9 @@ def tier(row):
 
 def work_key(row):
     record = row["record"]
-    # Descending updated_at via per-character complements: longer timestamps sort first,
-    # and the empty key of a missing timestamp compares last in its tier.
-    return (tier(row), tuple(-ord(c) for c in record.get("updated_at", "")), record["id"])
+    # Missing timestamps follow dated records; negate characters for descending order.
+    updated = record.get("updated_at") or ""
+    return (tier(row), not bool(updated), tuple(-ord(c) for c in updated), record["id"])
 
 
 def work_rows(root, records, folders):
@@ -182,127 +186,91 @@ def work_rows(root, records, folders):
     return rows
 
 
+def cells(text):
+    """Display cells for printable Unicode text under terminal width rules."""
+    return sum(0 if unicodedata.combining(ch) else
+               2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+               for ch in text)
+
+
+def clipped(text, width):
+    result = ""
+    for ch in text:
+        if cells(result + ch) > width:
+            break
+        result += ch
+    return result
+
+
 def topic_cell(row):
-    name = row["folder"]["name"] if row["folder"] else "unfiled"
-    name = mapping.text(name)
-    if len(name) > TOPIC_CELLS:
-        name = name[:TOPIC_CELLS - 1] + "…"
-    return name.ljust(TOPIC_CELLS)
+    name = mapping.text(row["folder"]["name"] if row["folder"] else "unfiled")
+    if cells(name) > TOPIC_CELLS:
+        name = clipped(name, TOPIC_CELLS - 1) + "…"
+    return name + " " * (TOPIC_CELLS - cells(name))
 
 
 def footer_segments(text):
-    """Shortcut words green, everything else the terminal default (FR 7)."""
-    words = text.split()
-    segments = []
-    for index, word in enumerate(words):
-        segments.append((word, "green" if index % 2 == 0 else None))
-        if index + 1 < len(words):
-            segments.append((" ", None))
-    if not segments:
-        segments = [(text, None)]
-    return segments
+    """Color shortcut tokens while preserving labels and spacing."""
+    shortcuts = {"j/k,", "arrows", "Enter", "Esc", "q", "n", "c", "x", "s", "?", "+",
+                 "Backspace", "Up/Down"}
+    return [(part, "green" if part in shortcuts else None)
+            for part in re.split(r"(\s+)", text) if part]
 
 
 def keys_segments(line):
-    """Shortcut keys green and labels default; icon-legend lines stay default."""
-    if any(glyph in line for glyph in ("▶", "■", "·", "?", "○", "◐", "●", "‖", "✓", "▪", "◇")):
+    if "  " not in line or not line or line.startswith(("Icons", "       ")):
         return [(line, None)]
-    return footer_segments(line)
+    key, gap, label = re.split(r"( {2,})", line, maxsplit=1)
+    return [(key, "green"), (gap + label, None)]
 
 
 class Palette:
-    """Gray is color 8 on 256-pair terminals. Elsewhere a gray cell carries no
-    color pair: at 8 colors it dims, and on monochrome terminals the
-    ALT_CHARSET bit maps high codepoints to blank screen codes, so raw glyphs
-    never masquerade as color pairs and styling falls back to bold, dim and
-    reverse (FR 7)."""
-
+    """Curses colors with dim gray when color 8 is unavailable."""
     def __init__(self, screen):
         self.screen = screen
-        self.colorable = curses.has_colors() and curses.COLOR_PAIRS > 1
-        self.width = WIDTH
-        # COLOR_PAIRS is 64 before real init_color, so gray pairs only on 256-pair terminals.
-        self.gray_pair = 1 if (self.colorable and curses.COLORS >= 16
-                               and curses.COLOR_PAIRS >= 256) else 0
-        self.pairs = {8: 1} if self.gray_pair else {}
-        if self.gray_pair:
-            curses.start_color()
-            curses.use_default_colors()
-            curses.init_pair(1, GRAY, -1)
-        self.monochrome = not curses.COLORS
-        self.dim = curses.A_DIM if curses.COLORS else 0
-
-    def cells(self, text):
-        """Readable text with every cell bound to the text's own codepoint."""
-        return [(ch, curses.A_ALTCHARSET | ord(ch)) if self.monochrome and ord(ch) > 0xff
-                else (ch, 0) for ch in text]
-
-    def gray(self):
-        return curses.color_pair(self.gray_pair) if self.gray_pair else (
-            curses.A_DIM if curses.COLORS else 0)
+        self.width = max(min(WIDTH, screen.getmaxyx()[1] - 1), 0)
+        self.pairs = {}
+        self.colors = 0
+        try:
+            if curses.has_colors():
+                curses.start_color()
+                curses.use_default_colors()
+                self.colors = curses.COLORS
+        except curses.error:
+            pass
 
     def color(self, color):
-        """Attribute for one glyph; color 8 means gray, None means terminal default."""
-        if color == GRAY:
-            return self.gray()
-        if not self.colorable or color is None:
+        if color == GRAY and self.colors < 16:
+            return curses.A_DIM
+        if color is None or not self.colors:
             return 0
         if color not in self.pairs:
             self.pairs[color] = len(self.pairs) + 1
             curses.init_pair(self.pairs[color], color, -1)
         return curses.color_pair(self.pairs[color])
 
-    def error(self):
-        return self.color(curses.COLOR_RED) | curses.A_BOLD if curses.COLORS >= 16 else curses.A_BOLD
-
     def draw(self, screen, y, segments, reverse=False):
-        """Write segments left to right from column 0 of row y; a reverse row
-        fills to the last writable column so selection reads as full width."""
         x = 0
-        last = self.color(GRAY)
-        for text, color in segments:
-            text = mapping.text(text)
+        if reverse:
+            try:
+                screen.addnstr(y, 0, " " * self.width, self.width, curses.A_REVERSE)
+            except curses.error:
+                pass
+        for text, style in segments:
+            text = clipped(mapping.text(text), self.width - x)
+            attr = (curses.A_BOLD if style == "bold" else
+                    self.color(curses.COLOR_RED) if style == "error" else
+                    self.color(GRAY if style == "gray" else
+                               curses.COLOR_GREEN if style == "green" else style))
+            if reverse:
+                attr |= curses.A_REVERSE
+            try:
+                screen.addnstr(y, x, text, len(text), attr)
+            except curses.error:
+                pass
+            x += cells(text)
             if x >= self.width:
                 break
-            if color == "bold":
-                attr = curses.A_BOLD
-            elif color == "error":
-                attr = self.error()
-            else:
-                attr = self.color(GRAY if color == "gray" else
-                                  curses.COLOR_GREEN if color == "green" else None)
-            last = attr
-            full = reverse and text and x + len(text) > self.width
-            if full:
-                text = text[:self.width - x]
-            self.put(y, x, text, attr, reverse)
-            x += len(text)
-            if full:
-                return
-        if reverse and x < self.width:
-            self.put(y, x, " " * (self.width - x), last, True)
-
-    def put(self, y, x, text, attr, reverse=False):
-        if reverse:
-            attr |= curses.A_REVERSE
-        if self.monochrome and not (attr & curses.A_REVERSE) and str(text):
-            for ch in str(text):
-                if x >= self.width:
-                    return
-                self.put(y, x, ch, attr | (curses.A_ALTCHARSET | ord(ch)) if ord(ch) > 0xff else attr)
-                x += 1
-            return
-        try:
-            self.screen.addnstr(y, x, str(text), max(self.width - x, 1), attr)
-        except curses.error:
-            pass
-
-    def pad(self, y, x, reverse=False):
-        """Extend the row's final attribute to the last writable column."""
-        if reverse:
-            step = max(self.width - x, 1)
-            for offset in range(0, self.width - x, step):
-                self.put(y, x + offset, " " * min(step, self.width - x - offset), 0, True)
 
 
 def row_draw(palette, screen, y, row, id_width, limit, selected):
@@ -316,15 +284,15 @@ def row_draw(palette, screen, y, row, id_width, limit, selected):
     title = mapping.text(record["title"])
     reason = mapping.text(row["reason"]) if row["reason"] else ""
     topic = topic_cell(row)
-    fixed = len(topic) + 3 + id_width + 1  # topic + " s b " (3 gaps) + id and pad + gap
-    if len(title) > limit - fixed:
-        title, reason = title[:max(limit - fixed - 1, 0)] + "\u2026", ""
-    elif fixed + len(title) + (3 + len(reason) if reason else 0) > limit:
+    fixed = TOPIC_CELLS + 6 + id_width
+    if cells(title) > limit - fixed:
+        title, reason = clipped(title, max(limit - fixed - 1, 0)) + "…", ""
+    elif fixed + cells(title) + (3 + cells(reason) if reason else 0) > limit:
         reason = ""
     segments = [(topic, "gray"), (" ", None),
                 (session_glyph, session_color), (" ", None),
                 (bead_glyph, bead_color), (" ", None),
-                (short.ljust(id_width), "gray"), (" ", None),
+                (short + " " * (id_width - cells(short)), "gray"), (" ", None),
                 (title, "bold")]
     if reason:
         segments.append((" ", None))
@@ -572,13 +540,12 @@ class Sidebar:
         palette = Palette(screen)
         footer = (AGENT_HELP if self.agent_choice else
                   PICKER_HELP[self.picker["step"]] if self.picker else [HELP])
-        # The footer is a single logical line (curses wraps a narrow one), so the
-        # list body leaves one line for the title plus one gap and the message.
-        body = max(height - 3, 1)
+        # Reserve the title, message/error lines and every footer line.
+        body = max(height - len(footer) - 3, 0)
         if self.follow:
             self.top = max(0, (self.index or 0) - body + 1)
         self.top = min(max(self.top, 0), max(0, len(self.rows) - body))
-        # Row 0 is the title; the list starts below one blank line.
+        # Row 0 is the title; record rows start immediately below it.
         first = 1
 
         def put(y, text, attr=0):
@@ -617,7 +584,7 @@ class Sidebar:
                 palette.draw(screen, y, keys_segments(line))
         drawn = [] if self.keys or self.picker or self.agent_choice else self.rows[self.top:self.top + body]
         if drawn:
-            id_width = max(len(short_id(row["record"]["id"], row["folder"])) for row in drawn)
+            id_width = max(cells(mapping.text(short_id(row["record"]["id"], row["folder"]))) for row in drawn)
             for y, row in enumerate(drawn, first):
                 row_draw(palette, screen, y, row, id_width, width - 1,
                          self.top + y - first == self.index)
@@ -631,10 +598,7 @@ class Sidebar:
             palette.draw(screen, height - len(footer) - 1,
                          [(f"Refresh failed: {self.error}; starts disabled", "error")])
         for y, line in enumerate(footer, height - len(footer)):
-            if line is HELP:
-                palette.draw(screen, y, keys_segments(line))
-            else:
-                put(y, line)
+            palette.draw(screen, y, footer_segments(line))
         screen.refresh()
 
     def run(self, screen):

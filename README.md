@@ -20,6 +20,7 @@ version: 1
 label: project:example
 name: Example
 description: Optional folder description
+id_prefix: example # Optional; defaults to the project label slug
 ~~~
 
 Select work with its existing gmap:show label and manifest membership label.
@@ -73,6 +74,25 @@ pane is a native tmux client attached to the owned work session, so input and
 processes stay native. Selecting another record shows its terminal; the others
 keep running. Starts use the same operations as gmap start.
 
+The sidebar shows a flat work list across topics. Each row has a ten-cell gray
+topic name, session and bead icons, a gray short ID, a bold title and an optional
+gray reason. Long topic names and titles end with an ellipsis. Matching IDs drop
+the manifest's id_prefix followed by a hyphen, or the project label slug when
+id_prefix is absent. Other IDs remain complete.
+
+Unknown and Exited sessions sort first, then Alive sessions and in_progress or
+hooked work, then other work, then closed work. Each tier sorts by updated_at
+newest first (missing timestamps last), then full ID. Refresh keeps the selected
+record when it remains in the list.
+
+Session icons: ▶ Alive (green), ■ Exited (yellow), · Not started (gray),
+? Unknown (red). Bead icons: ○ open, ◐ in_progress (cyan), ● blocked (red),
+‖ deferred (gray), ✓ closed (gray), ▪ pinned, ◇ hooked (cyan), - other (gray).
+Gray uses color 8 on terminals with at least 16 colors, otherwise dim text.
+Monochrome terminals retain the glyphs, bold titles and reverse selection.
+Shortcut keys are green when colors are available. Press ? for the keys panel
+and icon legend; a and h are documented there for the next sidebar increment.
+
 | Key (sidebar focused) | Action |
 |---|---|
 | Up/Down or k/j, mouse click | Select a record and show its terminal |
@@ -81,6 +101,7 @@ keep running. Starts use the same operations as gmap start.
 | c / x / s | Start Claude / Codex, or choose a Spectre agent |
 | n | Pick a topic and work record, then a harness |
 | r | Refresh the tracker and manifests |
+| ? | Toggle the keys panel and icon legend |
 | q | Detach this frontend client and quit its sidebar |
 
 Press n to list mapped topics by path. Enter opens the topic's open, in_progress,
