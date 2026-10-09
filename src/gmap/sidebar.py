@@ -40,7 +40,7 @@ KEYS = ["Keys (? or Esc closes)",
         "c / x / s           start Claude / Codex / Spectre",
         "n                   pick topic and work to start",
         "r                   refresh",
-        "a                   show active / all (coming next)",
+        "a                   show active / all",
         "h                   hide work (coming next)",
         "q                   quit sidebar; work runs",
         "",
@@ -314,6 +314,8 @@ class Sidebar:
         self.root, self.viewer = root, viewer
         self.rows, self.index, self.shown, self.top = [], None, None, 0
         self.follow = True
+        self.active = True
+        self.all_rows = []
         self.error = self.message = ""
         self.keys = False
         self.picker = None
@@ -329,16 +331,26 @@ class Sidebar:
             return
         selected = self.selected()
         self.error, self.message = "", "; ".join(warnings)
-        self.rows = work_rows(self.root, records, folders)
-        for row in self.rows:
+        self.all_rows = work_rows(self.root, records, folders)
+        for row in self.all_rows:
             self.inspect(row)
-        self.rows.sort(key=work_key)  # Priority order once tiers know their session state.
+        self.filter_rows(selected)
+
+    def filter_rows(self, selected):
+        self.all_rows.sort(key=work_key)
+        self.rows = [row for row in self.all_rows if not self.active or
+                     row["state"] in ("Alive", "Exited", sessions.UNKNOWN)]
         choices = [i for i, row in enumerate(self.rows) if row["record"]]
         kept = [i for i in choices if selected and
                 self.rows[i]["record"]["id"] == selected["record"]["id"]]
         self.index = None
         if choices:
             self.select((kept or choices)[0])
+
+    def toggle_active(self):
+        selected = self.selected()
+        self.active = not self.active
+        self.filter_rows(selected)
 
     def inspect(self, row):
         row["session"], row["state"], reason = sessions.status(self.root, row["record"]["id"])
@@ -384,8 +396,8 @@ class Sidebar:
         else:
             self.message = "No managed terminal to open"
 
-    def start(self, harness, agent=None):
-        row = self.selected()
+    def start(self, harness, agent=None, row=None):
+        row = self.selected() if row is None else row
         if row is None:
             return
         if self.error:
@@ -397,10 +409,7 @@ class Sidebar:
         try:
             row["session"] = sessions.launch(self.root, row["record"], row["folder"], harness, agent)
             row["state"] = row["session"]["state"]
-            self.rows.sort(key=work_key)
-            self.index = next(i for i, candidate in enumerate(self.rows)
-                              if candidate["record"]["id"] == row["record"]["id"])
-            self.show()
+            self.filter_rows(row)
         except ValueError as exc:
             self.message = str(exc)
 
@@ -436,10 +445,15 @@ class Sidebar:
                 record.setdefault("labels", []).append("gmap:show")
             self.picker = None
             self.refresh()
-            for i, row in enumerate(self.rows):
-                if row["record"] and row["record"]["id"] == record["id"]:
-                    self.select(i)
-                    self.start(harness, agent)
+            if self.error:
+                self.message = "Start disabled until Refresh succeeds"
+                return
+            # Launch by full identity even when the active view hides this row.
+            for row in self.all_rows:
+                if row["record"]["id"] == record["id"]:
+                    if row in self.rows:
+                        self.select(self.rows.index(row))
+                    self.start(harness, agent, row)
                     return
             self.message = self.error or "selection: chosen record is absent after Refresh"
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -565,7 +579,8 @@ class Sidebar:
                 screen.addnstr(y, 0, mapping.text(text), max(width - 1, 1), attr)
             except curses.error:
                 pass
-        put(0, "Galaxy Map", curses.A_BOLD)
+        if not (self.agent_choice or self.picker):
+            put(0, "Galaxy Map: " + ("active" if self.active else "all"), curses.A_BOLD)
         if self.agent_choice:
             choice = self.agent_choice
             put(0, "Spectre: Choose agent", curses.A_BOLD)
@@ -601,7 +616,8 @@ class Sidebar:
                 row_draw(palette, screen, y, row, id_width, width - 1,
                          self.top + y - first == self.index)
         if not (self.keys or self.picker or self.agent_choice or self.error) and not any(row["record"] for row in self.rows):
-            for y, line in enumerate(textwrap.wrap(tracker.NONE_SELECTED, max(width - 1, 1)), len(drawn) + 1):
+            empty = "No active work. a shows all" if self.active else tracker.NONE_SELECTED
+            for y, line in enumerate(textwrap.wrap(empty, max(width - 1, 1)), len(drawn) + 1):
                 if y >= height - 2:
                     break
                 put(y, line)
@@ -625,7 +641,7 @@ class Sidebar:
                    10: self.open, 13: self.open, curses.KEY_ENTER: self.open,
                    ord("c"): lambda: self.start("claude"), ord("x"): lambda: self.start("codex"),
                    ord("s"): lambda: self.start("spectre"), ord("r"): self.refresh,
-                   ord("n"): self.open_picker}
+                   ord("n"): self.open_picker, ord("a"): self.toggle_active}
         while True:
             self.draw(screen)
             key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()

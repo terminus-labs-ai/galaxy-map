@@ -74,6 +74,11 @@ pane is a native tmux client attached to the owned work session, so input and
 processes stay native. Selecting another record shows its terminal; the others
 keep running. Starts use the same operations as gmap start.
 
+Each fresh sidebar starts in active mode, showing only Alive, Exited and Unknown
+sessions. Press a to toggle all selected work; the header shows active or all.
+The choice is not persisted. An empty active list shows `No active work. a shows all`;
+n still opens the picker and launches work from that empty list.
+
 The sidebar shows a flat work list across topics. Each row has a ten-cell gray
 topic name, session and bead icons, a gray short ID, a bold title and an optional
 gray reason. Long topic names and titles end with an ellipsis. Matching IDs drop
@@ -91,7 +96,7 @@ Session icons: ▶ Alive (green), ■ Exited (yellow), · Not started (gray),
 Gray uses color 8 on terminals with at least 16 colors, otherwise dim text.
 Monochrome terminals retain the glyphs, bold titles and reverse selection.
 Shortcut keys are green when colors are available. Press ? for the keys panel
-and icon legend; a and h are documented there for the next sidebar increment.
+and icon legend; h is documented there for the next sidebar increment.
 
 | Key (sidebar focused) | Action |
 |---|---|
@@ -101,6 +106,7 @@ and icon legend; a and h are documented there for the next sidebar increment.
 | c / x / s | Start Claude / Codex, or choose a Spectre agent |
 | n | Pick a topic and work record, then a harness |
 | r | Refresh the tracker and manifests |
+| a | Toggle active sessions / all selected work |
 | ? | Toggle the keys panel and icon legend |
 | q | Detach this frontend client and quit its sidebar |
 
