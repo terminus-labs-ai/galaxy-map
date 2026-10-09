@@ -1,5 +1,6 @@
 """Persistent curses sidebar composed beside native tmux work terminals."""
 from contextlib import ExitStack
+from datetime import datetime, timezone
 import curses
 import os
 import re
@@ -170,9 +171,17 @@ def tier(row):
 
 def work_key(row):
     record = row["record"]
-    # Missing timestamps follow dated records; negate characters for descending order.
-    updated = record.get("updated_at") or ""
-    return (tier(row), not bool(updated), tuple(-ord(c) for c in updated), record["id"])
+    # Normalize offsets and fractional seconds before descending chronological order.
+    updated = record.get("updated_at")
+    try:
+        instant = datetime.fromisoformat(updated)
+        if instant.tzinfo is None:
+            instant = instant.replace(tzinfo=timezone.utc)
+        timestamp = instant.timestamp()
+    except (TypeError, ValueError):
+        timestamp = None
+    return (tier(row), timestamp is None, -timestamp if timestamp is not None else 0,
+            record["id"])
 
 
 def work_rows(root, records, folders):
@@ -388,6 +397,9 @@ class Sidebar:
         try:
             row["session"] = sessions.launch(self.root, row["record"], row["folder"], harness, agent)
             row["state"] = row["session"]["state"]
+            self.rows.sort(key=work_key)
+            self.index = next(i for i, candidate in enumerate(self.rows)
+                              if candidate["record"]["id"] == row["record"]["id"])
             self.show()
         except ValueError as exc:
             self.message = str(exc)
