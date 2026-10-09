@@ -233,6 +233,18 @@ class WorkList(TestCase):
                          "only record rows may appear: no folder heading rows")
         self.assertEqual(len(drawn), len(records))
 
+    def test_short_id_column_pads_to_longest_visible_id(self):
+        def first_row(extra):
+            records = [self.record("galaxy-map-1", "First row", "open", "project:galaxy-map"),
+                       self.record("galaxy-map-2", "Second row", "open", "project:galaxy-map")] + extra
+            frame = self.render(records)[0]
+            return self.parse(frame, find(frame, "First row"))
+        short = first_row([])
+        long = first_row([self.record("obsidian-drjs", "Foreign row", "open", "project:galaxy-map")])
+        self.assertEqual((short["id"], long["id"]), ("1", "1"))
+        self.assertEqual(long["id_x"], short["id_x"])
+        self.assertEqual(long["title"] - short["title"], len("obsidian-drjs") - len("1"))
+
     def test_title_is_bold_default_and_reason_gray(self):
         frames = self.render([self.record("galaxy-map-5", "Bold title", "open", "project:galaxy-map",
                                           state=sessions.UNKNOWN, reason="foreign pane"),
