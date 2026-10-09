@@ -170,6 +170,8 @@ class WorkList(TestCase):
             stack.enter_context(patch.object(curses, "COLORS", colors or 0, create=True))
             stack.enter_context(patch.object(curses, "COLOR_PAIRS", 256 if colors else 0, create=True))
             self.bar = sidebar.Sidebar(self.root, "%viewer")
+            ready = Screen(("a", "q"))
+            self.bar.run(ready)  # Legacy row-format assertions need all records visible.
             self.screen = Screen(keys)
             self.bar.run(self.screen)
         self.assertFalse(self.screen.overflow, "a row wrote past the sidebar width")

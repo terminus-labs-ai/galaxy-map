@@ -90,6 +90,8 @@ class MouseScroll(Fixture):
 
     def test_viewer_mouse_option_and_wheel_scroll(self):
         pid, fd, _ = self.frontend_pty()
+        self.until(lambda: "Galaxy Map" in self.screen(), "sidebar ready")
+        os.write(fd, b"a")  # Enter all mode for the legacy inactive-row launch.
         self.until(lambda: "work-b" in self.screen(), "sidebar rows")
 
         # Launch Claude for the first record (work-b: in_progress sorts first).

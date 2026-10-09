@@ -1,3 +1,4 @@
+from tests.unit.test_filter_hide import drive
 import curses
 import json
 import sys
@@ -40,6 +41,7 @@ class PickerFooter(Fixture):
         viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F",
                                "#{pane_id}", "sleep", "60")
         self.bar = sidebar.Sidebar(self.root, viewer)
+        drive(self.bar, "a")  # Legacy scenarios exercise the complete work list.
 
     def run_keys(self, *keys, width=sidebar.WIDTH):
         screen = FrameScreen(keys, width)

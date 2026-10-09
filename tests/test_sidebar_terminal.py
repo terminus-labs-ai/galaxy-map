@@ -104,6 +104,8 @@ class SidebarTerminal(Fixture):
 
     def test_sidebar_terminals_quit_reopen_and_single_controller(self):
         pid, fd, _ = self.frontend_pty()
+        self.until(lambda: "Galaxy Map" in self.screen(), "sidebar ready")
+        os.write(fd, b"a")  # Enter all mode for the legacy inactive-row launch.
         self.until(lambda: "work-b" in self.screen(), "sidebar rows")
         os.write(fd, b"x")  # Start Codex for the selected first row: in_progress work-b sorts first.
         second = self.until(lambda: self.alive("work-b"), "work-b start")
@@ -186,7 +188,7 @@ class SidebarTerminal(Fixture):
         self.cli("start", "work-a", "--harness", "claude")
         work = self.until(lambda: self.alive("work-a"), "work-a start")
         pid, fd, _ = self.frontend_pty()
-        self.until(lambda: len(self.panes()) == 2 and "work-b" in self.screen(), "sidebar")
+        self.until(lambda: len(self.panes()) == 2 and "Galaxy Map" in self.screen(), "sidebar")
         layout = [pane[0] for pane in self.panes()]
         os.write(fd, b"\x02d")  # Native detach leaves a detached sidebar.
         self.assertEqual(self.wait_exit(pid), 0)
@@ -233,7 +235,7 @@ class SidebarTerminal(Fixture):
 
     def test_reattach_selects_sidebar_window_over_extra_window(self):
         pid, fd, _ = self.frontend_pty()
-        self.until(lambda: len(self.panes()) == 2 and "work-b" in self.screen(), "sidebar")
+        self.until(lambda: len(self.panes()) == 2 and "Galaxy Map" in self.screen(), "sidebar")
         os.write(fd, b"\x02d")  # Native detach leaves a detached sidebar.
         self.assertEqual(self.wait_exit(pid), 0)
         # An extra window (as from C-b c) becomes current while detached.
@@ -248,7 +250,7 @@ class SidebarTerminal(Fixture):
         self.assertEqual(len(before), 2)
         self.assertEqual(len(self.panes()), 1)
         pid, fd, _ = self.frontend_pty()
-        self.until(lambda: len(self.panes()) == 2 and "work-b" in self.screen(), "reattach")
+        self.until(lambda: len(self.panes()) == 2 and "Galaxy Map" in self.screen(), "reattach")
         self.assertEqual(windows("=" + self.frontend), before)
         self.assertEqual(sessions.tmux("list-panes", "-t", extra, "-F",
                                        "#{pane_current_command}"), "sleep")
@@ -264,7 +266,7 @@ class SidebarTerminal(Fixture):
 
     def test_busy_rejection_names_client_and_detach_command(self):
         pid, fd, _ = self.frontend_pty()
-        self.until(lambda: len(self.panes()) == 2 and "work-b" in self.screen(), "sidebar")
+        self.until(lambda: len(self.panes()) == 2 and "Galaxy Map" in self.screen(), "sidebar")
         layout = [pane[0] for pane in self.panes()]
         tty = self.until(lambda: sessions.tmux("list-clients", "-t", "=" + self.frontend,
                                                "-F", "#{client_tty}"), "client attached")
@@ -278,7 +280,7 @@ class SidebarTerminal(Fixture):
         self.assertEqual(self.wait_exit(pid), 0)
         self.assertEqual(self.clients(), 0)
         pid, fd, _ = self.frontend_pty()
-        self.until(lambda: len(self.panes()) == 2 and "work-b" in self.screen(), "reattach")
+        self.until(lambda: len(self.panes()) == 2 and "Galaxy Map" in self.screen(), "reattach")
         self.assertEqual([pane[0] for pane in self.panes()], layout)
         self.assertIn("unrelated", sessions.tmux("list-sessions", "-F", "#{session_name}"))
         os.write(fd, b"q")

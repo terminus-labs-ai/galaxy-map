@@ -1,3 +1,4 @@
+from tests.unit.test_filter_hide import drive
 import time
 from unittest.mock import patch
 from fixtures import Fixture
@@ -29,6 +30,7 @@ class SidebarSelection(Fixture):
         viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F", "#{pane_id}",
                                "sleep", "60")
         bar = sidebar.Sidebar(self.root, viewer)
+        drive(bar, "a")  # Legacy scenarios exercise the complete work list.
         # One flat list, no folder headings: in_progress first, then open rows by full ID.
         self.assertEqual(self.ids(bar), ["work-b", "loose", "work-a"])
         screen = Screen([], width=sidebar.WIDTH)

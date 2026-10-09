@@ -1,4 +1,5 @@
 """Spectre uses the same owned native terminals as the existing harnesses."""
+from tests.unit.test_filter_hide import drive
 import json
 import time
 from unittest.mock import patch
@@ -84,6 +85,7 @@ class Spectre(Fixture):
         viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F",
                                "#{pane_id}", "sleep", "60")
         bar = sidebar.Sidebar(self.root, viewer)
+        drive(bar, "a")  # Legacy scenarios exercise the complete work list.
         screen = Screen([ord("s"), 10, ord("q")])
         with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
                 patch("gmap.sidebar.curses.curs_set"):

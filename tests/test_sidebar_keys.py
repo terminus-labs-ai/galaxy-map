@@ -1,3 +1,4 @@
+from tests.unit.test_filter_hide import drive
 import curses
 from unittest.mock import patch
 from fixtures import Fixture
@@ -44,6 +45,7 @@ class SidebarKeys(Fixture):
         viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F", "#{pane_id}",
                                "sleep", "60")
         self.bar = sidebar.Sidebar(self.root, viewer)
+        drive(self.bar, "a")  # Legacy scenarios exercise the complete work list.
 
     def height(self):
         # The keys panel grows with the icon legend; leave room for all of it plus the footer.
@@ -98,7 +100,7 @@ class SidebarKeys(Fixture):
         self.bar.toggle_keys()
         screen = Screen([], self.height())
         self.bar.draw(screen)
-        self.assertEqual(screen.text(0), "Galaxy Map")
+        self.assertRegex(screen.text(0), r"Galaxy Map.*\ball\b")
         self.assertEqual({attr for ch, attr in screen.cells[0] if ch != " "}, {curses.A_BOLD})
         self.assertEqual([screen.text(y) for y in range(1, 1 + len(sidebar.KEYS))], sidebar.KEYS)
         # Without colour support no colour pair is used anywhere below the title (FR 7).

@@ -1,3 +1,4 @@
+from tests.unit.test_filter_hide import drive
 import subprocess
 from fixtures import Fixture
 from test_sidebar_keys import Screen
@@ -37,8 +38,9 @@ class EmptySelection(Fixture):
         viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F", "#{pane_id}",
                                "sleep", "60")
         bar = sidebar.Sidebar(self.root, viewer)
+        drive(bar, "a")  # Legacy scenarios exercise the complete work list.
         lines = self.draw(bar)
-        self.assertEqual(lines[0], "Galaxy Map")
+        self.assertRegex(lines[0], r"Galaxy Map.*\ball\b")
         hint = [line for line in lines[1:9] if line]
         self.assertEqual(lines[1:1 + len(hint)], hint)  # No folder heading rows above the hint.
         self.assertGreater(len(hint), 1)
@@ -56,4 +58,5 @@ class EmptySelection(Fixture):
         viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F", "#{pane_id}",
                                "sleep", "60")
         bar = sidebar.Sidebar(self.root, viewer)
+        drive(bar, "a")  # Legacy scenarios exercise the complete work list.
         self.assertNotIn("No work selected", " ".join(self.draw(bar, width=80)))

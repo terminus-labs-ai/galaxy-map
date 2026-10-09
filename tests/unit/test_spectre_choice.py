@@ -1,3 +1,4 @@
+from tests.unit.test_filter_hide import drive
 from contextlib import redirect_stderr, redirect_stdout
 import curses
 import io
@@ -36,6 +37,7 @@ class SpectreChoice(Fixture):
         viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F",
                                "#{pane_id}", "sleep", "60")
         self.bar = sidebar.Sidebar(self.root, viewer)
+        drive(self.bar, "a")  # Legacy scenarios exercise the complete work list.
 
     def run_keys(self, *keys):
         screen = ChoiceScreen(keys)
