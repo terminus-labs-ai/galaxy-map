@@ -183,6 +183,9 @@ for line in sys.stdin:
     def test_j2_ordinary_default_alternate_and_cancel_are_transient(self):
         pid, fd = self.pty()
         self.state("Galaxy Map")
+        os.write(fd, b"j")  # in_progress work-b precedes open work-a
+        self.until(lambda: re.search(r"\x1b\[[0-9;]*7[0-9;]*m[^\n]*work-a",
+                                     self.screen(styled=True)), "work-a selected")
         os.write(fd, b"s")
         self.chooser()
         self.assertEqual(self.durable(), self.original_data)
@@ -199,8 +202,8 @@ for line in sys.stdin:
         self.state("Galaxy Map")
         first = self.assert_native("work-a", "miranda", "a")
         os.write(fd, b"j")
-        self.until(lambda: "work-b Current B" in self.screen(styled=True) and
-                   re.search(r"\x1b\[[0-9;]*7[0-9;]*m  work-b", self.screen(styled=True)),
+        self.until(lambda: "work-b Current B" in self.screen() and
+                   re.search(r"\x1b\[[0-9;]*7[0-9;]*m[^\n]*work-b", self.screen(styled=True)),
                    "second work selected")
         os.write(fd, b"s")
         self.chooser()

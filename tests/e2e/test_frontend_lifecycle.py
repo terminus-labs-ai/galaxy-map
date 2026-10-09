@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import struct
@@ -126,6 +127,11 @@ class FrontendLifecycleJourneys(Fixture):
         return self.until(ready, "viewer displays attached native work")
 
     def start_work(self, fd):
+        # Priority order initially puts work-b before open work-a.
+        os.write(fd, b"j")
+        self.until(lambda: re.search(r"\x1b\[[0-9;]*7[0-9;]*m[^\n]*work-a",
+                   sessions.tmux("capture-pane", "-p", "-e", "-t", self.sidebar_ready()[1])),
+                   "work-a selected")
         os.write(fd, b"c")
         def alive():
             work = sessions.inspect(self.root, "work-a")
@@ -178,7 +184,7 @@ class FrontendLifecycleJourneys(Fixture):
 
     def assert_association(self, row, work):
         text = sessions.tmux("capture-pane", "-p", "-t", row[1])
-        self.assertIn("work-a Current A [open] Alive", text)
+        self.assertRegex(text, r"a\s+▶ ○ work-a\s+Current A")
         self.until(lambda: work["name"] in sessions.tmux("list-clients", "-F", "#{session_id}"),
                    "native viewer association restored")
 
