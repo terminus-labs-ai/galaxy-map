@@ -76,6 +76,7 @@ keep running. Starts use the same operations as gmap start.
 | Key (sidebar focused) | Action |
 |---|---|
 | Up/Down or k/j, mouse click | Select a record and show its terminal |
+| Mouse wheel | Scroll the sidebar list and the agent window |
 | Enter | Focus the native terminal |
 | c / x / s | Start Claude / Codex, or choose a Spectre agent |
 | n | Pick a topic and work record, then a harness |
