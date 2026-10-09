@@ -1,24 +1,7 @@
 import subprocess
 from fixtures import Fixture
+from test_sidebar_keys import Screen
 from gmap import sessions, sidebar, tracker
-
-
-class Screen:
-    """Records the lines Sidebar.draw writes, without curses.initscr."""
-    def __init__(self, height, width):
-        self.height, self.width, self.lines = height, width, {}
-
-    def erase(self):
-        self.lines = {}
-
-    def getmaxyx(self):
-        return self.height, self.width
-
-    def addnstr(self, y, x, text, n, attr=0):
-        self.lines[y] = text[:n]
-
-    def refresh(self):
-        pass
 
 
 class EmptySelection(Fixture):
@@ -44,19 +27,20 @@ class EmptySelection(Fixture):
         self.assertIn("usage: gmap", stdout)
 
     def draw(self, bar, height=12, width=30):
-        screen = Screen(height, width)
+        screen = Screen([], height, width)  # Records the lines Sidebar.draw writes, without curses.initscr.
         bar.draw(screen)
-        return [screen.lines.get(y, "") for y in range(height)]
+        return [screen.text(y) for y in range(height)]
 
-    def test_sidebar_hint_wraps_below_folders(self):
+    def test_sidebar_hint_wraps_below_title(self):
         self.data["records"] = []
         self.save()
         viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F", "#{pane_id}",
                                "sleep", "60")
         bar = sidebar.Sidebar(self.root, viewer)
         lines = self.draw(bar)
-        self.assertEqual(lines[:3], ["Galaxy Map", "a/", "b/"])
-        hint = [line for line in lines[3:9] if line]
+        self.assertEqual(lines[0], "Galaxy Map")
+        hint = [line for line in lines[1:9] if line]
+        self.assertEqual(lines[1:1 + len(hint)], hint)  # No folder heading rows above the hint.
         self.assertGreater(len(hint), 1)
         self.assertTrue(all(len(line) <= 29 for line in lines))
         self.assertEqual(" ".join(hint), tracker.NONE_SELECTED)

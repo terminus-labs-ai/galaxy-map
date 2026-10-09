@@ -2,29 +2,40 @@ import curses
 from unittest.mock import patch
 from fixtures import Fixture
 from gmap import sessions, sidebar
+from tests.unit.test_row_format import Screen as Cells
 
 
-class Screen:
-    """Fake curses window: records each drawn frame and replays scripted keys."""
+class Screen(Cells):
+    """Fake curses window: a cell grid, so rows may be drawn in styled segments.
+
+    Each refresh records the frame as one text line per row (up to the furthest
+    column written) and the rows holding any reverse-video cell; keys replay in order."""
     def __init__(self, keys, height=20, width=sidebar.WIDTH):
-        self.keys, self.height, self.width = list(keys), height, width
-        self.lines, self.attrs, self.frames, self.reversed = {}, {}, [], []
+        super().__init__(keys, height, width)
+        self.reversed = []
 
     def erase(self):
-        self.lines, self.attrs = {}, {}
+        super().erase()
+        self.extent = {}
 
-    def getmaxyx(self):
-        return self.height, self.width
+    clear = erase
 
-    def addnstr(self, y, x, text, n, attr=0):
-        self.lines[y], self.attrs[y] = text[:n], attr
+    def put(self, y, x, text, attr, advance=True):
+        super().put(y, x, text, attr, advance)
+        self.extent[y] = max(self.extent.get(y, 0), min(x + len(text), self.width))
+
+    def text(self, y):
+        return "".join(ch for ch, _ in self.cells[y][:self.extent.get(y, 0)])
 
     def refresh(self):
-        self.frames.append([self.lines.get(y, "") for y in range(self.height)])
-        self.reversed.append([y for y, attr in self.attrs.items() if attr == curses.A_REVERSE])
+        self.frames.append([self.text(y) for y in range(self.height)])
+        self.reversed.append([y for y, row in enumerate(self.cells)
+                              if any(attr & curses.A_REVERSE for _, attr in row)])
 
     def getch(self):
         return self.keys.pop(0)
+
+    get_wch = getch
 
 
 class SidebarKeys(Fixture):
@@ -34,8 +45,12 @@ class SidebarKeys(Fixture):
                                "sleep", "60")
         self.bar = sidebar.Sidebar(self.root, viewer)
 
-    def run_keys(self, *keys, mouse_y=2):
-        screen = Screen([ord(k) if isinstance(k, str) else k for k in keys])
+    def height(self):
+        # The keys panel grows with the icon legend; leave room for all of it plus the footer.
+        return max(20, len(sidebar.KEYS) + 6)
+
+    def run_keys(self, *keys, mouse_y=1):
+        screen = Screen([ord(k) if isinstance(k, str) else k for k in keys], self.height())
         with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
                 patch("gmap.sidebar.curses.curs_set"), \
                 patch("gmap.sidebar.curses.getmouse",
@@ -55,7 +70,9 @@ class SidebarKeys(Fixture):
     def test_question_mark_toggles_panel_and_escape_closes(self):
         frames = self.run_keys("?", "?", "?", 27, "q")
         rows = self.body(frames[0])
-        self.assertEqual(rows[:2], ["a/", "  work-a Current A [open] Not started"])
+        # One flat list, no folder heading: in_progress work-b sorts ahead of open work-a.
+        self.assertIn("Current B", rows[0])
+        self.assertIn("Current A", rows[1])
         self.assertEqual(self.body(frames[1]), sidebar.KEYS)
         self.assertEqual(frames[1][-1], sidebar.HELP)
         self.assertEqual(self.body(frames[2]), rows)
@@ -66,12 +83,12 @@ class SidebarKeys(Fixture):
         frames = self.run_keys("?", "j", "?", curses.KEY_MOUSE, "?", "q")
         self.assertEqual(self.body(frames[1]), sidebar.KEYS)
         self.assertNotIn(sidebar.KEYS[0], frames[2])
-        self.assertEqual(frames[2][4], "  work-b Current B [in_progress] Not started")
-        self.assertEqual(self.reversed[2], [4])  # j moved the selection to work-b.
+        self.assertIn("Current A", frames[2][2])
+        self.assertEqual(self.reversed[2], [2])  # j moved the selection to work-a.
         self.assertEqual(self.body(frames[3]), sidebar.KEYS)
         self.assertNotIn(sidebar.KEYS[0], frames[4])
-        self.assertEqual(self.reversed[4], [2])  # The click on row 2 selected work-a.
-        self.assertEqual(self.bar.selected()["record"]["id"], "work-a")
+        self.assertEqual(self.reversed[4], [1])  # The click on row 1 selected work-b.
+        self.assertEqual(self.bar.selected()["record"]["id"], "work-b")
         self.assertEqual(self.body(frames[5]), sidebar.KEYS)  # q quits with the panel open.
         self.assertTrue(self.bar.keys)
 
@@ -79,9 +96,10 @@ class SidebarKeys(Fixture):
         self.assertIn("Ctrl-b Ctrl-b       send Ctrl-b to work terminal", sidebar.KEYS)
         self.assertTrue(all(len(line) <= sidebar.WIDTH - 1 for line in sidebar.KEYS))
         self.bar.toggle_keys()
-        screen = Screen([])
+        screen = Screen([], self.height())
         self.bar.draw(screen)
-        self.assertEqual(screen.lines[0], "Galaxy Map")
-        self.assertEqual(screen.attrs[0], curses.A_BOLD)
-        self.assertEqual([screen.lines[y] for y in range(1, 1 + len(sidebar.KEYS))], sidebar.KEYS)
-        self.assertTrue(all(attr == 0 for y, attr in screen.attrs.items() if y))
+        self.assertEqual(screen.text(0), "Galaxy Map")
+        self.assertEqual({attr for ch, attr in screen.cells[0] if ch != " "}, {curses.A_BOLD})
+        self.assertEqual([screen.text(y) for y in range(1, 1 + len(sidebar.KEYS))], sidebar.KEYS)
+        # Without colour support no colour pair is used anywhere below the title (FR 7).
+        self.assertFalse(any(attr & curses.A_COLOR for row in screen.cells[1:] for _, attr in row))

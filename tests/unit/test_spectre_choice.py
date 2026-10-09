@@ -4,29 +4,26 @@ import io
 import os
 import json
 import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import patch
 
 from tests.fixtures import Fixture
 from gmap import cli, sessions, sidebar
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # tests/ for standalone discovery.
+from test_sidebar_keys import Screen
 
-class ChoiceScreen:
+
+class ChoiceScreen(Screen):
+    """Cell-grid frames; focus holds the text of each frame's reverse-video rows."""
     def __init__(self, keys):
-        self.keys, self.frames, self.focus = list(keys), [], []
-
-    def erase(self):
-        self.lines, self.attrs = {}, {}
-
-    def getmaxyx(self):
-        return 20, sidebar.WIDTH
-
-    def addnstr(self, y, x, text, n, attr=0):
-        self.lines[y], self.attrs[y] = text[:n], attr
+        super().__init__(keys)
+        self.focus = []
 
     def refresh(self):
-        self.frames.append([self.lines.get(y, "") for y in range(20)])
-        self.focus.append([self.lines[y] for y, attr in self.attrs.items()
-                           if attr == curses.A_REVERSE])
+        super().refresh()
+        self.focus.append([self.frames[-1][y] for y in self.reversed[-1]])
 
     def get_wch(self):
         key = self.keys.pop(0)
@@ -69,7 +66,7 @@ class SpectreChoice(Fixture):
         self.assert_choice(screen, 4, "miranda")
         self.assertEqual(self.writes(), [])
         self.assertEqual((self.root / "data.json").read_text(), before)
-        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+        self.assertIsNone(sessions.inspect(self.root, "work-b"))  # The selected first row.
 
     def test_picker_escape_restores_harness_and_resets_miranda_without_writes(self):
         before = (self.root / "data.json").read_text()
@@ -89,12 +86,13 @@ class SpectreChoice(Fixture):
                                        "tali", "liara", "edi", "miranda", "miranda"), 1):
             self.assert_choice(screen, frame, agent)
         self.assertEqual(self.writes(), [])
-        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+        self.assertIsNone(sessions.inspect(self.root, "work-b"))
 
     def test_enter_confirms_ordinary_and_picker_choices_only_after_confirmation(self):
-        for origin, work_id, agent, arrows in (
-                ((), "work-a", "miranda", ()),
-                (("n", 10, 10), "work-c", "tali", (curses.KEY_DOWN,) * 3)):
+        # Ordinary origin acts on the selected first row: in_progress work-b in folder b sorts first.
+        for origin, work_id, folder, agent, arrows in (
+                ((), "work-b", "b", "miranda", ()),
+                (("n", 10, 10), "work-c", "a", "tali", (curses.KEY_DOWN,) * 3)):
             with self.subTest(origin=origin):
                 def confirm(screen):
                     self.assert_choice(screen, -1, agent)
@@ -108,14 +106,14 @@ class SpectreChoice(Fixture):
                 self.wait_output(session, "NATIVE")
                 output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-",
                                        "-t", session["pane"])
-                self.assertIn(str(self.root / "a"), output)
+                self.assertIn(str(self.root / folder), output)
                 self.assertIn(repr(["--agent", agent, "--interface", "tui",
                                     "--session-id", work_id]), output)
         self.assertEqual(len(self.writes()), 1)
         self.assertEqual(self.writes()[0][-3:], ["work-c", "--add-label", "gmap:show"])
 
     def test_q_from_each_chooser_returns_without_launch_or_write(self):
-        for origin, work_id in (((), "work-a"), (("n", 10, 10), "work-c")):
+        for origin, work_id in (((), "work-b"), (("n", 10, 10), "work-c")):
             with self.subTest(origin=origin):
                 screen = self.run_keys(*origin, "s", "q")
                 self.assert_choice(screen, -1, "miranda")
@@ -218,7 +216,7 @@ class SpectreChoice(Fixture):
                                       "detach-client", "kill-pane", "list-panes") for args in calls), calls)
         self.assertEqual(self.writes(), [])
         self.assertEqual((self.root / "data.json").read_text(), before)
-        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+        self.assertIsNone(sessions.inspect(self.root, "work-b"))
         self.assertIsNone(sessions.inspect(self.root, "work-c"))
         with sessions.controller(self.root):
             pass

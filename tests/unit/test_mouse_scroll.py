@@ -72,6 +72,9 @@ class WheelList(MouseRun):
     def rows(self, frame):
         return frame[1:1 + self.body]
 
+    def title(self, index):
+        return self.bar.rows[index]["record"]["title"]
+
     def test_wheel_scrolls_rows_without_selection_or_viewer_change(self):
         index, shown = self.bar.index, self.bar.shown
         max_top = len(self.bar.rows) - self.body
@@ -79,12 +82,12 @@ class WheelList(MouseRun):
         states = [curses.BUTTON5_PRESSED] * (max_top + 4) \
             + [curses.BUTTON4_PRESSED] * (max_top + 4)
         frames = self.run_events([], [(state, 1) for state in states], self.height)
-        # Initial frame: first visible row is the folder header.
-        self.assertEqual(frames[0][1], "a/")
+        # Initial frame: first visible row is the first record row.
+        self.assertIn(self.title(0), frames[0][1])
         # After scrolling down by one, the first visible row has shifted.
-        self.assertNotEqual(frames[1][1], "a/")
-        # After scrolling back to the top, the header is visible again.
-        self.assertEqual(frames[-1][1], "a/")
+        self.assertNotIn(self.title(0), frames[1][1])
+        # After scrolling back to the top, the first row is visible again.
+        self.assertEqual(frames[-1][1], frames[0][1])
         self.assertEqual(self.bar.index, index)
         self.assertEqual(self.bar.shown, shown)
         self.assertNotIn("respawn-pane", self.ops())
@@ -97,23 +100,23 @@ class WheelList(MouseRun):
         frames = self.run_events([], [(state, 1) for state in states], self.height)
         # Clamped at the top: first two frames are identical.
         self.assertEqual(frames[0], frames[1])
-        self.assertEqual(frames[0][1], "a/")
+        self.assertIn(self.title(0), frames[0][1])
         last = frames[-1]
         # The last page ends with the final rows of the list.
-        expected_last = sidebar.label(self.bar.rows[-1])
-        self.assertEqual(last[1 + self.body - 1], expected_last)
-        # The first visible row on the last page is not the header.
-        self.assertNotEqual(last[1], "a/")
+        self.assertIn(self.title(-1), last[1 + self.body - 1])
+        # The first visible row on the last page is not the first row.
+        self.assertNotIn(self.title(0), last[1])
 
     def test_keys_arrows_enter_and_click_follow_after_wheel(self):
         # Wheel down to move the view, then j/k/Enter/click act on the existing selection.
         keys = [curses.KEY_MOUSE, ord("j"), ord("k"), ord("q")]
         events = [(curses.BUTTON5_PRESSED, 1)]
+        before = self.bar.selected()["record"]["id"]
         frames = self.run_events(keys, events, self.height)
         # After wheel down, the view scrolled; selection is unchanged.
         self.assertNotEqual(frames[0][1], frames[1][1])
         # j moves selection down; k moves it back; the selection-following view resumes.
-        self.assertEqual(self.bar.selected()["record"]["id"], "work-a")
+        self.assertEqual(self.bar.selected()["record"]["id"], before)
 
     def test_wheel_on_keys_panel_does_nothing(self):
         # run_events appends ord("q") to quit; the two wheel events arrive while the panel is open.

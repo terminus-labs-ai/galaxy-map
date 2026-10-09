@@ -92,9 +92,9 @@ class MouseScroll(Fixture):
         pid, fd, _ = self.frontend_pty()
         self.until(lambda: "work-b" in self.screen(), "sidebar rows")
 
-        # Launch Claude for the first record (work-a).
+        # Launch Claude for the first record (work-b: in_progress sorts first).
         os.write(fd, b"c")
-        first = self.until(lambda: self.alive("work-a"), "work-a start")
+        first = self.until(lambda: self.alive("work-b"), "work-b start")
         # Focus the viewer (Enter selects the owned terminal).
         os.write(fd, b"\r")
         self.until(lambda: self.panes()[1][1] == "1", "native terminal focus")
@@ -119,7 +119,7 @@ class MouseScroll(Fixture):
         os.write(fd, b"\x02;")
         self.until(lambda: self.panes()[0][1] == "1", "sidebar focus")
 
-        # M5.3: the displayed session is still work-a (unchanged by wheel).
+        # M5.3: the displayed session is still work-b (unchanged by wheel).
         clients = sessions.tmux("list-clients", "-F", "#{session_name}\t#{session_id}")
         displayed = [row.split("\t")[1] for row in clients.splitlines()
                      if row.split("\t")[0] != self.frontend]

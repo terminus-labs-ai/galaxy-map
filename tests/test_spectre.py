@@ -88,11 +88,11 @@ class Spectre(Fixture):
         with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
                 patch("gmap.sidebar.curses.curs_set"):
             bar.run(screen)
-        session = sessions.inspect(self.root, "work-a")
+        session = sessions.inspect(self.root, "work-b")  # The selected first row: in_progress sorts first.
         self.assertEqual(session["harness"], "spectre")
         self.wait_output(session, "NATIVE")
         output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
         self.assertIn(repr(["--agent", "miranda", "--interface", "tui",
-                            "--session-id", "work-a"]), output)
+                            "--session-id", "work-b"]), output)
         self.assertIn("s Spectre", sidebar.HELP)
         self.assertIn("c / x / s           start Claude / Codex / Spectre", sidebar.KEYS)
