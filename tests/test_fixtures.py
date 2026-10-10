@@ -53,6 +53,7 @@ class ScreenInputIsolation(TestCase):
         bar.root = Path("/tmp/unused-gmap-fixture")
         bar.draw = Mock()
         bar.agent_choice = None
+        bar.confirm = None
         bar.picker_key = Mock(return_value=False)
         screen = Screen(["q"])
         with patch.dict(os.environ, TMUX_PANE="%999"), \
