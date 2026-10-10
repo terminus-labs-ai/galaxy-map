@@ -314,6 +314,7 @@ def row_draw(palette, screen, y, row, id_width, limit, selected):
 class Sidebar:
     def __init__(self, root, viewer):
         self.root, self.viewer = root, viewer
+        self.screen = None  # Set by run() before the input loop (FR 13 reconciliation).
         self.rows, self.index, self.shown, self.top = [], None, None, 0
         self.follow = True
         self.active = True
@@ -376,10 +377,11 @@ class Sidebar:
         """FR 13/FR 15: every 30 s, re-run the batched agent track while the
         picker, keys panel or confirm prompt is closed; automatic results are
         held and applied when one of them closes."""
-        if self.picker is not None or self.keys or self.confirm is not None:
+        if self.picker is not None or getattr(self, "keys", False) or self.confirm is not None:
             return
-        if time.monotonic() >= self.next_reconcile:
-            self.reconcile_sessions(self.selected())
+        if time.monotonic() < self.next_reconcile:
+            return
+        self.reconcile_sessions(self.selected())
 
     def toggle_active(self):
         selected = self.selected()
@@ -742,6 +744,7 @@ class Sidebar:
                    ord("s"): lambda: self.start("spectre"), ord("r"): self.refresh,
                    ord("n"): self.open_picker, ord("a"): self.toggle_active,
                    ord("h"): self.hide, 4: self.ask_close}
+        self.screen = screen
         last_content = None
         while True:
             self.reconcile_due()
