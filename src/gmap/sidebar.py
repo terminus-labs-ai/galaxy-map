@@ -42,6 +42,7 @@ KEYS = ["Keys (? or Esc closes)",
         "r                   refresh",
         "a                   show active / all",
         "h                   hide work unless Alive",
+        "Ctrl-d              close selected session",
         "q                   quit sidebar; work runs",
         "",
         "Icons  ▶ Alive  ■ Exited  · Not started  ? Unknown",
@@ -320,6 +321,7 @@ class Sidebar:
         self.keys = False
         self.picker = None
         self.agent_choice = None
+        self.confirm = None
         self.refresh()
 
     def refresh(self):
@@ -426,6 +428,32 @@ class Sidebar:
             self.message = str(exc)
             return
         self.refresh()
+
+    def ask_close(self):
+        """Ctrl-d: ask before closing the selected row's tmux session."""
+        row = self.selected()
+        if row and row["session"]:
+            self.confirm = row
+
+    def close(self):
+        """Kill the confirmed row's session only if ownership re-verifies now."""
+        row, self.confirm = self.confirm, None
+        work_id = row["record"]["id"]
+        try:
+            session = sessions.inspect(self.root, work_id)
+        except ValueError as exc:
+            message = f"Not closed: {work_id} session not owned ({exc})"
+        else:
+            if session is None:
+                message = f"Not closed: {work_id} session not found"
+            else:
+                try:
+                    sessions.tmux("kill-session", "-t", session["name"])
+                    message = f"Closed session for {work_id}"
+                except ValueError as exc:
+                    message = f"Close failed for {work_id}: {exc}"
+        self.refresh()
+        self.message = "; ".join(filter(None, [message, self.message]))
 
     def open_picker(self):
         try:
@@ -578,7 +606,8 @@ class Sidebar:
         screen.erase()
         height, width = screen.getmaxyx()
         palette = Palette(screen)
-        footer = (AGENT_HELP if self.agent_choice else
+        footer = ([self.close_prompt()] if self.confirm else
+                  AGENT_HELP if self.agent_choice else
                   PICKER_HELP[self.picker["step"]] if self.picker else [HELP])
         # Reserve the title, message/error lines and every footer line.
         body = max(height - len(footer) - 3, 0)
@@ -640,8 +669,12 @@ class Sidebar:
             palette.draw(screen, height - len(footer) - 1,
                          [(f"Refresh failed: {self.error}; starts disabled", "error")])
         for y, line in enumerate(footer, height - len(footer)):
-            palette.draw(screen, y, footer_segments(line))
+            palette.draw(screen, y, [(line, None)] if self.confirm else footer_segments(line))
         screen.refresh()
+
+    def close_prompt(self):
+        record = self.confirm["record"]
+        return f'Close session for {record["id"]} · "{record["title"]}"? [y] / other cancels'
 
     def run(self, screen):
         curses.mousemask(curses.ALL_MOUSE_EVENTS)
@@ -656,11 +689,18 @@ class Sidebar:
                    ord("c"): lambda: self.start("claude"), ord("x"): lambda: self.start("codex"),
                    ord("s"): lambda: self.start("spectre"), ord("r"): self.refresh,
                    ord("n"): self.open_picker, ord("a"): self.toggle_active,
-                   ord("h"): self.hide}
+                   ord("h"): self.hide, 4: self.ask_close}
         while True:
             self.draw(screen)
             key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
             code = ord(key) if isinstance(key, str) else key
+            if self.confirm is not None:
+                # Any key other than y, including q, Esc and mouse, only cancels.
+                if code == ord("y"):
+                    self.close()
+                else:
+                    self.confirm = None
+                continue
             if code == curses.KEY_MOUSE:
                 # Read the event before picker_key: wheel-up (0x10000) would feed \x10 as filter text.
                 try:
