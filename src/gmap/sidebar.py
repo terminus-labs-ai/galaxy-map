@@ -455,6 +455,10 @@ class Sidebar:
                         self.shown = None
                     sessions.tmux("kill-session", "-t", session["name"])
                     message = f"Closed session for {work_id}"
+                    try:
+                        sessions.stop_scope(sessions.scope_unit(sessions.identity(self.root, work_id)))
+                    except ValueError as exc:
+                        message += f"; scope stop failed: {exc}"
                 except ValueError as exc:
                     message = f"Close failed for {work_id}: {exc}"
         self.refresh()

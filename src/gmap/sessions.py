@@ -4,9 +4,11 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from urllib.parse import quote
 from contextlib import contextmanager
 from pathlib import Path
@@ -55,6 +57,42 @@ def tmux(*args):
     ).stdout.strip()
   except (OSError, subprocess.SubprocessError) as exc:
     raise ValueError(f"tmux: {exc}") from exc
+
+
+def scope_unit(name):
+  return re.sub(r"[^A-Za-z0-9:_.-]", "_", name) + ".scope"
+
+
+def scope_limits():
+  """Return (memory_max, memory_swap_max) from the config file, read fresh."""
+  path = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "gmap" / "config.toml"
+  try:
+    config = tomllib.loads(path.read_text())
+  except OSError:
+    return "6G", "0"
+  except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+    raise ValueError(f"scope config: cannot parse {path}") from exc
+  scope = config.get("scope", {})
+  values = {}
+  for key, default in (("memory_max", "6G"), ("memory_swap_max", "0")):
+    value = scope.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+      raise ValueError(f"scope config: invalid {key} in {path}")
+    values[key] = str(value)
+  return values["memory_max"], values["memory_swap_max"]
+
+
+def stop_scope(unit):
+  """Stop the named user scope; a unit that is not loaded is a no-op."""
+  try:
+    result = subprocess.run(
+      ["systemctl", "--user", "stop", unit],
+      capture_output=True, text=True, check=False, timeout=10
+    )
+  except (OSError, subprocess.SubprocessError) as exc:
+    raise ValueError(f"systemctl: {exc}") from exc
+  if result.returncode and "not loaded" not in result.stderr:
+    raise ValueError(f"systemctl: {result.stderr.strip()}")
 
 
 @contextmanager
@@ -188,7 +226,19 @@ def launch(root, record, folder, harness, agent=None):
   native = shutil.which(argv[0]) if harness in HARNESSES else None
   if not native:
     raise ValueError("launch: native harness unavailable")
+  if shutil.which("systemd-run") is None:
+    raise ValueError("launch: systemd-run unavailable")
+  memory_max, memory_swap_max = scope_limits()
   name = identity(root, record["id"])
+  unit = scope_unit(name)
+  # A leftover scope from a harness that exited on its own is stopped before
+  # the tmux session is reserved, so a failure leaves no tmux session behind.
+  probe = subprocess.run(
+    ["systemctl", "--user", "show", "-p", "ActiveState", "--value", unit],
+    capture_output=True, text=True, timeout=10
+  )
+  if not probe.returncode and probe.stdout.strip() == "active":
+    stop_scope(unit)
   # Reserve before launching. Failure leaves evidence; never blindly retry.
   pane = tmux(
     "new-session",
@@ -213,7 +263,10 @@ def launch(root, record, folder, harness, agent=None):
     tmux("set-option", "-p", "-t", pane, "@gmap-" + key, value)
   tmux("set-option", "-w", "-t", pane, "remain-on-exit", "on")
   tmux(
-    "respawn-pane", "-k", "-t", pane, "-c", str(cwd), "/usr/bin/env", native, *argv[1:]
+    "respawn-pane", "-k", "-t", pane, "-c", str(cwd),
+    "systemd-run", "--user", "--scope", "--quiet", "--unit=" + unit,
+    "-p", "MemoryMax=" + memory_max, "-p", "MemorySwapMax=" + memory_swap_max,
+    "--", "/usr/bin/env", "SR2_SCOPE_UNIT=" + unit, native, *argv[1:]
   )
   tmux("set-option", "-p", "-t", pane, "@gmap-ready", "yes")
   return inspect(root, record["id"])
