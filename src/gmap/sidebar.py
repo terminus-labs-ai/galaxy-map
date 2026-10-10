@@ -606,7 +606,7 @@ class Sidebar:
         screen.erase()
         height, width = screen.getmaxyx()
         palette = Palette(screen)
-        footer = ([self.close_prompt()] if self.confirm else
+        footer = (self.close_prompt(palette.width) if self.confirm else
                   AGENT_HELP if self.agent_choice else
                   PICKER_HELP[self.picker["step"]] if self.picker else [HELP])
         # Reserve the title, message/error lines and every footer line.
@@ -672,9 +672,14 @@ class Sidebar:
             palette.draw(screen, y, [(line, None)] if self.confirm else footer_segments(line))
         screen.refresh()
 
-    def close_prompt(self):
+    def close_prompt(self, width):
+        """Two lines: the target, its title ending in … when it would not fit,
+        then the confirm key, so [y] is always visible."""
         record = self.confirm["record"]
-        return f'Close session for {record["id"]} · "{record["title"]}"? [y] / other cancels'
+        head, title = f'Close session for {record["id"]} · "', mapping.text(record["title"])
+        if cells(head + title + '"?') > width:
+            title = clipped(title, max(width - cells(head) - 3, 0)) + "…"
+        return [head + title + '"?', "[y] close / other cancels"]
 
     def run(self, screen):
         curses.mousemask(curses.ALL_MOUSE_EVENTS)
@@ -694,8 +699,9 @@ class Sidebar:
             self.draw(screen)
             key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
             code = ord(key) if isinstance(key, str) else key
-            if self.confirm is not None:
-                # Any key other than y, including q, Esc and mouse, only cancels.
+            if self.confirm is not None and code != curses.KEY_RESIZE:
+                # Any key other than y, including q, Esc and mouse, only cancels;
+                # a resize keeps the prompt and falls through to resize handling.
                 if code == ord("y"):
                     self.close()
                 else:
