@@ -5,8 +5,10 @@ record argv and exec the wrapped command), the tracker (fixture `bd`), the
 native harness (fixture) and tmux (a private socket server). tmux argv is
 observed by wrapping subprocess.run, never replaced, so the real ownership
 checks run."""
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -75,6 +77,11 @@ class SessionScope(Fixture):
         self.executable("systemctl", FAKE_SYSTEMCTL)
         self.tmux_argv = []
         self.tmux_order = []
+        # Combined, real-time-ordered event log (tmux calls and systemctl
+        # calls interleaved), recorded by the subprocess.run spy. This is what
+        # lets us prove that the close's stop runs AFTER the kill-session,
+        # because both are subprocess.run calls the spy observes in order.
+        self.events = []
 
     # Helpers -------------------------------------------------------------
     def calls(self):
@@ -106,11 +113,28 @@ class SessionScope(Fixture):
     def unit(self, work_id="work-a"):
         return sessions.scope_unit(sessions.identity(self.root, work_id))
 
+    # FR 2, computed literally in the test so the assertion does not depend on
+    # sessions.scope_unit's own definition: identity = "gmap-" +
+    # quote(work_id, safe="-").replace(".", "%2E") + "-" + sha256(str(root))[:12];
+    # the unit is that name with every character outside [A-Za-z0-9:_.-]
+    # replaced by "_" (so the identity's "%2E" becomes "_2E") plus ".scope".
+    def fr2_unit(self, work_id):
+        import urllib.parse
+        bead = urllib.parse.quote(work_id, safe="-").replace(".", "%2E")
+        root_hash = hashlib.sha256(str(self.root).encode()).hexdigest()[:12]
+        name = "gmap-" + bead + "-" + root_hash
+        return re.sub(r"[^A-Za-z0-9:_.-]", "_", name) + ".scope"
+
     def spy(self, *args, **kwargs):
         command = args[0] if args else kwargs["args"]
+        argv = [str(part) for part in command]
         if str(command[0]).endswith("tmux"):
-            self.tmux_argv.append([str(part) for part in command])
+            self.tmux_argv.append(argv)
             self.tmux_order.append(len(self.calls()))
+        # Record every tmux and systemctl call, in the order the spy sees
+        # them, so ordering assertions (stop after kill-session) are exact.
+        if str(command[0]).endswith("tmux") or str(command[0]).endswith("systemctl"):
+            self.events.append((str(command[0]).rsplit("/", 1)[-1], argv))
         return self._run(*args, **kwargs)
 
     # AC 1 ----------------------------------------------------------------
@@ -119,20 +143,51 @@ class SessionScope(Fixture):
         session = self.start()
         self.assertIsNotNone(session)
         self.wait_output(session, "NATIVE")
-        unit = self.unit()
-        self.assertTrue(unit.endswith(".scope"))
-        self.assertNotRegex(unit[:-len(".scope")], r"[^A-Za-z0-9:_.-]")
+        # The unit name must follow FR 2, checked against a literal
+        # computation in this test (not against sessions.scope_unit's output).
+        expected_unit = self.fr2_unit("work-a")
+        self.assertEqual(self.unit("work-a"), expected_unit,
+                         "sessions.scope_unit does not follow FR 2 for a plain work ID")
+        self.assertTrue(expected_unit.endswith(".scope"))
+        self.assertNotRegex(expected_unit[:-len(".scope")], r"[^A-Za-z0-9:_.-]")
         runs = self.fake_calls("systemd-run")
         self.assertEqual(len(runs), 1)
         native = str(self.bin / "claude")
         argv = runs[0]["argv"]
         self.assertEqual(argv[:10], [
-            "--user", "--scope", "--quiet", "--unit=" + unit,
+            "--user", "--scope", "--quiet", "--unit=" + expected_unit,
             "-p", "MemoryMax=6G", "-p", "MemorySwapMax=0",
             "--", "/usr/bin/env",
         ])
-        self.assertIn("SR2_SCOPE_UNIT=" + unit, argv)
-        self.assertEqual(argv[argv.index("SR2_SCOPE_UNIT=" + unit) + 1], native)
+        self.assertIn("SR2_SCOPE_UNIT=" + expected_unit, argv)
+        self.assertEqual(argv[argv.index("SR2_SCOPE_UNIT=" + expected_unit) + 1], native)
+
+    def test_unit_name_follows_fr2_for_dotted_work_id(self):
+        # A real identity for a dotted work ID contains "%2E" (see
+        # sessions.identity); FR 2 must escape that to "_2E". Derive the
+        # expected unit literally from FR 2, without sessions.scope_unit.
+        self.config_limits()
+        # Sanity: the identity really does carry the %2E escape, so this test
+        # exercises the escaping branch rather than a no-op passthrough.
+        self.assertIn("%2E", sessions.identity(self.root, "work.b"))
+        expected_unit = self.fr2_unit("work.b")
+        self.assertEqual(expected_unit, "gmap-work_2Eb-" +
+                         hashlib.sha256(str(self.root).encode()).hexdigest()[:12] + ".scope")
+        # Launch a session whose record id is dotted so launch builds the unit
+        # from a real dotted identity and passes it to systemd-run.
+        self.records.append(dict(id="work.b", title="Dotted", status="open",
+                                 labels=["gmap:show", "project:b"]))
+        self.save()
+        folder_b = dict(path=self.root / "b", name="b", label="project:b")
+        session = sessions.start(self.root, self.records[-1], folder_b, "claude")
+        self.wait_output(session, "NATIVE")
+        runs = self.fake_calls("systemd-run")
+        self.assertEqual(len(runs), 1)
+        argv = runs[0]["argv"]
+        self.assertIn("--unit=" + expected_unit, argv)
+        self.assertIn("SR2_SCOPE_UNIT=" + expected_unit, argv)
+        # The raw identity escape must not leak into the unit name.
+        self.assertNotIn("work%2Eb", " ".join(argv))
 
     # AC 2 ----------------------------------------------------------------
     def test_limits_are_reread_on_every_launch_and_default_when_missing(self):
@@ -221,14 +276,58 @@ class SessionScope(Fixture):
         self.config_limits()
         unit = self.unit()
         bar = self.run_close(0)
-        calls = self.calls()
         # The kill-session must have happened.
         self.assertTrue(any("kill-session" in a for a in self.tmux_argv),
                         "kill-session was not called")
-        # The stop from the close must be in the fake log.
-        close_stops = [c for c in calls
-                       if c.get("prog") == "systemctl" and c["argv"] == ["--user", "stop", unit]]
-        self.assertEqual(len(close_stops), 1, "expected exactly one stop for the unit")
+        # Order: in the combined event log the close's stop must come strictly
+        # after the kill-session. Both are subprocess.run calls the spy records
+        # in the order they run, so this is an exact ordering proof (a stop
+        # moved before kill-session would land before it and fail here).
+        kill_pos = next(i for i, (prog, argv) in enumerate(self.events)
+                        if prog == "tmux" and "kill-session" in argv)
+        # The spy records the full command including the program name, so the
+        # stop argv is ["systemctl", "--user", "stop", unit].
+        stop_idx = [i for i, (prog, argv) in enumerate(self.events)
+                    if prog == "systemctl" and argv == ["systemctl", "--user", "stop", unit]]
+        self.assertEqual(len(stop_idx), 1, "expected exactly one stop for the unit")
+        self.assertGreater(stop_idx[0], kill_pos,
+                           "scope stop must run after tmux kill-session")
+        self.assertIn("Closed session for work-a", bar.message)
+        self.assertNotIn("scope stop failed", bar.message)
+        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+
+    def test_close_stops_active_unit_after_kill_session(self):
+        # AC 6: with the unit ACTIVE at close time, close stops it (it is no
+        # longer in the fake state file), after kill-session, with a clean
+        # "Closed session for ..." message and no "scope stop failed".
+        self.config_limits()
+        unit = self.unit()
+        native = self.start(0)
+        self.wait_output(native, "NATIVE")
+        # Make the scope active at close time (launch did not stop it: it was
+        # inactive during launch, so the state file is still empty).
+        self.state.write_text(unit + "\n")
+        self.assertIn(unit, self.state.read_text().split())
+        self.viewer = sessions.tmux("new-session", "-d", "-s", "viewer", "-P", "-F",
+                                    "#{pane_id}", "sleep", "60")
+        bar = sidebar.Sidebar(self.root, self.viewer)
+        with patch("subprocess.run", side_effect=self.spy):
+            bar.select(0)
+            bar.ask_close()
+            bar.close()
+        # The active unit was stopped.
+        self.assertNotIn(unit, self.state.read_text().split(),
+                         "the active unit was not stopped by close")
+        # Order: in the combined event log the stop comes strictly after the
+        # kill-session (exact order proof, since both are subprocess.run calls).
+        kill_pos = next(i for i, (prog, argv) in enumerate(self.events)
+                        if prog == "tmux" and "kill-session" in argv)
+        stop_idx = [i for i, (prog, argv) in enumerate(self.events)
+                    if prog == "systemctl" and argv == ["systemctl", "--user", "stop", unit]]
+        self.assertEqual(len(stop_idx), 1, "expected exactly one stop for the unit")
+        self.assertGreater(stop_idx[0], kill_pos,
+                           "scope stop must run after tmux kill-session")
+        # Clean close message.
         self.assertIn("Closed session for work-a", bar.message)
         self.assertNotIn("scope stop failed", bar.message)
         self.assertIsNone(sessions.inspect(self.root, "work-a"))
