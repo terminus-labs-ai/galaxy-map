@@ -21,7 +21,9 @@ class Fixture(TestCase):
         self.env = dict(os.environ, PATH=str(self.bin) + ":" + os.environ["PATH"],
                         TERM="xterm", GMAP_TMUX_SOCKET=str(Path(self.temp.name) / "tmux.sock"),
                         TMPDIR=self.temp.name)
-        self.env.pop("TMUX", None)
+        for key in tuple(self.env):
+            if key == "TMUX" or key.startswith("TMUX_"):
+                self.env.pop(key)
         self.old_env = dict(os.environ)
         os.environ.clear()
         os.environ.update(self.env)

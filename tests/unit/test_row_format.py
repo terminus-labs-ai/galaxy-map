@@ -102,8 +102,10 @@ class Screen:
     refresh = noutrefresh = keypad = nodelay = timeout = bkgd = bkgdset = leaveok = noop
 
     def get_wch(self):
+        if not self.keys:
+            raise AssertionError("Scripted screen input exhausted; sidebar did not exit")
         self.frames.append([row[:] for row in self.cells])
-        return self.keys.pop(0) if self.keys else "q"
+        return self.keys.pop(0)
 
     def getch(self):
         key = self.get_wch()
