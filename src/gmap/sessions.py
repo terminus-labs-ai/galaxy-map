@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import quote
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -34,7 +35,12 @@ def native_command(harness, record, agent=None):
 
 
 def identity(root, work_id):
-  return "gmap-" + hashlib.sha256((str(root) + "\0" + work_id).encode()).hexdigest()
+  # Keep internal lock/frontend identities stable during a live code upgrade.
+  if work_id == "controller" or work_id.startswith("\0"):
+    return "gmap-" + hashlib.sha256((str(root) + "\0" + work_id).encode()).hexdigest()
+  bead = quote(work_id, safe="-").replace(".", "%2E")
+  root_hash = hashlib.sha256(str(root).encode()).hexdigest()[:12]
+  return f"gmap-{bead}-{root_hash}"
 
 
 def command(*args):

@@ -145,6 +145,11 @@ Creation errors prevent launch. A launch error keeps the new record selected;
 retry with its ordinary harness key. Close or hide session records manually
 with bd close or by removing gmap:show through bd.
 
+Work-session names use `gmap-<bead-id>-<12-character-root-hash>`. The hash
+keeps the same bead ID distinct across vault roots; tmux-unsafe ID characters
+are percent-encoded. Existing owned sessions remain discoverable through their
+pane ownership labels. Internal frontend and lock identities retain their names.
+
 From the native terminal, return to the sidebar with the native tmux keys
 Ctrl-b then ; (last pane), Ctrl-b then an arrow key, or a mouse click on the
 sidebar. Inside the right pane, Ctrl-b Ctrl-b sends the prefix to the nested
