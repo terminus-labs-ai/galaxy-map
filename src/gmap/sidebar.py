@@ -448,6 +448,11 @@ class Sidebar:
                 message = f"Not closed: {work_id} session not found"
             else:
                 try:
+                    if self.shown == session["name"]:
+                        # Release the viewer first: its nested client exiting would destroy the pane.
+                        sessions.tmux("respawn-pane", "-k", "-t", self.viewer,
+                                      *PLACEHOLDER, "Session closed. Select work in the sidebar.")
+                        self.shown = None
                     sessions.tmux("kill-session", "-t", session["name"])
                     message = f"Closed session for {work_id}"
                 except ValueError as exc:
