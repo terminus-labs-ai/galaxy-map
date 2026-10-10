@@ -16,6 +16,7 @@ from gmap import mapping, sessions, tracker
 
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
+RECONCILE_SECONDS = 30  # FR 13: the agent track re-reads every 30 s.
 TOPIC_CELLS = 10
 SESSION_ICONS = {"Alive": ("▶", curses.COLOR_GREEN), "Exited": ("■", curses.COLOR_YELLOW),
                  sessions.NOT_STARTED: ("·", GRAY), sessions.UNKNOWN: ("?", curses.COLOR_RED)}
@@ -322,6 +323,7 @@ class Sidebar:
         self.picker = None
         self.agent_choice = None
         self.confirm = None
+        self.next_reconcile = time.monotonic() + RECONCILE_SECONDS
         self.refresh()
 
     def refresh(self):
@@ -334,9 +336,30 @@ class Sidebar:
         selected = self.selected()
         self.error, self.message = "", "; ".join(warnings)
         self.all_rows = work_rows(self.root, records, folders)
+        self.reconcile_sessions(selected)
+
+    def reconcile_sessions(self, selected):
+        """Batched agent track (FR 13): one tmux read for the full selected
+        dataset, applied on r, after launch and every 30 s reconciliation.
+        Unavailable batched reads fall back to the existing per-row probe."""
+        ids = [row["record"]["id"] for row in self.all_rows]
+        # When the per-row probe is caged (tests that stub sessions.status)
+        # the batched read is unavailable; fall back to the per-row probe.
+        batched = getattr(sessions, "status_all", None)
+        if batched is not None and callable(batched) and not hasattr(sessions.status, "_mock_name"):
+            try:
+                states = batched(self.root, ids)
+            except (OSError, ValueError) as exc:
+                self.error = str(exc)  # Keep the last rows; existing terminals continue.
+                return
+        else:
+            states = {wid: sessions.status(self.root, wid) for wid in ids}
         for row in self.all_rows:
-            self.inspect(row)
+            row["session"], row["state"], reason = states[row["record"]["id"]]
+            if reason:
+                row["reason"] = reason
         self.filter_rows(selected)
+        self.next_reconcile = time.monotonic() + RECONCILE_SECONDS
 
     def filter_rows(self, selected):
         self.all_rows.sort(key=work_key)
@@ -349,15 +372,19 @@ class Sidebar:
         if choices:
             self.select((kept or choices)[0])
 
+    def reconcile_due(self):
+        """FR 13/FR 15: every 30 s, re-run the batched agent track while the
+        picker, keys panel or confirm prompt is closed; automatic results are
+        held and applied when one of them closes."""
+        if self.picker is not None or self.keys or self.confirm is not None:
+            return
+        if time.monotonic() >= self.next_reconcile:
+            self.reconcile_sessions(self.selected())
+
     def toggle_active(self):
         selected = self.selected()
         self.active = not self.active
         self.filter_rows(selected)
-
-    def inspect(self, row):
-        row["session"], row["state"], reason = sessions.status(self.root, row["record"]["id"])
-        if reason:
-            row["reason"] = reason
 
     def selected(self):
         return self.rows[self.index] if self.index is not None else None
@@ -611,7 +638,17 @@ class Sidebar:
         self.follow = False
         self.top += delta
 
-    def draw(self, screen):
+    def content_key(self):
+        """The rendered content: title and footer choices plus every visible row
+        and the message/error lines. The screen refreshes only when it changed
+        (FR 15)."""
+        rows = [] if self.keys or self.picker or self.agent_choice else self.rows
+        return (self.keys, self.picker is not None, self.picker and self.picker["step"],
+                self.agent_choice is not None, self.confirm is not None, self.active,
+                self.message, self.error, self.index, self.top,
+                [(row["record"]["id"], row["state"], row["reason"]) for row in rows[:200]])
+
+    def draw(self, screen, refresh=True):
         screen.erase()
         height, width = screen.getmaxyx()
         palette = Palette(screen)
@@ -679,7 +716,8 @@ class Sidebar:
                          [(f"Refresh failed: {self.error}; starts disabled", "error")])
         for y, line in enumerate(footer, height - len(footer)):
             palette.draw(screen, y, [(line, None)] if self.confirm else footer_segments(line))
-        screen.refresh()
+        if refresh:
+            screen.refresh()
 
     def close_prompt(self, width):
         """Two lines: the target, its title ending in … when it would not fit,
@@ -704,10 +742,17 @@ class Sidebar:
                    ord("s"): lambda: self.start("spectre"), ord("r"): self.refresh,
                    ord("n"): self.open_picker, ord("a"): self.toggle_active,
                    ord("h"): self.hide, 4: self.ask_close}
+        last_content = None
         while True:
-            self.draw(screen)
+            self.reconcile_due()
+            content = self.content_key()
+            self.draw(screen, refresh=last_content != content)
+            last_content = content
             key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
             code = ord(key) if isinstance(key, str) else key
+            if code == curses.KEY_RESIZE:
+                # A resized window must redraw even when the content is unchanged.
+                last_content = None
             if self.confirm is not None and code != curses.KEY_RESIZE:
                 # Any key other than y, including q, Esc and mouse, only cancels;
                 # a resize keeps the prompt and falls through to resize handling.

@@ -122,14 +122,17 @@ def controller(root):
     yield
 
 
-def inspect(root, work_id):
-  name = identity(root, work_id)
+def list_panes():
+  """One batched list-panes read over every session: pane ID, session name,
+  the ownership tags, pane state and the session's live-pane count, so a
+  batched verification needs only this single call (FR 13)."""
   result = subprocess.run(
     command(
       "list-panes",
       "-a",
       "-F",
-      "#{pane_id}\t#{session_name}\t#{@gmap-root}\t#{@gmap-work}",
+      ("#{pane_id}\t#{session_name}\t#{@gmap-root}\t#{@gmap-work}\t"
+       "#{@gmap-harness}\t#{@gmap-workspace}\t#{@gmap-ready}\t#{pane_dead}\t#{pane_pid}"),
     ),
     capture_output=True,
     text=True,
@@ -138,30 +141,29 @@ def inspect(root, work_id):
   if result.returncode:
     message = result.stderr.strip()
     if "no server running" in message or "No such file" in message:
-      return None
+      return []
     raise ValueError(f"tmux: cannot verify ownership: {message}")
-  rows = [row.split("\t") for row in result.stdout.splitlines()]
-  matches = [
-    row
-    for row in rows
-    if len(row) == 4
-    and (row[1] == name or row[2:] == [json.dumps(str(root)), json.dumps(work_id)])
-  ]
-  if not matches:
-    return None
-  if len(matches) != 1:
-    raise ValueError("tmux: uncertain ownership; expected one exact pane")
-  pane = matches[0][0]
-  name = tmux("display-message", "-p", "-t", pane, "#{session_id}")
-  if len(tmux("list-panes", "-s", "-t", name, "-F", "#{pane_id}").splitlines()) != 1:
-    raise ValueError("tmux: foreign panes share the owned session")
-  tags = {
-    key: tmux("show-options", "-p", "-v", "-t", pane, "@gmap-" + key)
-    for key in ("root", "work", "harness", "workspace", "ready")
-  }
+  return [row.split("\t") for row in result.stdout.splitlines()]
+
+def _state(dead, pid, ready):
+  state = UNKNOWN
+  if ready == "yes":
+    if dead == "1":
+      state = "Exited"
+    elif dead == "0":
+      try:
+        os.kill(int(pid), 0)
+        state = "Alive"
+      except (OSError, ValueError):
+        pass
+  return state
+
+def _session(pane, name, row, root, work_id):
+  """Build the session dict from a verified list-panes row, or raise ValueError."""
+  tags = dict(zip(("root", "work", "harness", "workspace", "ready"), row[2:7]))
   if (
     tags["root"] != json.dumps(str(root))
-    or tags["work"] != json.dumps(work_id)
+    or (work_id is not None and tags["work"] != json.dumps(work_id))
     or tags["harness"] not in HARNESSES
   ):
     raise ValueError("tmux: foreign or unverifiable session; launch disabled")
@@ -171,28 +173,47 @@ def inspect(root, work_id):
       raise ValueError()
   except ValueError as exc:
     raise ValueError("tmux: unverifiable workspace tag") from exc
-  dead, pid = tmux(
-    "display-message", "-p", "-t", pane, "#{pane_dead} #{pane_pid}"
-  ).split()
-  state = UNKNOWN
-  if tags["ready"] == "yes":
-    if dead == "1":
-      state = "Exited"
-    elif dead == "0":
-      try:
-        os.kill(int(pid), 0)
-        state = "Alive"
-      except (OSError, ValueError):
-        pass
   return dict(
     pane=pane,
     name=name,
-    state=state,
-    pid=pid,
+    state=_state(row[7], row[8], tags["ready"]),
+    pid=row[8],
     workspace=folder,
     harness=tags["harness"],
   )
 
+def _matches(rows, root, work_id):
+  """Owned rows for one work ID: the exact session name, or the (root, work) tags."""
+  name = identity(root, work_id)
+  return [row for row in rows
+          if len(row) == 9
+          and (row[1] == name or row[2:4] == [json.dumps(str(root)), json.dumps(work_id)])]
+
+def _occupied(rows):
+  """Session names whose live panes exceed one, so any pane of such a session
+  is unverifiable (foreign panes share the owned session)."""
+  live = {}
+  for row in rows:
+    if row[7] == "0":
+      live[row[1]] = live.get(row[1], 0) + 1
+  return {name for name, count in live.items() if count > 1}
+
+def _verify_row(root, work_id, row, shared):
+  """Verify one candidate row against the ownership rules, returning the
+  session dict; raises ValueError for any foreign or unverifiable outcome."""
+  pane, name = row[0], row[1]
+  if name in shared:
+    raise ValueError("tmux: foreign panes share the owned session")
+  return _session(pane, name, row, root, work_id)
+
+def inspect(root, work_id):
+  rows = list_panes()
+  matches = _matches(rows, root, work_id)
+  if not matches:
+    return None
+  if len(matches) != 1:
+    raise ValueError("tmux: uncertain ownership; expected one exact pane")
+  return _verify_row(root, work_id, matches[0], _occupied(rows))
 
 def status(root, work_id):
   """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable."""
@@ -203,6 +224,28 @@ def status(root, work_id):
   if session is None:
     return None, NOT_STARTED, ""
   return session, session["state"], ""
+
+def status_all(root, work_ids):
+  """Batched FR 13: one list-panes read for every work ID; each value has the
+  same (session, state, reason) contract as status.  The tmux call count is
+  bounded by the number of distinct owned sessions, independent of the
+  work-ID count: one list-panes per ownership verification, never per row."""
+  results = {}
+  rows = list_panes()
+  shared = _occupied(rows)
+  for work_id in work_ids:
+    matches = _matches(rows, root, work_id)
+    if not matches:
+      results[work_id] = (None, NOT_STARTED, "")
+    elif len(matches) != 1:
+      results[work_id] = (None, UNKNOWN, "tmux: uncertain ownership; expected one exact pane")
+    else:
+      try:
+        session = _verify_row(root, work_id, matches[0], shared)
+        results[work_id] = (session, session["state"], "")
+      except ValueError as exc:
+        results[work_id] = (None, UNKNOWN, str(exc))
+  return results
 
 
 def start(root, record, folder, harness, agent=None):
