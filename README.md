@@ -109,6 +109,7 @@ and icon legend.
 | r | Refresh the tracker and manifests |
 | a | Toggle active sessions / all selected work |
 | h | Hide the selected row unless its session is Alive |
+| Ctrl-d | Close the selected row's tmux session after a y confirmation |
 | ? | Toggle the keys panel and icon legend |
 | q | Detach this frontend client and quit its sidebar |
 
@@ -117,6 +118,15 @@ The list refreshes immediately. Alive sessions refuse hiding; a failed write
 keeps the row and shows the error. Hiding leaves native sessions, panes,
 processes and history intact. Select the bead again through the picker to
 restore its row.
+
+Press Ctrl-d on a row with a session to close it. The footer asks
+`Close session for <work_id> · "<title>"?` (a long title ends in …) above
+`[y] close / other cancels`; y closes, any other key or click cancels without
+effect, and resizing the terminal keeps the prompt. Before killing, gmap re-verifies
+that it owns the session and then runs tmux kill-session on that session only,
+for Alive and Exited rows alike. A session that is gone or not owned is left
+alone and the status line says why. The list refreshes after every attempt.
+Closing never changes the tracker record.
 
 Press n to list mapped topics by path. Enter opens the topic's open, in_progress,
 blocked and deferred records, newest updated first; * marks selected records.
