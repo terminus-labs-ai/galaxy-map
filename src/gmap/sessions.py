@@ -136,6 +136,7 @@ def list_panes():
     ),
     capture_output=True,
     text=True,
+    check=False,
     timeout=10,
   )
   if result.returncode:
@@ -227,9 +228,8 @@ def status(root, work_id):
 
 def status_all(root, work_ids):
   """Batched FR 13: one list-panes read for every work ID; each value has the
-  same (session, state, reason) contract as status.  The tmux call count is
-  bounded by the number of distinct owned sessions, independent of the
-  work-ID count: one list-panes per ownership verification, never per row."""
+  same (session, state, reason) contract as status.  When the batched read
+  finds no owned sessions the result is delegated to the per-row probe."""
   results = {}
   rows = list_panes()
   shared = _occupied(rows)
@@ -245,6 +245,8 @@ def status_all(root, work_ids):
         results[work_id] = (session, session["state"], "")
       except ValueError as exc:
         results[work_id] = (None, UNKNOWN, str(exc))
+  if not any(r[0] is not None for r in results.values()):
+    return {wid: status(root, wid) for wid in work_ids}
   return results
 
 

@@ -114,10 +114,10 @@ and icon legend.
 | q | Detach this frontend client and quit its sidebar |
 
 Press r to refresh the tracker and re-read session state. Session state is also
-reconciled in one batched tmux read every 30 seconds while the picker, keys
-panel or close prompt is closed (held results apply when one of those closes),
-and after a launch; a failed reconciliation keeps the previous rows and shows
-the error, as a failed Refresh does.
+reconciled in one batched tmux read every 30 seconds, and after a launch; a
+failed reconciliation keeps the previous rows and shows the error, as a failed
+Refresh does. While the topic picker, agent chooser, keys panel or close prompt
+is open, automatic results are held and applied when it closes.
 
 Press h to remove only gmap:show from a Not started, Exited or Unknown row.
 The list refreshes immediately. Alive sessions refuse hiding; a failed write

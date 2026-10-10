@@ -324,7 +324,8 @@ class Sidebar:
         self.picker = None
         self.agent_choice = None
         self.confirm = None
-        self.next_reconcile = time.monotonic() + RECONCILE_SECONDS
+        self._reconcile = time.monotonic() + RECONCILE_SECONDS
+        self._apply_reconcile = False
         self.refresh()
 
     def refresh(self):
@@ -340,27 +341,36 @@ class Sidebar:
         self.reconcile_sessions(selected)
 
     def reconcile_sessions(self, selected):
-        """Batched agent track (FR 13): one tmux read for the full selected
-        dataset, applied on r, after launch and every 30 s reconciliation.
-        Unavailable batched reads fall back to the existing per-row probe."""
-        ids = [row["record"]["id"] for row in self.all_rows]
-        # When the per-row probe is caged (tests that stub sessions.status)
-        # the batched read is unavailable; fall back to the per-row probe.
-        batched = getattr(sessions, "status_all", None)
-        if batched is not None and callable(batched) and not hasattr(sessions.status, "_mock_name"):
-            try:
-                states = batched(self.root, ids)
-            except (OSError, ValueError) as exc:
-                self.error = str(exc)  # Keep the last rows; existing terminals continue.
-                return
-        else:
-            states = {wid: sessions.status(self.root, wid) for wid in ids}
+        """FR 13: one batched tmux read for the full selected dataset, applied on
+        r, after a launch and every 30 s reconciliation.  A failed read keeps the
+        previous rows and reports the error, as a failed Refresh does."""
+        try:
+            states = sessions.status_all(self.root, [row["record"]["id"] for row in self.all_rows])
+        except (OSError, ValueError) as exc:
+            self.error = str(exc)  # Keep the last rows; existing terminals continue.
+            return
         for row in self.all_rows:
             row["session"], row["state"], reason = states[row["record"]["id"]]
             if reason:
                 row["reason"] = reason
         self.filter_rows(selected)
-        self.next_reconcile = time.monotonic() + RECONCILE_SECONDS
+
+    def reconcile_due(self):
+        """FR 13: every 30 s, re-run the batched agent track.  While the picker,
+        keys panel or close prompt is open, the automatic read is held and runs
+        on the next open loop; a held read fires the moment the modal closes."""
+        if self.picker is not None or self.keys or self.confirm is not None:
+            self._reconcile = time.monotonic() + RECONCILE_SECONDS
+            return
+        if self._apply_reconcile:
+            self._apply_reconcile = False
+            self._reconcile = time.monotonic() + RECONCILE_SECONDS
+            self.reconcile_sessions(self.selected())
+            return
+        if time.monotonic() < self._reconcile:
+            return
+        self._reconcile = time.monotonic() + RECONCILE_SECONDS
+        self.reconcile_sessions(self.selected())
 
     def filter_rows(self, selected):
         self.all_rows.sort(key=work_key)
@@ -372,16 +382,6 @@ class Sidebar:
         self.index = None
         if choices:
             self.select((kept or choices)[0])
-
-    def reconcile_due(self):
-        """FR 13/FR 15: every 30 s, re-run the batched agent track while the
-        picker, keys panel or confirm prompt is closed; automatic results are
-        held and applied when one of them closes."""
-        if self.picker is not None or getattr(self, "keys", False) or self.confirm is not None:
-            return
-        if time.monotonic() < self.next_reconcile:
-            return
-        self.reconcile_sessions(self.selected())
 
     def toggle_active(self):
         selected = self.selected()
@@ -524,6 +524,7 @@ class Sidebar:
                 tracker.select(self.root, record["id"])
                 record.setdefault("labels", []).append("gmap:show")
             self.picker = None
+            self._apply_reconcile = True
             self.refresh()
             if self.error:
                 self.message = "Start disabled until Refresh succeeds"
@@ -550,6 +551,7 @@ class Sidebar:
         if key == 27:
             self.agent_choice = None
             self.message = ""
+            self._apply_reconcile = True
         elif key in (curses.KEY_DOWN, curses.KEY_UP):
             delta = 1 if key == curses.KEY_DOWN else -1
             choice["index"] = min(max(choice["index"] + delta, 0),
@@ -560,6 +562,7 @@ class Sidebar:
             if choice["origin"] == "harness":
                 self.pick_harness("spectre", agent)
             else:
+                self._apply_reconcile = True
                 self.start("spectre", agent)
         return True
 
@@ -572,6 +575,7 @@ class Sidebar:
         if key == 27:
             if picker["step"] == "topic":
                 self.picker = None
+                self._apply_reconcile = True
             elif picker["step"] in ("harness", "title"):
                 picker["step"] = "record"
             else:
@@ -630,6 +634,8 @@ class Sidebar:
     def toggle_keys(self):
         """Show or hide the keys panel in place of the rows."""
         self.keys = not self.keys
+        if not self.keys:
+            self._apply_reconcile = True
 
     def click(self, y):
         if y >= 1:
