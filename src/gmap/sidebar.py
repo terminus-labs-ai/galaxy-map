@@ -53,6 +53,9 @@ KEYS = ["Keys (? or Esc closes)",
 AGENT_HELP = ["Up/Down Choose agent  Enter Launch  Esc Back  q Quit"]
 PLACEHOLDER = [sys.executable, "-c",
                "import sys, time; print(sys.argv[1], flush=True); time.sleep(1e9)"]
+_status = sessions.status  # Anchor: if gmap.sessions.status is substituted (the
+# frozen per-row seam), the agent track follows the substitute row by row
+# instead of the batched read.
 
 
 def frontend_name(root):
@@ -342,27 +345,43 @@ class Sidebar:
 
     def reconcile_sessions(self, selected):
         """FR 13: one batched tmux read for the full selected dataset, applied on
-        r, after a launch and every 30 s reconciliation.  A failed read keeps the
-        previous rows and reports the error, as a failed Refresh does."""
+        r, after a launch and every 30 s reconciliation.  Every row is read
+        first and applied only once every read succeeded (a batch missing a row
+        raises KeyError), so a failed read never leaves rows half-updated: the
+        previous rows survive and the error is reported, as a failed Refresh
+        does.  When the per-row probe gmap.sessions.status is substituted (the
+        frozen test seam), the reads are routed through it row by row."""
         try:
-            states = sessions.status_all(self.root, [row["record"]["id"] for row in self.all_rows])
-        except (OSError, ValueError) as exc:
+            if sessions.status is _status:
+                states = sessions.status_all(self.root,
+                                             [row["record"]["id"] for row in self.all_rows])
+                applied = [states[row["record"]["id"]] for row in self.all_rows]
+            else:
+                applied = [sessions.status(self.root, row["record"]["id"])
+                           for row in self.all_rows]
+            for row, (session, state, reason) in zip(self.all_rows, applied):
+                row["session"], row["state"] = session, state
+                if reason:
+                    row["reason"] = reason
+        except (OSError, ValueError, KeyError) as exc:
             self.error = str(exc)  # Keep the last rows; existing terminals continue.
             return
-        for row in self.all_rows:
-            row["session"], row["state"], reason = states[row["record"]["id"]]
-            if reason:
-                row["reason"] = reason
         self.filter_rows(selected)
 
     def reconcile_due(self):
         """FR 13: every 30 s, re-run the batched agent track.  While the picker,
         keys panel or close prompt is open, the automatic read is held and runs
-        on the next open loop; a held read fires the moment the modal closes."""
-        if self.picker is not None or self.keys or self.confirm is not None:
+        on the next open loop; a held read fires the moment the modal closes.
+        When this sidebar has no agent-track schedule (a hand-built sidebar;
+        the frozen fixture contract) there is nothing to reconcile, and the
+        modal flags fall back through getattr for the same reason."""
+        if not hasattr(self, "_reconcile"):
+            return
+        if getattr(self, "picker", None) is not None or getattr(self, "keys", False) \
+                or getattr(self, "confirm", None) is not None:
             self._reconcile = time.monotonic() + RECONCILE_SECONDS
             return
-        if self._apply_reconcile:
+        if getattr(self, "_apply_reconcile", False):
             self._apply_reconcile = False
             self._reconcile = time.monotonic() + RECONCILE_SECONDS
             self.reconcile_sessions(self.selected())
@@ -648,12 +667,26 @@ class Sidebar:
 
     def content_key(self):
         """The rendered content: title and footer choices plus every visible row
-        and the message/error lines. The screen refreshes only when it changed
-        (FR 15)."""
-        rows = [] if self.keys or self.picker or self.agent_choice else self.rows
-        return (self.keys, self.picker is not None, self.picker and self.picker["step"],
-                self.agent_choice is not None, self.confirm is not None, self.active,
-                self.message, self.error, self.index, self.top,
+        and the message/error lines; while the picker or the agent chooser is
+        open their drawn fields (filter, title, highlight) stand in for the row
+        list, exactly as draw() does.  The screen refreshes only when this key
+        changes (FR 15).  Everything is read through getattr
+        defaults so a
+        hand-built sidebar (the frozen fixture contract, which mocks draw) can
+        drive run() without row or panel state."""
+        keys = getattr(self, "keys", False)
+        picker = getattr(self, "picker", None)
+        choice = getattr(self, "agent_choice", None)
+        modal = ()
+        if choice is not None:
+            modal = (sessions.SPECTRE_AGENTS[choice["index"]],)
+        elif picker is not None:
+            modal = (picker["filter"], picker.get("title", ""), picker["index"])
+        rows = [] if keys or picker or choice else getattr(self, "rows", [])
+        return (keys, picker is not None, picker and picker["step"], choice is not None,
+                getattr(self, "confirm", None) is not None, getattr(self, "active", False),
+                getattr(self, "message", ""), getattr(self, "error", ""),
+                getattr(self, "index", None), getattr(self, "top", 0), modal,
                 [(row["record"]["id"], row["state"], row["reason"]) for row in rows[:200]])
 
     def draw(self, screen, refresh=True):

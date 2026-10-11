@@ -228,8 +228,9 @@ def status(root, work_id):
 
 def status_all(root, work_ids):
   """Batched FR 13: one list-panes read for every work ID; each value has the
-  same (session, state, reason) contract as status.  When the batched read
-  finds no owned sessions the result is delegated to the per-row probe."""
+  same (session, state, reason) contract as status.  The read is authoritative
+  for all work IDs at once: a work ID with no matching pane is "Not started"
+  exactly as the per-row probe reports it; no per-row re-probe follows."""
   results = {}
   rows = list_panes()
   shared = _occupied(rows)
@@ -245,8 +246,6 @@ def status_all(root, work_ids):
         results[work_id] = (session, session["state"], "")
       except ValueError as exc:
         results[work_id] = (None, UNKNOWN, str(exc))
-  if not any(r[0] is not None for r in results.values()):
-    return {wid: status(root, wid) for wid in work_ids}
   return results
 
 
