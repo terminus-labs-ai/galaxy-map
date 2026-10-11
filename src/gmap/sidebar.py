@@ -317,7 +317,6 @@ def row_draw(palette, screen, y, row, id_width, limit, selected):
 class Sidebar:
     def __init__(self, root, viewer):
         self.root, self.viewer = root, viewer
-        self.screen = None  # Set by run() before the input loop (FR 13 reconciliation).
         self.rows, self.index, self.shown, self.top = [], None, None, 0
         self.follow = True
         self.active = True
@@ -328,7 +327,7 @@ class Sidebar:
         self.agent_choice = None
         self.confirm = None
         self._reconcile = time.monotonic() + RECONCILE_SECONDS
-        self._apply_reconcile = False
+        self._held_read = False
         self.refresh()
 
     def refresh(self):
@@ -359,37 +358,43 @@ class Sidebar:
             else:
                 applied = [sessions.status(self.root, row["record"]["id"])
                            for row in self.all_rows]
-            for row, (session, state, reason) in zip(self.all_rows, applied):
-                row["session"], row["state"] = session, state
-                if reason:
-                    row["reason"] = reason
         except (OSError, ValueError, KeyError) as exc:
             self.error = str(exc)  # Keep the last rows; existing terminals continue.
-            return
+            return False
+        for row, (session, state, reason) in zip(self.all_rows, applied):
+            row["session"], row["state"] = session, state
+            if reason:
+                row["reason"] = reason
         self.filter_rows(selected)
+        return True
 
     def reconcile_due(self):
-        """FR 13: every 30 s, re-run the batched agent track.  While the picker,
-        keys panel or close prompt is open, the automatic read is held and runs
-        on the next open loop; a held read fires the moment the modal closes.
-        When this sidebar has no agent-track schedule (a hand-built sidebar;
-        the frozen fixture contract) there is nothing to reconcile, and the
-        modal flags fall back through getattr for the same reason."""
+        """FR 13/FR 15: every 30 s, re-run the batched agent track.  While the
+        picker, agent chooser, keys panel or close prompt is open the automatic
+        read is held; when it closes, only a read that genuinely ran while the
+        modal was open (self._held_read) is applied then, once, and a failed
+        held read keeps its reported error.  When this sidebar has no
+        agent-track schedule (a hand-built sidebar; the frozen fixture
+        contract) there is nothing to reconcile, and the modal flags fall back
+        through getattr for the same reason."""
         if not hasattr(self, "_reconcile"):
             return
-        if getattr(self, "picker", None) is not None or getattr(self, "keys", False) \
-                or getattr(self, "confirm", None) is not None:
+        modal = (getattr(self, "picker", None) is not None
+                 or getattr(self, "agent_choice", None) is not None
+                 or getattr(self, "keys", False)
+                 or getattr(self, "confirm", None) is not None)
+        if modal:
+            if self._held_read:  # a new modal opened over an unfinished held read
+                self._held_read = False
             self._reconcile = time.monotonic() + RECONCILE_SECONDS
             return
-        if getattr(self, "_apply_reconcile", False):
-            self._apply_reconcile = False
+        if self._held_read:
+            self._held_read = False
             self._reconcile = time.monotonic() + RECONCILE_SECONDS
-            self.reconcile_sessions(self.selected())
-            return
-        if time.monotonic() < self._reconcile:
-            return
-        self._reconcile = time.monotonic() + RECONCILE_SECONDS
-        self.reconcile_sessions(self.selected())
+            self.reconcile_sessions(self.selected())  # applies or reports, never re-reads on failure
+        elif time.monotonic() >= self._reconcile:
+            self._reconcile = time.monotonic() + RECONCILE_SECONDS
+            self._held_read = not self.reconcile_sessions(self.selected())
 
     def filter_rows(self, selected):
         self.all_rows.sort(key=work_key)
@@ -543,7 +548,6 @@ class Sidebar:
                 tracker.select(self.root, record["id"])
                 record.setdefault("labels", []).append("gmap:show")
             self.picker = None
-            self._apply_reconcile = True
             self.refresh()
             if self.error:
                 self.message = "Start disabled until Refresh succeeds"
@@ -570,7 +574,6 @@ class Sidebar:
         if key == 27:
             self.agent_choice = None
             self.message = ""
-            self._apply_reconcile = True
         elif key in (curses.KEY_DOWN, curses.KEY_UP):
             delta = 1 if key == curses.KEY_DOWN else -1
             choice["index"] = min(max(choice["index"] + delta, 0),
@@ -581,7 +584,6 @@ class Sidebar:
             if choice["origin"] == "harness":
                 self.pick_harness("spectre", agent)
             else:
-                self._apply_reconcile = True
                 self.start("spectre", agent)
         return True
 
@@ -594,7 +596,6 @@ class Sidebar:
         if key == 27:
             if picker["step"] == "topic":
                 self.picker = None
-                self._apply_reconcile = True
             elif picker["step"] in ("harness", "title"):
                 picker["step"] = "record"
             else:
@@ -653,8 +654,6 @@ class Sidebar:
     def toggle_keys(self):
         """Show or hide the keys panel in place of the rows."""
         self.keys = not self.keys
-        if not self.keys:
-            self._apply_reconcile = True
 
     def click(self, y):
         if y >= 1:
@@ -665,31 +664,7 @@ class Sidebar:
         self.follow = False
         self.top += delta
 
-    def content_key(self):
-        """The rendered content: title and footer choices plus every visible row
-        and the message/error lines; while the picker or the agent chooser is
-        open their drawn fields (filter, title, highlight) stand in for the row
-        list, exactly as draw() does.  The screen refreshes only when this key
-        changes (FR 15).  Everything is read through getattr
-        defaults so a
-        hand-built sidebar (the frozen fixture contract, which mocks draw) can
-        drive run() without row or panel state."""
-        keys = getattr(self, "keys", False)
-        picker = getattr(self, "picker", None)
-        choice = getattr(self, "agent_choice", None)
-        modal = ()
-        if choice is not None:
-            modal = (sessions.SPECTRE_AGENTS[choice["index"]],)
-        elif picker is not None:
-            modal = (picker["filter"], picker.get("title", ""), picker["index"])
-        rows = [] if keys or picker or choice else getattr(self, "rows", [])
-        return (keys, picker is not None, picker and picker["step"], choice is not None,
-                getattr(self, "confirm", None) is not None, getattr(self, "active", False),
-                getattr(self, "message", ""), getattr(self, "error", ""),
-                getattr(self, "index", None), getattr(self, "top", 0), modal,
-                [(row["record"]["id"], row["state"], row["reason"]) for row in rows[:200]])
-
-    def draw(self, screen, refresh=True):
+    def draw(self, screen):
         screen.erase()
         height, width = screen.getmaxyx()
         palette = Palette(screen)
@@ -757,8 +732,7 @@ class Sidebar:
                          [(f"Refresh failed: {self.error}; starts disabled", "error")])
         for y, line in enumerate(footer, height - len(footer)):
             palette.draw(screen, y, [(line, None)] if self.confirm else footer_segments(line))
-        if refresh:
-            screen.refresh()
+        screen.refresh()
 
     def close_prompt(self, width):
         """Two lines: the target, its title ending in … when it would not fit,
@@ -783,18 +757,13 @@ class Sidebar:
                    ord("s"): lambda: self.start("spectre"), ord("r"): self.refresh,
                    ord("n"): self.open_picker, ord("a"): self.toggle_active,
                    ord("h"): self.hide, 4: self.ask_close}
-        self.screen = screen
-        last_content = None
         while True:
             self.reconcile_due()
-            content = self.content_key()
-            self.draw(screen, refresh=last_content != content)
-            last_content = content
+            # FR 15: every loop iteration draws the full frame; the terminal's
+            # own cell diffing keeps unchanged content visually stable.
+            self.draw(screen)
             key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
             code = ord(key) if isinstance(key, str) else key
-            if code == curses.KEY_RESIZE:
-                # A resized window must redraw even when the content is unchanged.
-                last_content = None
             if self.confirm is not None and code != curses.KEY_RESIZE:
                 # Any key other than y, including q, Esc and mouse, only cancels;
                 # a resize keeps the prompt and falls through to resize handling.
