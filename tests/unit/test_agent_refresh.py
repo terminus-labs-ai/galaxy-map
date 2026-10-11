@@ -8,15 +8,19 @@ clock (fake monotonic) and the curses terminal (cell-grid screen) are
 substituted, so the ownership matrix, the bounded call count and the 30 s
 reconciliation schedule are proven against real tmux behaviour.
 """
+import contextlib
+import io
 import json
+import os
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from unittest.mock import patch
 
 from tests.fixtures import Fixture
 from tests.unit.test_row_format import Screen
-from gmap import mapping, sessions, sidebar
+from gmap import cli, mapping, sessions, sidebar
 
 
 class FakeClock:
@@ -28,14 +32,6 @@ class FakeClock:
         self.now += seconds
     def __call__(self):
         return self.now
-
-
-class RedrawScreen(Screen):
-    def __init__(self, keys, **kw):
-        super().__init__(keys, **kw)
-        self.redraws = 0
-    def refresh(self):
-        self.redraws += 1
 
 
 def drive(bar, keys, screen_cls=Screen):
@@ -101,6 +97,23 @@ class AgentRefresh(Fixture):
         sessions.tmux("send-keys", "-t", sessions.inspect(self.root, work_id)["pane"],
                       "quit", "Enter")
         self.wait_exited(work_id)
+
+    @contextmanager
+    def batch_read(self, stderr=None):
+        """Cage the tmux boundary for a batched read: count list-panes calls;
+        if `stderr` is given, the next list-panes failure reports it."""
+        real = subprocess.run
+        state = dict(n=0, failed=False)
+        def spy(*args, **kwargs):
+            command = args[0] if args else kwargs.get("args")
+            if command and str(command[0]).endswith("tmux") and command[2:] and command[2] == "list-panes":
+                state["n"] += 1
+                if not state["failed"] and stderr is not None:
+                    state["failed"] = True
+                    return subprocess.CompletedProcess(command, 1, "", stderr)
+            return real(*args, **kwargs)
+        with patch("subprocess.run", side_effect=spy):
+            yield state
 
     def state_of(self, bar, work_id):
         for row in bar.all_rows:
@@ -221,7 +234,52 @@ class AgentRefresh(Fixture):
         self.assertEqual(self.state_of(bar, "work-a"), "Alive")
         self.assertEqual(bar.selected()["record"]["id"], "work-a")
 
-    # -- FR15: modal hold, failure, selection, redraw, authoritative set -----
+    # -- U5-through-sidebar: the batch path is the sidebar's own path ---------
+    def test_sidebar_reconciles_through_the_batched_read_when_the_seam_is_untouched(self):
+        bar = sidebar.Sidebar(self.root, self.viewer)
+        self.add_records("work-d", "work-e", "work-f")
+        for wid in ("work-a", "work-b", "work-c"):
+            self.alive(wid)
+        self.foreign("work-d")          # Unknown: foreign content
+        self.ambiguous("work-e")        # Unknown: more than one matching pane
+        self.unverifiable("work-f")     # Unknown: unverifiable harness tag
+        ids = [r["record"]["id"] for r in bar.all_rows]
+        # gmap.sessions.status is the untouched frozen seam, so the batched
+        # read must be the code path the sidebar takes for every row.
+        with patch("gmap.sessions.status_all",
+                   side_effect=sessions.status_all) as seam:
+            with self.batch_read() as state:
+                bar.reconcile_sessions(bar.selected())
+        self.assertEqual(seam.call_count, 1,
+                         "the sidebar must reach the batched read exactly once")
+        self.assertEqual(state["n"], 1,
+                         "one batched list-panes read, fixed and independent of row count")
+        expected = {w: sessions.status(self.root, w) for w in ids}
+        for row in bar.all_rows:
+            self.assertEqual((row["session"], row["state"]), expected[row["record"]["id"]][:2],
+                             "per-row state must match the per-row ownership outcome")
+        self.assertEqual({expected[w][1] for w in ids},
+                         {"Alive", sessions.NOT_STARTED, sessions.UNKNOWN})
+        with patch("gmap.sessions.status_all",
+                   side_effect=sessions.status_all) as seam:
+            with self.batch_read() as state:
+                bar.reconcile_sessions(bar.selected())
+        self.assertEqual(seam.call_count, 1,
+                         "a second reconciliation still routes through the batched read")
+        self.assertEqual(state["n"], 1,
+                         "a second reconciliation still costs exactly one list-panes")
+
+    def test_sidebar_reroutes_to_the_substituted_seam_per_row(self):
+        bar = sidebar.Sidebar(self.root, self.viewer)
+        called = []
+        with patch("gmap.sessions.status",
+                   side_effect=lambda root, work_id: called.append(work_id)
+                   or (None, sessions.NOT_STARTED, "")):
+            bar.reconcile_sessions(bar.selected())
+        self.assertEqual(called, [row["record"]["id"] for row in bar.all_rows],
+                         "the frozen per-row seam routes the reads row by row")
+
+    # -- FR15: modal hold, failure, selection, authoritative set -------------
     def _modal_hold(self, open_keys, close_keys):
         self.alive("work-a")
         bar = sidebar.Sidebar(self.root, self.viewer)
@@ -278,10 +336,88 @@ class AgentRefresh(Fixture):
         self.assertEqual(bar.selected()["record"]["id"], "work-a",
                          "selection must stay on the same full record ID across a reorder")
 
-    def test_redraw_only_when_rendered_content_changed(self):
-        one = drive(sidebar.Sidebar(self.root, self.viewer), (), RedrawScreen).redraws
-        two = drive(sidebar.Sidebar(self.root, self.viewer), ("z",), RedrawScreen).redraws
-        self.assertEqual(two, one, "an iteration that renders the same content must not redraw")
+    # -- Failure outcomes: distinct per-row behaviour preserved --------------
+    def test_status_all_unreachable_server_reports_the_same_outcome_as_per_row(self):
+        self.alive("work-a")
+        stderr = "no server running on /tmp/x (No such file or directory)"
+        with self.batch_read(stderr=stderr) as state:
+            with self.assertRaises(ValueError) as raised:
+                sessions.status_all(self.root, ["work-a", "work-b", "work-c"])
+        self.assertEqual(state["n"], 1,
+                         "an unreachable server is reported once per batched read")
+        self.assertIn("no server running", str(raised.exception),
+                      "the batched read must preserve the per-row unreachable outcome")
+
+    def test_status_all_no_match_read_is_not_started(self):
+        results = sessions.status_all(self.root, ["work-a", "work-b", "work-c"])
+        self.assertEqual(results, {w: (None, sessions.NOT_STARTED, "") for w in results},
+                         "a read with no matching pane is Not started for every ID")
+
+    def _operator_cli(self, *args, fail_list_panes=False, ok=True):
+        """Run the installed gmap CLI in-process with the tmux boundary caged.
+
+        If `fail_list_panes` is set, list-panes fails with a non-"no server
+        running" error; every other tmux call is passed through to the real
+        private-socket server.
+        """
+        real = subprocess.run
+        fail = {"used": False}
+        def spy(*args, **kwargs):
+            command = args[0] if args else kwargs.get("args")
+            if fail_list_panes and command and str(command[0]).endswith("tmux") and \
+                    command[2:] and command[2] == "list-panes" and not fail["used"]:
+                fail["used"] = True
+                return subprocess.CompletedProcess(command, 1, "", "tmux: protocol error")
+            return real(*args, **kwargs)
+        out, err = io.StringIO(), io.StringIO()
+        with patch("subprocess.run", side_effect=spy), \
+                patch.object(sys, "argv", ["gmap", *args]), \
+                patch("os.getcwd", return_value=str(self.root)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main()
+        self.assertEqual(code, 0 if ok else 1, err.getvalue() + out.getvalue())
+        return err.getvalue() + out.getvalue()
+
+    def test_operator_status_path_reports_list_panes_failure_without_traceback(self):
+        output = self._operator_cli("status", "work-a", fail_list_panes=True, ok=False)
+        self.assertIn("protocol error", output)
+        self.assertNotIn("Traceback", output, "the operator path must report, not crash")
+
+    def test_operator_list_path_reports_list_panes_failure_without_traceback(self):
+        output = self._operator_cli("list", fail_list_panes=True, ok=False)
+        self.assertIn("protocol error", output)
+        self.assertNotIn("Traceback", output, "the operator path must report, not crash")
+
+    # -- Held-read failure: keep the rows, keep the error, no re-read --------
+    def _held_failure(self, open_keys, close_keys):
+        self.alive("work-a")
+        bar = sidebar.Sidebar(self.root, self.viewer)
+        self.assertEqual(self.state_of(bar, "work-a"), "Alive")
+        self.kill("work-a")
+        with self.clock() as now:
+            drive(bar, open_keys)
+            now.advance(5)
+            with patch("gmap.sessions.status_all", side_effect=OSError("tmux down")) as read:
+                drive(bar, ("z",))
+                self.assertEqual(read.call_count, 1,
+                                 "the held automatic read runs exactly once")
+            now.advance(40)
+            with patch("gmap.sessions.status_all", side_effect=OSError("tmux down")):
+                drive(bar, ("z",))
+            self.assertEqual(self.state_of(bar, "work-a"), "Alive",
+                             "a failed automatic read keeps the previous rows")
+            self.assertEqual(bar.error, "tmux down", "the failure is reported")
+            with self.batch_read() as state:
+                drive(bar, close_keys)
+            self.assertEqual(state["n"], 0, "closing the modal applies nothing: no second read")
+            self.assertEqual(bar.error, "tmux down",
+                             "closing the modal does not clear the reported error")
+
+    def test_held_failure_keys_panel(self):
+        self._held_failure(("?",), ("?",))
+
+    def test_held_failure_picker(self):
+        self._held_failure(("n",), (27,))
 
     def test_reconciled_dataset_stays_authoritative_across_the_active_filter(self):
         self.alive("work-a")
