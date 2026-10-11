@@ -365,7 +365,7 @@ class AgentRefresh(Fixture):
         def spy(*args, **kwargs):
             command = args[0] if args else kwargs.get("args")
             if fail_list_panes and command and str(command[0]).endswith("tmux") and \
-                    command[2:] and command[2] == "list-panes" and not fail["used"]:
+                    "list-panes" in [str(part) for part in command] and not fail["used"]:
                 fail["used"] = True
                 return subprocess.CompletedProcess(command, 1, "", "tmux: protocol error")
             return real(*args, **kwargs)
