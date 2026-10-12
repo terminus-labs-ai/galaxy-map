@@ -17,6 +17,7 @@ from gmap import mapping, sessions, tracker
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
 RECONCILE_SECONDS = 30  # FR 13: the agent track re-reads every 30 s.
+RECONCILE_TICK_MS = 1000  # Bounded key-read timeout so an idle loop still ticks.
 TOPIC_CELLS = 10
 SESSION_ICONS = {"Alive": ("▶", curses.COLOR_GREEN), "Exited": ("■", curses.COLOR_YELLOW),
                  sessions.NOT_STARTED: ("·", GRAY), sessions.UNKNOWN: ("?", curses.COLOR_RED)}
@@ -840,8 +841,17 @@ class Sidebar:
             # FR 15: every loop iteration draws the full frame; the terminal's
             # own cell diffing keeps unchanged content visually stable.
             self.draw(screen)
-            key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
+            tick = getattr(screen, "timeout", None)
+            if tick is not None:
+                tick(RECONCILE_TICK_MS)
+            try:
+                key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
+            except curses.error:
+                continue
             code = ord(key) if isinstance(key, str) else key
+            if code == curses.ERR:
+                # Timeout tick: not a key; re-run the loop (reconcile + draw).
+                continue
             if self.confirm is not None and code != curses.KEY_RESIZE:
                 # Any key other than y, including q, Esc and mouse, only cancels;
                 # a resize keeps the prompt and falls through to resize handling.
