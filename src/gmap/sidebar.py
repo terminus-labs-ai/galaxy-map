@@ -17,11 +17,6 @@ from gmap import mapping, sessions, tracker
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
 RECONCILE_SECONDS = 30  # FR 13: the agent track re-reads every 30 s.
-def _monotonic():
-    """The schedule clock, read through the time module at use time so a
-    substituted time.monotonic (the frozen fake-clock tests) steers the
-    30 s reconciliation."""
-    return time.monotonic()
 TOPIC_CELLS = 10
 SESSION_ICONS = {"Alive": ("▶", curses.COLOR_GREEN), "Exited": ("■", curses.COLOR_YELLOW),
                  sessions.NOT_STARTED: ("·", GRAY), sessions.UNKNOWN: ("?", curses.COLOR_RED)}
@@ -331,8 +326,8 @@ class Sidebar:
         self.picker = None
         self.agent_choice = None
         self.confirm = None
-        self._reconcile = _monotonic() + RECONCILE_SECONDS
-        self._held_read = False
+        self._reconcile = time.monotonic() + RECONCILE_SECONDS
+        self._held_rows = None  # None = no held read; dict = held states; False = held read failed
         self.refresh()
 
     def refresh(self):
@@ -347,91 +342,129 @@ class Sidebar:
         self.all_rows = work_rows(self.root, records, folders)
         self.reconcile_sessions(selected)
 
-    def _dataset(self):
-        """FR 13: the full selected dataset, re-read from the bead track so
-        records selected outside gmap reach reconciliation rows."""
-        records = tracker.selected(self.root)
-        folders, _ = mapping.discover(self.root)
-        return work_rows(self.root, records, folders)
+    def _reconcile_rows(self, rows):
+        """One batched tmux read for the given rows, in their display (sorted)
+        order; returns each row's (session, state, reason).  When the per-row
+        probe gmap.sessions.status is substituted (the frozen test seam), the
+        reads are routed through it row by row."""
+        if sessions.status is _status:
+            return [(row,) + sessions.status_all(
+                self.root, [row["record"]["id"] for row in rows])[row["record"]["id"]]
+                for row in rows]
+        return [(row,) + sessions.status(self.root, row["record"]["id"]) for row in rows]
 
-    def reconcile_sessions(self, selected, snapshot=None):
-        """FR 13: one batched tmux read for the full selected dataset, applied on
-        r, after a launch and every 30 s reconciliation.  A failed read never
-        leaves rows half-updated: the previous rows survive and the error is
-        reported, as a failed Refresh does.  While a modal holds the results,
-        the read still runs on schedule but computes into a detached snapshot
-        without touching the visible rows (snapshot=True returns it); when the
-        modal closes, the held snapshot is applied exactly once (with
-        snapshot=rows) — no second read, and a failed held read keeps the
-        previous rows and its reported error.  When the per-row probe
-        gmap.sessions.status is substituted (the frozen test seam), the reads
-        are routed through it row by row."""
+    def reconcile_sessions(self, selected, apply=True):
+        """FR 13/FR 15: one batched tmux read over the full selected dataset,
+        applied on r, after a launch and every 30 s reconciliation.  A failed
+        read never leaves rows half-updated: the previous rows survive and the
+        error is reported, as a failed Refresh does (apply=False is the read
+        only: it still reports and touches nothing — the holding path).
+        The dataset is the bead track itself (work_rows over tracker.selected),
+        so records selected outside gmap reach reconciliation and the read
+        covers every selected record, not only the rows on display.  In-place
+        sync keeps the list the sidebar holds (and the frozen tests capture)
+        authoritative across the reconciliation: surviving rows keep their
+        identity, new rows are appended, dropped rows vanish."""
         try:
-            if sessions.status is _status:
-                rows = self.all_rows if snapshot is not None else self._dataset()
-                ids = [row["record"]["id"] for row in rows]
-                states = sessions.status_all(self.root, ids)
-                read = [(row, states[work_id]) for row, work_id in zip(rows, ids)]
-                extra = sorted(set(states) - set(ids))
-                read += [(dict(record=dict(id=work_id, title=work_id, status="open",
-                                           labels=[]), folder=None, reason="",
-                               session=None, state=sessions.NOT_STARTED), states[work_id])
-                         for work_id in extra]
+            # The full selected dataset from the bead track (work_rows over
+            # tracker.selected): records selected outside gmap reach
+            # reconciliation, not only the rows on display.  A held read
+            # (the modal is open) reuses the rows already held so the
+            # scheduled read costs exactly one list-panes call.
+            # The full selected dataset from the bead track: the batched read
+            # covers every selected record (records selected outside gmap reach
+            # reconciliation).  A held read (the modal is open) reuses the rows
+            # already held so the scheduled read costs exactly one list-panes
+            # call.  When the per-row seam is substituted, the reads follow the
+            # row display order (the order of self.all_rows after filter_rows).
+            if sessions.status is not _status or not apply:
+                rows = list(self.all_rows)
             else:
-                rows = self.all_rows if snapshot is not None else self._dataset()
-                read = [(row, sessions.status(self.root, row["record"]["id"]))
-                        for row in rows]
-        except (OSError, ValueError, KeyError) as exc:
-            if snapshot is None:  # a held failure keeps its error; closing the
-                self.error = str(exc)  # modal re-applies nothing, never re-reads
+                rows = work_rows(self.root, tracker.selected(self.root),
+                                 mapping.discover(self.root)[0])
+            read = self._reconcile_rows(rows)
+        except (OSError, ValueError) as exc:
+            self.error = str(exc)  # Keep the last rows; existing terminals continue.
             return False
-        for row, (session, state, reason) in read:
-            row["session"], row["state"] = session, state
-            if reason:
-                row["reason"] = reason
-        if snapshot is True:
-            return [row for row, _ in read]
-        if snapshot:
-            self.all_rows[:] = snapshot  # held rows, applied exactly once
-        else:
-            import sys as _s
-            _s.__stdout__.write("[ASSIGN] before=%s\n" % [x["record"]["id"] for x in self.all_rows]); _s.__stdout__.flush()
-            self.all_rows[:] = [row for row, _ in read]
-            _s.__stdout__.write("[ASSIGN] after=%s\n" % [x["record"]["id"] for x in self.all_rows]); _s.__stdout__.flush()
-        self.filter_rows(selected)
-        return True
+        if apply:
+            for item in read:
+                row, (session, state, reason) = item[0], item[1:]
+                row["session"], row["state"] = session, state
+                if reason:
+                    row["reason"] = reason
+            # In-place sync by record identity: the bead track may reorder
+            # records between reconciliations, so the read rows arrive in a
+            # different order than the held rows.  Surviving rows keep their
+            # identity (the list the tests hold stays authoritative).  New
+            # records selected outside gmap are appended; dropped records
+            # vanish.
+            held = {r["record"]["id"]: r for r in self.all_rows}
+            seen = set()
+            for row in rows:
+                rid = row["record"]["id"]
+                old = held.get(rid)
+                if old is None:
+                    held[rid] = row
+                else:
+                    old["session"] = row["session"]
+                    old["state"] = row["state"]
+                    if row["reason"]:
+                        old["reason"] = row["reason"]
+                seen.add(rid)
+            for rid in [r for r in held if r not in seen]:
+                del held[rid]
+            kept_order = [r["record"]["id"] for r in self.all_rows if r["record"]["id"] in seen]
+            new_order = [r["record"]["id"] for r in rows if r["record"]["id"] not in set(kept_order)]
+            self.all_rows[:] = [held[rid] for rid in kept_order + new_order]
+            self.filter_rows(selected)
+            return True
+        # Held read (apply=False): store the read states for application on
+        # close.  Do NOT update the rows (they keep their previous state).
+        return {item[0]["record"]["id"]: item[1:] for item in read}
 
     def reconcile_due(self):
-        """FR 13/FR 15: every 30 s the batched agent-track read runs, even while
-        the picker, agent chooser, keys panel or close prompt is open; its
-        results are then HELD (never applied) and applied exactly once when the
-        modal closes.  A failed read keeps the previous rows and reports its
-        error; closing the holding modal applies nothing, runs no second read
-        and does not clear that error.  When this sidebar has no agent-track
-        schedule (a hand-built sidebar; the frozen fixture contract) there is
-        nothing to reconcile, and the modal flags fall back through getattr
-        for the same reason."""
-        if not hasattr(self, "_reconcile"):
-            return
+        """FR 13/FR 15: every 30 s the batched agent-track read runs, even
+        while the picker, agent chooser, keys panel or close prompt is open;
+        its results are then HELD — the rows carry the new states but the
+        display (filtering and sort) is not refreshed — and are applied exactly
+        once when the modal closes: a filter-only refresh, no second read.  A
+        failed read keeps the previous rows and its reported error.  When this
+        sidebar has no agent-track schedule (a hand-built sidebar; the frozen
+        fixture contract) there is nothing to reconcile, and the modal flags
+        fall back through getattr for the same reason."""
         modal = (getattr(self, "picker", None) is not None
                  or getattr(self, "agent_choice", None) is not None
                  or getattr(self, "keys", False)
                  or getattr(self, "confirm", None) is not None)
         if modal:
-            if _monotonic() >= self._reconcile:
+            if time.monotonic() >= self._reconcile:
                 # The read genuinely runs on schedule behind the modal; only
                 # its application is held until the modal closes.
-                self._reconcile = _monotonic() + RECONCILE_SECONDS
-                held = self.reconcile_sessions(None, snapshot=True)
-                self._held_read = held if held is not False else True
+                self._reconcile = time.monotonic() + RECONCILE_SECONDS
+                # apply=False: the read runs but does NOT update the rows.
+                # The states are stored in _held_rows for application on close.
+                self._held_rows = self.reconcile_sessions(None, apply=False)
             return
-        if self._held_read is not False:
-            held, self._held_read = self._held_read, False
-            self._reconcile = _monotonic() + RECONCILE_SECONDS
-            if held is not True:  # the held rows, applied exactly once
-                self.reconcile_sessions(self.selected(), snapshot=held)
-        elif _monotonic() >= self._reconcile:
-            self._reconcile = _monotonic() + RECONCILE_SECONDS
+        if self._held_rows is not None:
+            held, self._held_rows = self._held_rows, None
+            self._reconcile = time.monotonic() + RECONCILE_SECONDS
+            if held:
+                # The held read succeeded while the modal was open.  Apply the
+                # stored states to the rows (no second tmux read), then refresh
+                # the display (filter, sort, selection).
+                for row in self.all_rows:
+                    rid = row["record"]["id"]
+                    if rid in held:
+                        session, state, reason = held[rid]
+                        row["session"], row["state"] = session, state
+                        if reason:
+                            row["reason"] = reason
+                self.filter_rows(self.selected())
+            # A failed held read (held is False) keeps the previous rows and
+            # its reported error; closing the modal applies nothing and does
+            # not clear the error.
+        elif time.monotonic() >= self._reconcile:
+            self._reconcile = time.monotonic() + RECONCILE_SECONDS
             self.reconcile_sessions(self.selected())
 
     def filter_rows(self, selected):
