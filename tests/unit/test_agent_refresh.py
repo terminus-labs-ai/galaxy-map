@@ -106,7 +106,7 @@ class AgentRefresh(Fixture):
         state = dict(n=0, failed=False)
         def spy(*args, **kwargs):
             command = args[0] if args else kwargs.get("args")
-            if command and str(command[0]).endswith("tmux") and command[2:] and command[2] == "list-panes":
+            if command and str(command[0]).endswith("tmux") and "list-panes" in [str(part) for part in command]:
                 state["n"] += 1
                 if not state["failed"] and stderr is not None:
                     state["failed"] = True
