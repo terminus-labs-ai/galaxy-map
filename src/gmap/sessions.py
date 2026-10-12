@@ -122,10 +122,38 @@ def controller(root):
     yield
 
 
+class ReportedFailure(ValueError):
+  """A failed batched list-panes read.  Owned by the read itself: it carries
+  the operator-facing message; the status surface reports it (nonzero exit,
+  no traceback) instead of folding it into a row (FR 13)."""
+  pass
+
+
+def _read_failure(message):
+  """The reported failure of a failed batched list-panes read (FR 13): an
+  unreachable server propagates with its own message; any other failure gets
+  the ownership prefix."""
+  if "no server running" in message:
+    return ReportedFailure(message)
+  return ReportedFailure(f"tmux: cannot verify ownership: {message}")
+
+
 def list_panes():
+  """The read's rows under the base folding rules: a failed read contributes
+  no rows, exactly as inspect has always seen it."""
+  rows, error = read_panes()
+  return [] if error else rows
+
+
+def read_panes():
   """One batched list-panes read over every session: pane ID, session name,
   the ownership tags, pane state and the session's live-pane count, so a
-  batched verification needs only this single call (FR 13)."""
+  batched verification needs only this single call (FR 13).  A failure
+  returns (rows, error) instead of dying mid-report: an unreachable server
+  ("no server running") carries its message up as the distinct failure the
+  callers report once per read, a missing socket directory is the plain
+  empty read, and any other failure carries its raw message for the caller
+  to report."""
   result = subprocess.run(
     command(
       "list-panes",
@@ -141,10 +169,12 @@ def list_panes():
   )
   if result.returncode:
     message = result.stderr.strip()
-    if "no server running" in message or "No such file" in message:
-      return []
-    raise ValueError(f"tmux: cannot verify ownership: {message}")
-  return [row.split("\t") for row in result.stdout.splitlines()]
+    if "no server running" in message:
+      return [], message
+    if "No such file" in message:
+      return [], ""
+    return [], message
+  return [row.split("\t") for row in result.stdout.splitlines()], ""
 
 def _state(dead, pid, ready):
   state = UNKNOWN
@@ -208,6 +238,9 @@ def _verify_row(root, work_id, row, shared):
   return _session(pane, name, row, root, work_id)
 
 def inspect(root, work_id):
+  """The owned session for one work ID (base folding rules: an unverifiable
+  match raises, a failed read reads as no session); open and launch build on
+  this."""
   rows = list_panes()
   matches = _matches(rows, root, work_id)
   if not matches:
@@ -216,36 +249,44 @@ def inspect(root, work_id):
     raise ValueError("tmux: uncertain ownership; expected one exact pane")
   return _verify_row(root, work_id, matches[0], _occupied(rows))
 
-def status(root, work_id):
-  """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable."""
+def _row_view(rows, root, work_id, shared):
+  """One work ID's (session, state, reason) from read rows, under the same
+  ownership and uncertainty rules as the per-row probe."""
+  matches = _matches(rows, root, work_id)
+  if not matches:
+    return None, NOT_STARTED, ""
+  if len(matches) != 1:
+    return None, UNKNOWN, "tmux: uncertain ownership; expected one exact pane"
   try:
-    session = inspect(root, work_id)
+    session = _verify_row(root, work_id, matches[0], shared)
   except ValueError as exc:
     return None, UNKNOWN, str(exc)
-  if session is None:
-    return None, NOT_STARTED, ""
   return session, session["state"], ""
+
+
+def status(root, work_id):
+  """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable.  Ownership uncertainty folds into Unknown as always; a failed batched read is reported instead of folded, so the operator paths exit nonzero with a message and no traceback (FR 13 failure outcomes)."""
+  rows, error = read_panes()
+  if error:
+    raise _read_failure(error)
+  return _row_view(rows, root, work_id, _occupied(rows))
 
 def status_all(root, work_ids):
   """Batched FR 13: one list-panes read for every work ID; each value has the
   same (session, state, reason) contract as status.  The read is authoritative
   for all work IDs at once: a work ID with no matching pane is "Not started"
-  exactly as the per-row probe reports it; no per-row re-probe follows."""
+  exactly as the per-row probe reports it; no per-row re-probe follows.  An
+  unreachable tmux server raises ValueError once per batched read, the same
+  outcome the per-row probe reports."""
   results = {}
-  rows = list_panes()
+  rows, error = read_panes()
+  if error:
+    # Same distinct outcome as the per-row probe's read failure: reported
+    # once per batched read.
+    raise _read_failure(error)
   shared = _occupied(rows)
   for work_id in work_ids:
-    matches = _matches(rows, root, work_id)
-    if not matches:
-      results[work_id] = (None, NOT_STARTED, "")
-    elif len(matches) != 1:
-      results[work_id] = (None, UNKNOWN, "tmux: uncertain ownership; expected one exact pane")
-    else:
-      try:
-        session = _verify_row(root, work_id, matches[0], shared)
-        results[work_id] = (session, session["state"], "")
-      except ValueError as exc:
-        results[work_id] = (None, UNKNOWN, str(exc))
+    results[work_id] = _row_view(rows, root, work_id, shared)
   return results
 
 
