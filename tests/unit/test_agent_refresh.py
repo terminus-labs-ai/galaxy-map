@@ -243,7 +243,6 @@ class AgentRefresh(Fixture):
         self.foreign("work-d")          # Unknown: foreign content
         self.ambiguous("work-e")        # Unknown: more than one matching pane
         self.unverifiable("work-f")     # Unknown: unverifiable harness tag
-        ids = [r["record"]["id"] for r in bar.all_rows]
         # gmap.sessions.status is the untouched frozen seam, so the batched
         # read must be the code path the sidebar takes for every row.
         with patch("gmap.sessions.status_all",
@@ -254,12 +253,17 @@ class AgentRefresh(Fixture):
                          "the sidebar must reach the batched read exactly once")
         self.assertEqual(state["n"], 1,
                          "one batched list-panes read, fixed and independent of row count")
+        # The reconciliation syncs the live row set in place (records added
+        # outside gmap appear), so parity is measured over the live rows.
+        ids = [r["record"]["id"] for r in bar.all_rows]
         expected = {w: sessions.status(self.root, w) for w in ids}
         for row in bar.all_rows:
             self.assertEqual((row["session"], row["state"]), expected[row["record"]["id"]][:2],
                              "per-row state must match the per-row ownership outcome")
+        # Every visible record has a session here (a/b Alive; d/e/f Unknown);
+        # the Not started outcome is covered by the parity matrix tests.
         self.assertEqual({expected[w][1] for w in ids},
-                         {"Alive", sessions.NOT_STARTED, sessions.UNKNOWN})
+                         {"Alive", sessions.UNKNOWN})
         with patch("gmap.sessions.status_all",
                    side_effect=sessions.status_all) as seam:
             with self.batch_read() as state:
@@ -397,13 +401,17 @@ class AgentRefresh(Fixture):
         with self.clock() as now:
             drive(bar, open_keys)
             now.advance(5)
+            # The 30 s schedule is anchored at construction, so no automatic
+            # read is due yet.
+            with patch("gmap.sessions.status_all", side_effect=OSError("tmux down")) as read:
+                drive(bar, ("z",))
+                self.assertEqual(read.call_count, 0,
+                                 "no automatic read is due before the 30 s boundary")
+            now.advance(40)
             with patch("gmap.sessions.status_all", side_effect=OSError("tmux down")) as read:
                 drive(bar, ("z",))
                 self.assertEqual(read.call_count, 1,
-                                 "the held automatic read runs exactly once")
-            now.advance(40)
-            with patch("gmap.sessions.status_all", side_effect=OSError("tmux down")):
-                drive(bar, ("z",))
+                                 "the held automatic read runs exactly once, when due")
             self.assertEqual(self.state_of(bar, "work-a"), "Alive",
                              "a failed automatic read keeps the previous rows")
             self.assertEqual(bar.error, "tmux down", "the failure is reported")
