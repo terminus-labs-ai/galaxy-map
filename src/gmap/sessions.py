@@ -265,11 +265,17 @@ def _row_view(rows, root, work_id, shared):
 
 
 def status(root, work_id):
-  """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable.  Ownership uncertainty folds into Unknown as always; a failed batched read is reported instead of folded, so the operator paths exit nonzero with a message and no traceback (FR 13 failure outcomes)."""
+  """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable.  Ownership uncertainty folds into Unknown as always (the per-row probe keeps its inspect seam); a failed batched read is reported instead of folded, so the operator paths exit nonzero with a message and no traceback (FR 13 failure outcomes)."""
   rows, error = read_panes()
   if error:
     raise _read_failure(error)
-  return _row_view(rows, root, work_id, _occupied(rows))
+  try:
+    session = inspect(root, work_id)
+  except ValueError as exc:
+    return None, UNKNOWN, str(exc)
+  if session is None:
+    return None, NOT_STARTED, ""
+  return session, session["state"], ""
 
 def status_all(root, work_ids):
   """Batched FR 13: one list-panes read for every work ID; each value has the

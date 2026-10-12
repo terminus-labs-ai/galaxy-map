@@ -348,9 +348,9 @@ class Sidebar:
         probe gmap.sessions.status is substituted (the frozen test seam), the
         reads are routed through it row by row."""
         if sessions.status is _status:
-            return [(row,) + sessions.status_all(
-                self.root, [row["record"]["id"] for row in rows])[row["record"]["id"]]
-                for row in rows]
+            results = sessions.status_all(
+                self.root, [row["record"]["id"] for row in rows])
+            return [(row,) + results[row["record"]["id"]] for row in rows]
         return [(row,) + sessions.status(self.root, row["record"]["id"]) for row in rows]
 
     def reconcile_sessions(self, selected, apply=True):
@@ -436,8 +436,15 @@ class Sidebar:
                  or getattr(self, "agent_choice", None) is not None
                  or getattr(self, "keys", False)
                  or getattr(self, "confirm", None) is not None)
+        # A hand-built sidebar (the frozen fixture contract) has no agent-track
+        # schedule and no held read: the whole method is a no-op for it, so
+        # both reads fall back through getattr.
+        deadline = getattr(self, "_reconcile", None)
+        if deadline is None:
+            return
+        held = getattr(self, "_held_rows", None)
         if modal:
-            if time.monotonic() >= self._reconcile:
+            if time.monotonic() >= deadline:
                 # The read genuinely runs on schedule behind the modal; only
                 # its application is held until the modal closes.
                 self._reconcile = time.monotonic() + RECONCILE_SECONDS
@@ -445,8 +452,8 @@ class Sidebar:
                 # The states are stored in _held_rows for application on close.
                 self._held_rows = self.reconcile_sessions(None, apply=False)
             return
-        if self._held_rows is not None:
-            held, self._held_rows = self._held_rows, None
+        if held is not None:
+            self._held_rows = None
             self._reconcile = time.monotonic() + RECONCILE_SECONDS
             if held:
                 # The held read succeeded while the modal was open.  Apply the
