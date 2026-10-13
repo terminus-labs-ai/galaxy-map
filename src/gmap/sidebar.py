@@ -1,4 +1,5 @@
 """Persistent curses sidebar composed beside native tmux work terminals."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import curses
@@ -18,6 +19,8 @@ WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
 RECONCILE_SECONDS = 30  # FR 13: the agent track re-reads every 30 s.
 RECONCILE_TICK_MS = 1000  # Bounded key-read timeout so an idle loop still ticks.
+BUSY_TICK_MS = 100  # FR 23: key-read timeout while background work is pending.
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 TOPIC_CELLS = 10
 SESSION_ICONS = {"Alive": ("▶", curses.COLOR_GREEN), "Exited": ("■", curses.COLOR_YELLOW),
                  sessions.NOT_STARTED: ("·", GRAY), sessions.UNKNOWN: ("?", curses.COLOR_RED)}
@@ -316,8 +319,12 @@ def row_draw(palette, screen, y, row, id_width, limit, selected):
 
 
 class Sidebar:
-    def __init__(self, root, viewer):
-        self.root, self.viewer = root, viewer
+    def __init__(self, root, viewer, runner=None):
+        """runner: an Executor for background reads (FR 16); None reads synchronously."""
+        self.root, self.viewer, self.runner = root, viewer, runner
+        self._read = None  # The in-flight background read (a Future).
+        self._again = False  # One follow-up read was requested meanwhile (FR 17).
+        self._done = None  # A completed read not yet applied (held behind a modal).
         self.rows, self.index, self.shown, self.top = [], None, None, 0
         self.follow = True
         self.active = True
@@ -332,6 +339,12 @@ class Sidebar:
         self.refresh()
 
     def refresh(self):
+        if getattr(self, "runner", None) is not None:
+            self.request_read()
+            return
+        self.refresh_now()
+
+    def refresh_now(self):
         try:
             records = tracker.selected(self.root)
             folders, warnings = mapping.discover(self.root)
@@ -342,6 +355,57 @@ class Sidebar:
         self.error, self.message = "", "; ".join(warnings)
         self.all_rows = work_rows(self.root, records, folders)
         self.reconcile_sessions(selected)
+
+    def request_read(self):
+        """FR 17: at most one background read at a time; a request while one
+        runs schedules exactly one follow-up."""
+        if self._read is None:
+            self._read = self.runner.submit(self.fetch)
+        else:
+            self._again = True
+
+    def fetch(self):
+        """Background read: tracker, manifests, then one batched tmux read."""
+        records = tracker.selected(self.root)
+        folders, warnings = mapping.discover(self.root)
+        rows = work_rows(self.root, records, folders)
+        for row, session, state, reason in self._reconcile_rows(rows):
+            row["session"], row["state"] = session, state
+            if reason:
+                row["reason"] = reason
+        return rows, warnings
+
+    def collect(self):
+        """FR 16/15: take a finished read without waiting, start any follow-up,
+        and apply the latest result unless a modal is open (then it is held)."""
+        job = getattr(self, "_read", None)
+        if job is not None and job.done():
+            self._read, self._done = None, job
+            if self._again:
+                self._again = False
+                self.request_read()
+        if getattr(self, "_done", None) is None or self.modal():
+            return
+        job, self._done = self._done, None
+        try:
+            rows, warnings = job.result()
+        except (OSError, ValueError) as exc:
+            self.error = str(exc)  # Keep the last rows; existing terminals continue.
+            return
+        selected = self.selected()
+        self.error = ""
+        if warnings:
+            self.message = "; ".join(warnings)
+        self.all_rows = rows
+        self.filter_rows(selected)
+
+    def modal(self):
+        """The picker, agent chooser, keys panel or close prompt is open (getattr
+        keeps hand-built sidebars working)."""
+        return (getattr(self, "picker", None) is not None
+                or getattr(self, "agent_choice", None) is not None
+                or getattr(self, "keys", False)
+                or getattr(self, "confirm", None) is not None)
 
     def _reconcile_rows(self, rows):
         """One batched tmux read for the given rows, in their display (sorted)
@@ -433,15 +497,18 @@ class Sidebar:
         sidebar has no agent-track schedule (a hand-built sidebar; the frozen
         fixture contract) there is nothing to reconcile, and the modal flags
         fall back through getattr for the same reason."""
-        modal = (getattr(self, "picker", None) is not None
-                 or getattr(self, "agent_choice", None) is not None
-                 or getattr(self, "keys", False)
-                 or getattr(self, "confirm", None) is not None)
+        modal = self.modal()
         # A hand-built sidebar (the frozen fixture contract) has no agent-track
         # schedule and no held read: the whole method is a no-op for it, so
         # both reads fall back through getattr.
         deadline = getattr(self, "_reconcile", None)
         if deadline is None:
+            return
+        if getattr(self, "runner", None) is not None:
+            # Background reads are held behind a modal by collect().
+            if time.monotonic() >= deadline:
+                self._reconcile = time.monotonic() + RECONCILE_SECONDS
+                self.request_read()
             return
         held = getattr(self, "_held_rows", None)
         if modal:
@@ -544,6 +611,8 @@ class Sidebar:
             row["session"] = sessions.launch(self.root, row["record"], row["folder"], harness, agent)
             row["state"] = row["session"]["state"]
             self.filter_rows(row)
+            if self.runner is not None:
+                self.request_read()  # FR 13/17: post-launch read.
         except ValueError as exc:
             self.message = str(exc)
 
@@ -627,7 +696,7 @@ class Sidebar:
                 tracker.select(self.root, record["id"])
                 record.setdefault("labels", []).append("gmap:show")
             self.picker = None
-            self.refresh()
+            self.refresh_now()  # The dependent launch needs the row now (FR 20 is slice 3c-3).
             if self.error:
                 self.message = "Start disabled until Refresh succeeds"
                 return
@@ -805,6 +874,11 @@ class Sidebar:
                 if y >= height - 2:
                     break
                 put(y, line)
+        if self._read is not None:  # FR 23: busy spinner at the header's right end.
+            try:
+                screen.addnstr(0, palette.width - 1, SPINNER[int(time.monotonic() * 10) % len(SPINNER)], 1)
+            except curses.error:
+                pass
         put(height - len(footer) - 2, self.message)
         if self.error:
             palette.draw(screen, height - len(footer) - 1,
@@ -837,13 +911,14 @@ class Sidebar:
                    ord("n"): self.open_picker, ord("a"): self.toggle_active,
                    ord("h"): self.hide, 4: self.ask_close}
         while True:
+            self.collect()
             self.reconcile_due()
             # FR 15: every loop iteration draws the full frame; the terminal's
             # own cell diffing keeps unchanged content visually stable.
             self.draw(screen)
             tick = getattr(screen, "timeout", None)
             if tick is not None:
-                tick(RECONCILE_TICK_MS)
+                tick(RECONCILE_TICK_MS if getattr(self, "_read", None) is None else BUSY_TICK_MS)
             try:
                 key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
             except curses.error:
@@ -892,6 +967,8 @@ class Sidebar:
                 except ValueError as exc:
                     self.message = str(exc)
                     continue
+                if getattr(self, "_read", None) is not None:
+                    self._read.cancel()  # Quit never waits on a read (FR 24).
                 return
             if key == ord("?"):
                 self.toggle_keys()
@@ -926,7 +1003,13 @@ def main():
                                    "#{pane_id}", *PLACEHOLDER, "Select work in the sidebar. Ctrl-b ; returns to it.")
             try:
                 sessions.tmux("resize-pane", "-t", pane, "-x", str(WIDTH))
-                curses.wrapper(Sidebar(root, viewer).run)
+                runner = ThreadPoolExecutor(max_workers=1)
+                try:
+                    curses.wrapper(Sidebar(root, viewer, runner).run)
+                finally:
+                    # FR 24: terminate in-flight bd reads, then the worker ends at once.
+                    with tracker.stopped_reads():
+                        runner.shutdown(cancel_futures=True)
             finally:
                 # Quit closes the frontend only: the viewer client, not work sessions.
                 subprocess.run(sessions.command("kill-pane", "-t", viewer),
