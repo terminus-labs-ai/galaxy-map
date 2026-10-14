@@ -280,6 +280,7 @@ for line in sys.stdin:
         unrelated = self.until(lambda: clients("=unrelated"), "unrelated client attached")
         pid, fd = self.pty()
         self.state("Galaxy Map")
+        self.until(lambda: "work-a" in self.screen(), "rows loaded")
         pane = self.sidebar_pane()
         window = sessions.tmux("display-message", "-p", "-t", pane, "#{window_id}")
         extra = sessions.tmux("new-window", "-P", "-F", "#{window_id}", "-t",
