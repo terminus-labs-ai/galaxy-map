@@ -160,7 +160,7 @@ def read_panes():
       "-a",
       "-F",
       ("#{pane_id}\t#{session_name}\t#{@gmap-root}\t#{@gmap-work}\t"
-       "#{@gmap-harness}\t#{@gmap-workspace}\t#{@gmap-ready}\t#{pane_dead}\t#{pane_pid}"),
+       "#{@gmap-harness}\t#{@gmap-workspace}\t#{@gmap-ready}\t#{pane_dead}\t#{pane_pid}\t#{session_id}"),
     ),
     capture_output=True,
     text=True,
@@ -189,7 +189,7 @@ def _state(dead, pid, ready):
         pass
   return state
 
-def _session(pane, name, row, root, work_id):
+def _session(pane, row, root, work_id):
   """Build the session dict from a verified list-panes row, or raise ValueError."""
   tags = dict(zip(("root", "work", "harness", "workspace", "ready"), row[2:7]))
   if (
@@ -206,7 +206,7 @@ def _session(pane, name, row, root, work_id):
     raise ValueError("tmux: unverifiable workspace tag") from exc
   return dict(
     pane=pane,
-    name=name,
+    name=row[9],
     state=_state(row[7], row[8], tags["ready"]),
     pid=row[8],
     workspace=folder,
@@ -217,7 +217,7 @@ def _matches(rows, root, work_id):
   """Owned rows for one work ID: the exact session name, or the (root, work) tags."""
   name = identity(root, work_id)
   return [row for row in rows
-          if len(row) == 9
+          if len(row) == 10
           and (row[1] == name or row[2:4] == [json.dumps(str(root)), json.dumps(work_id)])]
 
 def _occupied(rows):
@@ -235,7 +235,7 @@ def _verify_row(root, work_id, row, shared):
   pane, name = row[0], row[1]
   if name in shared:
     raise ValueError("tmux: foreign panes share the owned session")
-  return _session(pane, name, row, root, work_id)
+  return _session(pane, row, root, work_id)
 
 def inspect(root, work_id):
   """The owned session for one work ID (base folding rules: an unverifiable
