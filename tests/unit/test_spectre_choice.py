@@ -124,7 +124,7 @@ class SpectreChoice(Fixture):
                 output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-",
                                        "-t", session["pane"])
                 self.assertIn(str(self.root / folder), output)
-                self.assertIn(repr(["--agent", agent, "--interface", "tui",
+                self.assertIn(repr(["--agent", agent,
                                     "--session-id", work_id]), output)
         self.assertEqual(len(self.writes()), 1)
         self.assertEqual(self.writes()[0][-3:], ["work-c", "--add-label", "gmap:show"])

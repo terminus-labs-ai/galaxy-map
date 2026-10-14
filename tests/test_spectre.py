@@ -20,7 +20,7 @@ class Spectre(Fixture):
             self.assertIn("Alive", self.cli("start", work, "--harness", "spectre", *args))
             session = sessions.inspect(self.root, work)
             self.assertEqual(session["harness"], "spectre")
-            argv = ["--agent", agent, "--interface", "tui", "--session-id", work]
+            argv = ["--agent", agent, "--session-id", work]
             self.wait_output(session, "NATIVE")
             output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
             self.assertIn(str(self.root / folder) + " " + repr(argv), output)
@@ -57,7 +57,7 @@ class Spectre(Fixture):
                 session = sessions.inspect(self.root, "work-a")
                 self.wait_output(session, "NATIVE")
                 output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
-                self.assertIn(repr(["--agent", "miranda", "--interface", "tui",
+                self.assertIn(repr(["--agent", "miranda",
                                     "--session-id", "work-a"]), output)
                 sessions.tmux("kill-session", "-t", session["name"])
 
@@ -94,7 +94,7 @@ class Spectre(Fixture):
         self.assertEqual(session["harness"], "spectre")
         self.wait_output(session, "NATIVE")
         output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
-        self.assertIn(repr(["--agent", "miranda", "--interface", "tui",
+        self.assertIn(repr(["--agent", "miranda",
                             "--session-id", "work-b"]), output)
         self.assertIn("s Spectre", sidebar.HELP)
         self.assertIn("c / x / s           start Claude / Codex / Spectre", sidebar.KEYS)

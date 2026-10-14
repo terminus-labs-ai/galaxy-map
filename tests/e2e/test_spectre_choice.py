@@ -158,7 +158,7 @@ for line in sys.stdin:
         self.assertEqual(len(entries), 1)
         entry = entries[0]
         self.assertEqual(entry["argv"], [str(self.bin / "sr2-spectre"), "--agent", agent,
-                                         "--interface", "tui", "--session-id", work])
+                                         "--session-id", work])
         self.assertEqual(entry["cwd"], str(self.root / folder))
         self.assertEqual(str(entry["pid"]), session["pid"])
         self.assertEqual(session["harness"], "spectre")
