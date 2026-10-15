@@ -1,797 +1,1014 @@
 """Persistent curses sidebar composed beside native tmux work terminals."""
-from contextlib import ExitStack
-from datetime import datetime, timezone
+
 import curses
 import os
 import re
-import unicodedata
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import sys
 import textwrap
 import time
+import unicodedata
+from contextlib import ExitStack
+from datetime import datetime, timezone
+from pathlib import Path
+
 from gmap import mapping, sessions, tracker
 
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
 TOPIC_CELLS = 10
-SESSION_ICONS = {"Alive": ("▶", curses.COLOR_GREEN), "Exited": ("■", curses.COLOR_YELLOW),
-                 sessions.NOT_STARTED: ("·", GRAY), sessions.UNKNOWN: ("?", curses.COLOR_RED)}
-BEAD_ICONS = {"open": ("○", None), "in_progress": ("◐", curses.COLOR_CYAN),
-              "blocked": ("●", curses.COLOR_RED), "deferred": ("‖", GRAY),
-              "closed": ("✓", GRAY), "pinned": ("▪", None), "hooked": ("◇", curses.COLOR_CYAN)}
+SESSION_ICONS = {
+  "Alive": ("▶", curses.COLOR_GREEN),
+  "Exited": ("■", curses.COLOR_YELLOW),
+  sessions.NOT_STARTED: ("·", GRAY),
+  sessions.UNKNOWN: ("?", curses.COLOR_RED),
+}
+BEAD_ICONS = {
+  "open": ("○", None),
+  "in_progress": ("◐", curses.COLOR_CYAN),
+  "blocked": ("●", curses.COLOR_RED),
+  "deferred": ("‖", GRAY),
+  "closed": ("✓", GRAY),
+  "pinned": ("▪", None),
+  "hooked": ("◇", curses.COLOR_CYAN),
+}
 HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
 PICKER_HELP = {
-    "topic": ["j/k, arrows move  Enter Choose  Esc Cancel  q Quit"],
-    "record": ["Other text filters ID/title; Backspace edits",
-               "j/k, arrows  Enter Choose  + Create  Esc Back  q Quit"],
-    "title": ["Type printable text (including q); Backspace edits",
-              "Enter Create  Esc Back"],
-    "harness": ["c Claude  x Codex  s Spectre  Esc Back  q Quit"],
+  "topic": ["j/k, arrows move  Enter Choose  Esc Cancel  q Quit"],
+  "record": [
+    "Other text filters ID/title; Backspace edits",
+    "j/k, arrows  Enter Choose  + Create  Esc Back  q Quit",
+  ],
+  "title": [
+    "Type printable text (including q); Backspace edits",
+    "Enter Create  Esc Back",
+  ],
+  "harness": ["c Claude  x Codex  s Spectre  Esc Back  q Quit"],
 }
-KEYS = ["Keys (? or Esc closes)",
-        "j/k, arrows, click  select work",
-        "Enter               focus its terminal",
-        "Ctrl-b ; or click   back to this sidebar",
-        "Ctrl-b Ctrl-b       send Ctrl-b to work terminal",
-        "Ctrl-b 0            recover sidebar window",
-        "c / x / s           start Claude / Codex / Spectre",
-        "n                   pick topic and work to start",
-        "r                   refresh",
-        "a                   show active / all",
-        "h                   hide work unless Alive",
-        "Ctrl-d              close selected session",
-        "q                   quit sidebar; work runs",
-        "",
-        "Icons  ▶ Alive  ■ Exited  · Not started  ? Unknown",
-        "       ○ open  ◐ in_progress  ● blocked",
-        "       ‖ deferred  ✓ closed  ▪ pinned",
-        "       ◇ hooked  - any other status"]
+KEYS = [
+  "Keys (? or Esc closes)",
+  "j/k, arrows, click  select work",
+  "Enter               focus its terminal",
+  "Ctrl-b ; or click   back to this sidebar",
+  "Ctrl-b Ctrl-b       send Ctrl-b to work terminal",
+  "Ctrl-b 0            recover sidebar window",
+  "c / x / s           start Claude / Codex / Spectre",
+  "n                   pick topic and work to start",
+  "r                   refresh",
+  "a                   show active / all",
+  "h                   hide work unless Alive",
+  "Ctrl-d              close selected session",
+  "q                   quit sidebar; work runs",
+  "",
+  "Icons  ▶ Alive  ■ Exited  · Not started  ? Unknown",
+  "       ○ open  ◐ in_progress  ● blocked",
+  "       ‖ deferred  ✓ closed  ▪ pinned",
+  "       ◇ hooked  - any other status",
+]
 AGENT_HELP = ["Up/Down Choose agent  Enter Launch  Esc Back  q Quit"]
-PLACEHOLDER = [sys.executable, "-c",
-               "import sys, time; print(sys.argv[1], flush=True); time.sleep(1e9)"]
+PLACEHOLDER = [
+  sys.executable,
+  "-c",
+  "import sys, time; print(sys.argv[1], flush=True); time.sleep(1e9)",
+]
 
 
 def frontend_name(root):
-    return sessions.identity(root, "\0sidebar")
+  return sessions.identity(root, "\0sidebar")
 
 
 def open_frontend(root):
-    """Reuse a living sidebar or create one without replacing surviving windows."""
-    name = frontend_name(root)
-    busy = busy_message(name)
-    with sessions.lock(root, "\0sidebar", busy) as fd:
-        listed = subprocess.run(sessions.command("list-sessions", "-F",
-                                                 "#{session_name}\t#{session_attached}"),
-                                capture_output=True, text=True, timeout=10)
-        if listed.returncode and not any(message in listed.stderr for message in
-                                         ("no server running", "No such file")):
-            raise ValueError("tmux: cannot verify frontend: " + listed.stderr.strip())
-        rows = listed.stdout.splitlines() if listed.returncode == 0 else []
-        if any(len(row.split("\t")) != 2 for row in rows):
-            raise ValueError("tmux: cannot verify frontend sessions")
-        attached = dict(row.split("\t") for row in rows).get(name)
-        if attached not in (None, "0"):
-            raise ValueError(busy)
-        window = select_sidebar(name) if attached is not None else None
-        if window is None:
-            with sessions.controller(root):
-                size = shutil.get_terminal_size()
-                env = [item for key in ("PATH", "PYTHONPATH", "GMAP_TMUX_SOCKET")
-                       if key in os.environ for item in ("-e", key + "=" + os.environ[key])]
-                if attached is None:
-                    sessions.tmux("new-session", "-d", "-s", name, "-c", str(root),
-                                  "-x", str(size.columns), "-y", str(size.lines), *env,
-                                  sys.executable, "-m", "gmap.sidebar", "--startup")
-                    # Session-scoped options only; user key bindings stay untouched.
-                    sessions.tmux("set-option", "-t", name, "mouse", "on")
-                    if os.environ.get("TMUX"):
-                        sessions.tmux("set-option", "-t", name, "detach-on-destroy", "off")
-                else:
-                    sessions.tmux("new-window", "-d", "-t", "=" + name + ":", "-c", str(root),
-                                  *env, sys.executable, "-m", "gmap.sidebar", "--startup")
-            if select_sidebar(name) is None:
-                raise ValueError("tmux: cannot verify created sidebar")
-        # The exec'd tmux client inherits the lock and holds it while attached.
-        os.set_inheritable(fd, True)
-        sessions.attach("=" + name)
+  """Reuse a living sidebar or create one without replacing surviving windows."""
+  name = frontend_name(root)
+  busy = busy_message(name)
+  with sessions.lock(root, "\0sidebar", busy) as fd:
+    listed = subprocess.run(
+      sessions.command("list-sessions", "-F", "#{session_name}\t#{session_attached}"),
+      capture_output=True,
+      text=True,
+      timeout=10,
+    )
+    if listed.returncode and not any(
+      message in listed.stderr for message in ("no server running", "No such file")
+    ):
+      raise ValueError("tmux: cannot verify frontend: " + listed.stderr.strip())
+    rows = listed.stdout.splitlines() if listed.returncode == 0 else []
+    if any(len(row.split("\t")) != 2 for row in rows):
+      raise ValueError("tmux: cannot verify frontend sessions")
+    attached = dict(row.split("\t") for row in rows).get(name)
+    if attached not in (None, "0"):
+      raise ValueError(busy)
+    window = select_sidebar(name) if attached is not None else None
+    if window is None:
+      with sessions.controller(root):
+        size = shutil.get_terminal_size()
+        env = [
+          item
+          for key in ("PATH", "PYTHONPATH", "GMAP_TMUX_SOCKET")
+          if key in os.environ
+          for item in ("-e", key + "=" + os.environ[key])
+        ]
+        if attached is None:
+          sessions.tmux(
+            "new-session",
+            "-d",
+            "-s",
+            name,
+            "-c",
+            str(root),
+            "-x",
+            str(size.columns),
+            "-y",
+            str(size.lines),
+            *env,
+            sys.executable,
+            "-m",
+            "gmap.sidebar",
+            "--startup",
+          )
+          # Session-scoped options only; user key bindings stay untouched.
+          sessions.tmux("set-option", "-t", name, "mouse", "on")
+          if os.environ.get("TMUX"):
+            sessions.tmux("set-option", "-t", name, "detach-on-destroy", "off")
+        else:
+          sessions.tmux(
+            "new-window",
+            "-d",
+            "-t",
+            "=" + name + ":",
+            "-c",
+            str(root),
+            *env,
+            sys.executable,
+            "-m",
+            "gmap.sidebar",
+            "--startup",
+          )
+      if select_sidebar(name) is None:
+        raise ValueError("tmux: cannot verify created sidebar")
+    # The exec'd tmux client inherits the lock and holds it while attached.
+    os.set_inheritable(fd, True)
+    sessions.attach("=" + name)
 
 
 def busy_message(name):
-    """Return the sidebar-busy rejection, naming attached client ttys and the detach command that frees the sidebar."""
-    listed = subprocess.run(sessions.command("list-clients", "-t", "=" + name, "-F", "#{client_tty}"),
-                            capture_output=True, text=True, timeout=10)
-    ttys = [tty for tty in listed.stdout.splitlines() if tty] if listed.returncode == 0 else []
-    busy = "controller: another gmap sidebar is open for this root"
-    if not ttys:
-        return busy
-    commands = "; ".join(shlex.join(sessions.command("detach-client", "-t", tty)) for tty in ttys)
-    return f"{busy} (client {', '.join(ttys)}); to take over run: {commands}, then rerun gmap"
+  """Return the sidebar-busy rejection, naming attached client ttys and the detach command that frees the sidebar."""
+  listed = subprocess.run(
+    sessions.command("list-clients", "-t", "=" + name, "-F", "#{client_tty}"),
+    capture_output=True,
+    text=True,
+    timeout=10,
+  )
+  ttys = (
+    [tty for tty in listed.stdout.splitlines() if tty] if listed.returncode == 0 else []
+  )
+  busy = "controller: another gmap sidebar is open for this root"
+  if not ttys:
+    return busy
+  commands = "; ".join(
+    shlex.join(sessions.command("detach-client", "-t", tty)) for tty in ttys
+  )
+  return (
+    f"{busy} (client {', '.join(ttys)}); to take over run: {commands}, then rerun gmap"
+  )
 
 
 def select_sidebar(name):
-    """Select the unique living sidebar window, returning its ID when present."""
-    rows = sessions.tmux("list-panes", "-s", "-t", "=" + name, "-F",
-                         "#{window_id}\t#{pane_dead}\t#{pane_start_command}").splitlines()
-    panes = [row.split("\t", 2) for row in rows]
-    if not panes or any(len(row) != 3 or row[1] not in ("0", "1") for row in panes):
-        raise ValueError("tmux: cannot verify frontend panes")
-    windows = {window for window, dead, command in panes
-               if dead == "0" and "gmap.sidebar" in command}
-    if len(windows) > 1:
-        raise ValueError("tmux: multiple living sidebar windows")
-    if windows:
-        window = windows.pop()
-        sessions.tmux("select-window", "-t", window)
-        return window
-    return None
+  """Select the unique living sidebar window, returning its ID when present."""
+  rows = sessions.tmux(
+    "list-panes",
+    "-s",
+    "-t",
+    "=" + name,
+    "-F",
+    "#{window_id}\t#{pane_dead}\t#{pane_start_command}",
+  ).splitlines()
+  panes = [row.split("\t", 2) for row in rows]
+  if not panes or any(len(row) != 3 or row[1] not in ("0", "1") for row in panes):
+    raise ValueError("tmux: cannot verify frontend panes")
+  windows = {
+    window
+    for window, dead, command in panes
+    if dead == "0" and "gmap.sidebar" in command
+  }
+  if len(windows) > 1:
+    raise ValueError("tmux: multiple living sidebar windows")
+  if windows:
+    window = windows.pop()
+    sessions.tmux("select-window", "-t", window)
+    return window
+  return None
 
 
 def detach_frontend(root):
-    """Detach the sole client of this exact frontend, never the nested viewer."""
-    name = frontend_name(root)
-    clients = sessions.tmux("list-clients", "-t", "=" + name, "-F", "#{client_tty}").splitlines()
-    if len(clients) > 1:
-        raise ValueError("tmux: cannot identify the current frontend client")
-    if clients:
-        sessions.tmux("detach-client", "-t", clients[0])
+  """Detach the sole client of this exact frontend, never the nested viewer."""
+  name = frontend_name(root)
+  clients = sessions.tmux(
+    "list-clients", "-t", "=" + name, "-F", "#{client_tty}"
+  ).splitlines()
+  if len(clients) > 1:
+    raise ValueError("tmux: cannot identify the current frontend client")
+  if clients:
+    sessions.tmux("detach-client", "-t", clients[0])
 
 
 def nested(*args):
-    """A native tmux client for the viewer pane, on the sidebar's own server."""
-    socket = os.environ.get("TMUX", "").split(",")[0]
-    base = ["tmux", "-S", socket] if socket else sessions.command()
-    return ["/usr/bin/env", "-u", "TMUX", *base, *args]
+  """A native tmux client for the viewer pane, on the sidebar's own server."""
+  socket = os.environ.get("TMUX", "").split(",")[0]
+  base = ["tmux", "-S", socket] if socket else sessions.command()
+  return ["/usr/bin/env", "-u", "TMUX", *base, *args]
 
 
 def short_id(work_id, folder):
-    """Strip exactly one matching '<prefix>-' with a non-empty remainder (FR 5)."""
-    if folder is None:
-        return work_id
-    prefix = folder.get("id_prefix")
-    if not prefix:
-        label = folder.get("label", "")
-        prefix = label[len("project:"):] if label.startswith("project:") else None
-    if prefix and work_id.startswith(prefix + "-") and len(work_id) > len(prefix) + 1:
-        return work_id[len(prefix) + 1:]
+  """Strip exactly one matching '<prefix>-' with a non-empty remainder (FR 5)."""
+  if folder is None:
     return work_id
+  prefix = folder.get("id_prefix")
+  if not prefix:
+    label = folder.get("label", "")
+    prefix = label[len("project:") :] if label.startswith("project:") else None
+  if prefix and work_id.startswith(prefix + "-") and len(work_id) > len(prefix) + 1:
+    return work_id[len(prefix) + 1 :]
+  return work_id
 
 
 def tier(row):
-    """Priority tier (FR 8): 1 needs Diego now, 4 is closed."""
-    if row["state"] in (sessions.UNKNOWN, "Exited"):
-        return 1
-    if row["state"] == "Alive" or row["record"]["status"] in ("in_progress", "hooked"):
-        return 2
-    if row["record"]["status"] == "closed":
-        return 4
-    return 3
+  """Priority tier (FR 8): 1 needs Diego now, 4 is closed."""
+  if row["state"] in (sessions.UNKNOWN, "Exited"):
+    return 1
+  if row["state"] == "Alive" or row["record"]["status"] in ("in_progress", "hooked"):
+    return 2
+  if row["record"]["status"] == "closed":
+    return 4
+  return 3
 
 
 def work_key(row):
-    record = row["record"]
-    # Normalize offsets and fractional seconds before descending chronological order.
-    updated = record.get("updated_at")
-    try:
-        instant = datetime.fromisoformat(updated)
-        if instant.tzinfo is None:
-            instant = instant.replace(tzinfo=timezone.utc)
-        timestamp = instant.timestamp()
-    except (TypeError, ValueError):
-        timestamp = None
-    return (tier(row), timestamp is None, -timestamp if timestamp is not None else 0,
-            record["id"])
+  record = row["record"]
+  # Normalize offsets and fractional seconds before descending chronological order.
+  updated = record.get("updated_at")
+  try:
+    instant = datetime.fromisoformat(updated)
+    if instant.tzinfo is None:
+      instant = instant.replace(tzinfo=timezone.utc)
+    timestamp = instant.timestamp()
+  except (TypeError, ValueError):
+    timestamp = None
+  return (
+    tier(row),
+    timestamp is None,
+    -timestamp if timestamp is not None else 0,
+    record["id"],
+  )
 
 
 def work_rows(root, records, folders):
-    """One flat list of record rows; tiers depend on session state, so rows are
-    priority-sorted after the session probe (FR 1, FR 8)."""
-    rows = []
-    for record in records:
-        folder, reason = mapping.mapped(record, folders)
-        rows.append(dict(record=record, folder=folder, reason=reason,
-                         session=None, state=sessions.NOT_STARTED))
-    return rows
+  """One flat list of record rows; tiers depend on session state, so rows are
+  priority-sorted after the session probe (FR 1, FR 8)."""
+  rows = []
+  for record in records:
+    folder, reason = mapping.mapped(record, folders)
+    rows.append(
+      dict(
+        record=record,
+        folder=folder,
+        reason=reason,
+        session=None,
+        state=sessions.NOT_STARTED,
+      )
+    )
+  return rows
 
 
 def cells(text):
-    """Display cells for printable Unicode text under terminal width rules."""
-    return sum(0 if unicodedata.combining(ch) else
-               2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
-               for ch in text)
+  """Display cells for printable Unicode text under terminal width rules."""
+  return sum(
+    0
+    if unicodedata.combining(ch)
+    else 2
+    if unicodedata.east_asian_width(ch) in ("W", "F")
+    else 1
+    for ch in text
+  )
 
 
 def clipped(text, width):
-    result = ""
-    for ch in text:
-        if cells(result + ch) > width:
-            break
-        result += ch
-    return result
+  result = ""
+  for ch in text:
+    if cells(result + ch) > width:
+      break
+    result += ch
+  return result
 
 
 def topic_cell(row):
-    name = mapping.text(row["folder"]["name"] if row["folder"] else "unfiled")
-    if cells(name) > TOPIC_CELLS:
-        name = clipped(name, TOPIC_CELLS - 1) + "…"
-    return name + " " * (TOPIC_CELLS - cells(name))
+  name = mapping.text(row["folder"]["name"] if row["folder"] else "unfiled")
+  if cells(name) > TOPIC_CELLS:
+    name = clipped(name, TOPIC_CELLS - 1) + "…"
+  return name + " " * (TOPIC_CELLS - cells(name))
 
 
 def footer_segments(text):
-    """Color shortcut tokens while preserving labels and spacing."""
-    shortcuts = {"j/k,", "arrows", "Enter", "Esc", "q", "n", "c", "x", "s", "?", "+",
-                 "Backspace", "Up/Down"}
-    return [(part, "green" if part in shortcuts else None)
-            for part in re.split(r"(\s+)", text) if part]
+  """Color shortcut tokens while preserving labels and spacing."""
+  shortcuts = {
+    "j/k,",
+    "arrows",
+    "Enter",
+    "Esc",
+    "q",
+    "n",
+    "c",
+    "x",
+    "s",
+    "?",
+    "+",
+    "Backspace",
+    "Up/Down",
+  }
+  return [
+    (part, "green" if part in shortcuts else None)
+    for part in re.split(r"(\s+)", text)
+    if part
+  ]
 
 
 def keys_segments(line):
-    if "  " not in line or not line or line.startswith(("Icons", "       ")):
-        return [(line, None)]
-    key, gap, label = re.split(r"( {2,})", line, maxsplit=1)
-    return [(key, "green"), (gap + label, None)]
+  if "  " not in line or not line or line.startswith(("Icons", "       ")):
+    return [(line, None)]
+  key, gap, label = re.split(r"( {2,})", line, maxsplit=1)
+  return [(key, "green"), (gap + label, None)]
 
 
 class Palette:
-    """Curses colors with dim gray when color 8 is unavailable."""
-    def __init__(self, screen):
-        self.screen = screen
-        self.width = max(min(WIDTH, screen.getmaxyx()[1] - 1), 0)
-        self.pairs = {}
-        self.colors = 0
-        try:
-            if curses.has_colors():
-                curses.start_color()
-                curses.use_default_colors()
-                self.colors = curses.COLORS
-        except curses.error:
-            pass
+  """Curses colors with dim gray when color 8 is unavailable."""
 
-    def color(self, color):
-        if color == GRAY and self.colors < 16:
-            return curses.A_DIM
-        if color is None or not self.colors:
-            return 0
-        if color not in self.pairs:
-            self.pairs[color] = len(self.pairs) + 1
-            curses.init_pair(self.pairs[color], color, -1)
-        return curses.color_pair(self.pairs[color])
+  def __init__(self, screen):
+    self.screen = screen
+    self.width = max(min(WIDTH, screen.getmaxyx()[1] - 1), 0)
+    self.pairs = {}
+    self.colors = 0
+    try:
+      if curses.has_colors():
+        curses.start_color()
+        curses.use_default_colors()
+        self.colors = curses.COLORS
+    except curses.error:
+      pass
 
-    def draw(self, screen, y, segments, reverse=False):
-        x = 0
-        if reverse:
-            try:
-                screen.addnstr(y, 0, " " * self.width, self.width, curses.A_REVERSE)
-            except curses.error:
-                pass
-        for text, style in segments:
-            text = clipped(mapping.text(text), self.width - x)
-            attr = (curses.A_BOLD if style == "bold" else
-                    self.color(curses.COLOR_RED) if style == "error" else
-                    self.color(GRAY if style == "gray" else
-                               curses.COLOR_GREEN if style == "green" else style))
-            if reverse:
-                attr |= curses.A_REVERSE
-            try:
-                screen.addnstr(y, x, text, len(text), attr)
-            except curses.error:
-                pass
-            x += cells(text)
-            if x >= self.width:
-                break
+  def color(self, color):
+    if color == GRAY and self.colors < 16:
+      return curses.A_DIM
+    if color is None or not self.colors:
+      return 0
+    if color not in self.pairs:
+      self.pairs[color] = len(self.pairs) + 1
+      curses.init_pair(self.pairs[color], color, -1)
+    return curses.color_pair(self.pairs[color])
+
+  def draw(self, screen, y, segments, reverse=False):
+    x = 0
+    if reverse:
+      try:
+        screen.addnstr(y, 0, " " * self.width, self.width, curses.A_REVERSE)
+      except curses.error:
+        pass
+    for text, style in segments:
+      text = clipped(mapping.text(text), self.width - x)
+      attr = (
+        curses.A_BOLD
+        if style == "bold"
+        else self.color(curses.COLOR_RED)
+        if style == "error"
+        else self.color(
+          GRAY if style == "gray" else curses.COLOR_GREEN if style == "green" else style
+        )
+      )
+      if reverse:
+        attr |= curses.A_REVERSE
+      try:
+        screen.addnstr(y, x, text, len(text), attr)
+      except curses.error:
+        pass
+      x += cells(text)
+      if x >= self.width:
+        break
 
 
 def row_draw(palette, screen, y, row, id_width, limit, selected):
-    """Draw one work row: gray topic, colored session and bead icons, gray short
-    ID, bold title, gray reason. Truncation drops the reason first, then ends
-    the title with an ellipsis; the icon and ID columns never shift (FR 1-7)."""
-    record = row["record"]
-    session_glyph, session_color = SESSION_ICONS.get(row["state"], ("?", curses.COLOR_RED))
-    bead_glyph, bead_color = BEAD_ICONS.get(record["status"], ("-", GRAY))
-    short = mapping.text(short_id(record["id"], row["folder"]))
-    title = mapping.text(record["title"])
-    reason = mapping.text(row["reason"]) if row["reason"] else ""
-    topic = topic_cell(row)
-    fixed = TOPIC_CELLS + 6 + id_width
-    if cells(title) > limit - fixed:
-        title, reason = clipped(title, max(limit - fixed - 1, 0)) + "…", ""
-    elif fixed + cells(title) + (3 + cells(reason) if reason else 0) > limit:
-        reason = ""
-    segments = [(topic, "gray"), (" ", None),
-                (session_glyph, session_color), (" ", None),
-                (bead_glyph, bead_color), (" ", None),
-                (short + " " * (id_width - cells(short)), "gray"), (" ", None),
-                (title, "bold")]
-    if reason:
-        segments.append((" ", None))
-        segments.append(("(" + reason + ")", "gray"))
-    palette.draw(screen, y, segments, reverse=selected)
+  """Draw one work row: gray topic, colored session and bead icons, gray short
+  ID, bold title, gray reason. Truncation drops the reason first, then ends
+  the title with an ellipsis; the icon and ID columns never shift (FR 1-7)."""
+  record = row["record"]
+  session_glyph, session_color = SESSION_ICONS.get(
+    row["state"], ("?", curses.COLOR_RED)
+  )
+  bead_glyph, bead_color = BEAD_ICONS.get(record["status"], ("-", GRAY))
+  short = mapping.text(short_id(record["id"], row["folder"]))
+  title = mapping.text(record["title"])
+  reason = mapping.text(row["reason"]) if row["reason"] else ""
+  topic = topic_cell(row)
+  fixed = TOPIC_CELLS + 6 + id_width
+  if cells(title) > limit - fixed:
+    title, reason = clipped(title, max(limit - fixed - 1, 0)) + "…", ""
+  elif fixed + cells(title) + (3 + cells(reason) if reason else 0) > limit:
+    reason = ""
+  segments = [
+    (topic, "gray"),
+    (" ", None),
+    (session_glyph, session_color),
+    (" ", None),
+    (bead_glyph, bead_color),
+    (" ", None),
+    (short + " " * (id_width - cells(short)), "gray"),
+    (" ", None),
+    (title, "bold"),
+  ]
+  if reason:
+    segments.append((" ", None))
+    segments.append(("(" + reason + ")", "gray"))
+  palette.draw(screen, y, segments, reverse=selected)
 
 
 class Sidebar:
-    def __init__(self, root, viewer):
-        self.root, self.viewer = root, viewer
-        self.rows, self.index, self.shown, self.top = [], None, None, 0
-        self.follow = True
-        self.active = True
-        self.all_rows = []
-        self.error = self.message = ""
-        self.keys = False
+  def __init__(self, root, viewer):
+    self.root, self.viewer = root, viewer
+    self.rows, self.index, self.shown, self.top = [], None, None, 0
+    self.follow = True
+    self.active = True
+    self.all_rows = []
+    self.error = self.message = ""
+    self.keys = False
+    self.picker = None
+    self.agent_choice = None
+    self.confirm = None
+    self.refresh()
+
+  def refresh(self):
+    try:
+      records = tracker.selected(self.root)
+      folders, warnings = mapping.discover(self.root)
+    except (OSError, ValueError) as exc:
+      self.error = str(exc)  # Keep the last rows; existing terminals continue.
+      return
+    selected = self.selected()
+    self.error, self.message = "", "; ".join(warnings)
+    self.all_rows = work_rows(self.root, records, folders)
+    for row in self.all_rows:
+      self.inspect(row)
+    self.filter_rows(selected)
+
+  def filter_rows(self, selected):
+    self.all_rows.sort(key=work_key)
+    self.rows = [
+      row
+      for row in self.all_rows
+      if not self.active or row["state"] in ("Alive", "Exited", sessions.UNKNOWN)
+    ]
+    choices = [i for i, row in enumerate(self.rows) if row["record"]]
+    kept = [
+      i
+      for i in choices
+      if selected and self.rows[i]["record"]["id"] == selected["record"]["id"]
+    ]
+    self.index = None
+    if choices:
+      self.select((kept or choices)[0])
+
+  def toggle_active(self):
+    selected = self.selected()
+    self.active = not self.active
+    self.filter_rows(selected)
+
+  def inspect(self, row):
+    row["session"], row["state"], reason = sessions.status(
+      self.root, row["record"]["id"]
+    )
+    if reason:
+      row["reason"] = reason
+
+  def selected(self):
+    return self.rows[self.index] if self.index is not None else None
+
+  def select(self, index):
+    if 0 <= index < len(self.rows) and self.rows[index]["record"]:
+      self.index = index
+      self.follow = True  # Keyboard and clicks restore the selection-following view.
+      self.show()
+
+  def move(self, delta):
+    choices = [i for i, row in enumerate(self.rows) if row["record"]]
+    if choices and self.index in choices:
+      position = min(max(choices.index(self.index) + delta, 0), len(choices) - 1)
+      self.select(choices[position])
+
+  def show(self):
+    """Display the selected owned terminal; other natives keep running."""
+    row = self.selected()
+    session = row and row["session"]
+    if session and row["state"] != sessions.UNKNOWN:
+      try:  # The wheel belongs to the agent pane, not to the viewer's copy-mode.
+        # Window targets ("name:") work across tmux builds; bare "=name" does not.
+        sessions.tmux("set-option", "-t", "=" + session["name"] + ":", "mouse", "on")
+      except ValueError as exc:
+        self.message = str(exc)
+      key, command = session["name"], nested("attach-session", "-t", session["name"])
+    else:
+      key, command = (
+        None,
+        [
+          *PLACEHOLDER,
+          "No managed terminal here. Sidebar: c Claude, x Codex, s Spectre",
+        ],
+      )
+    if key != self.shown:
+      sessions.tmux("respawn-pane", "-k", "-t", self.viewer, *command)
+      self.shown = key
+
+  def open(self):
+    self.show()
+    if self.shown:
+      sessions.tmux("select-pane", "-t", self.viewer)
+    else:
+      self.message = "No managed terminal to open"
+
+  def start(self, harness, agent=None, row=None):
+    row = self.selected() if row is None else row
+    if row is None:
+      return
+    if self.error:
+      self.message = "Start disabled until Refresh succeeds"
+      return
+    if harness == "spectre" and agent is None:
+      self.choose_agent(row["record"], "work")
+      return
+    try:
+      row["session"] = sessions.launch(
+        self.root, row["record"], row["folder"], harness, agent
+      )
+      row["state"] = row["session"]["state"]
+      self.filter_rows(row)
+    except ValueError as exc:
+      self.message = str(exc)
+
+  def hide(self):
+    row = self.selected()
+    if row is None:
+      return
+    if row["state"] == "Alive":
+      self.message = "Cannot hide Alive work; wait for it to exit"
+      return
+    try:
+      tracker.hide(self.root, row["record"]["id"])
+    except (OSError, ValueError) as exc:
+      self.message = str(exc)
+      return
+    self.refresh()
+
+  def ask_close(self):
+    """Ctrl-d: ask before closing the selected row's tmux session."""
+    row = self.selected()
+    if row and row["session"]:
+      self.confirm = row
+
+  def close(self):
+    """Kill the confirmed row's session only if ownership re-verifies now."""
+    row, self.confirm = self.confirm, None
+    work_id = row["record"]["id"]
+    try:
+      session = sessions.inspect(self.root, work_id)
+    except ValueError as exc:
+      message = f"Not closed: {work_id} session not owned ({exc})"
+    else:
+      if session is None:
+        message = f"Not closed: {work_id} session not found"
+      else:
+        try:
+          if self.shown == session["name"]:
+            # Release the viewer first: its nested client exiting would destroy the pane.
+            sessions.tmux(
+              "respawn-pane",
+              "-k",
+              "-t",
+              self.viewer,
+              *PLACEHOLDER,
+              "Session closed. Select work in the sidebar.",
+            )
+            self.shown = None
+          sessions.tmux("kill-session", "-t", session["name"])
+          message = f"Closed session for {work_id}"
+          try:
+            sessions.stop_scope(
+              sessions.scope_unit(sessions.identity(self.root, work_id))
+            )
+          except ValueError as exc:
+            message += f"; scope stop failed: {exc}"
+        except ValueError as exc:
+          message = f"Close failed for {work_id}: {exc}"
+    self.refresh()
+    self.message = "; ".join(filter(None, [message, self.message]))
+
+  def open_picker(self):
+    try:
+      topics, warnings = mapping.discover(self.root)
+      self.picker = dict(
+        step="topic",
+        topics=sorted(topics, key=lambda f: f["path"]),
+        topic=None,
+        records=[],
+        filter="",
+        index=0,
+        record=None,
+      )
+      self.keys = False
+      self.message = "; ".join(warnings)
+    except (OSError, ValueError) as exc:
+      self.message = str(exc)
+
+  def picker_choices(self):
+    picker = self.picker
+    if picker["step"] == "topic":
+      return picker["topics"]
+    query = picker["filter"].lower()
+    return [r for r in picker["records"] if query in f"{r['id']} {r['title']}".lower()]
+
+  def pick_record(self, record):
+    self.picker.update(step="harness", record=record)
+
+  def pick_harness(self, harness, agent=None):
+    record = self.picker["record"]
+    if harness == "spectre" and agent is None:
+      self.choose_agent(record, "harness")
+      return
+    try:
+      sessions.native_command(harness, record, agent)
+      if "gmap:show" not in record.get("labels", []):
+        tracker.select(self.root, record["id"])
+        record.setdefault("labels", []).append("gmap:show")
+      self.picker = None
+      self.refresh()
+      if self.error:
+        self.message = "Start disabled until Refresh succeeds"
+        return
+      # Launch by full identity even when the active view hides this row.
+      for row in self.all_rows:
+        if row["record"]["id"] == record["id"]:
+          if row in self.rows:
+            self.select(self.rows.index(row))
+          self.start(harness, agent, row)
+          return
+      self.message = self.error or "selection: chosen record is absent after Refresh"
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+      self.message = str(exc)
+
+  def choose_agent(self, record, origin):
+    self.agent_choice = dict(record=record, origin=origin, index=0)
+    self.message = ""
+
+  def agent_key(self, key):
+    if self.agent_choice is None or key == ord("q"):
+      return False
+    choice = self.agent_choice
+    if key == 27:
+      self.agent_choice = None
+      self.message = ""
+    elif key in (curses.KEY_DOWN, curses.KEY_UP):
+      delta = 1 if key == curses.KEY_DOWN else -1
+      choice["index"] = min(
+        max(choice["index"] + delta, 0), len(sessions.SPECTRE_AGENTS) - 1
+      )
+    elif key in (10, 13, curses.KEY_ENTER):
+      agent = sessions.SPECTRE_AGENTS[choice["index"]]
+      self.agent_choice = None
+      if choice["origin"] == "harness":
+        self.pick_harness("spectre", agent)
+      else:
+        self.start("spectre", agent)
+    return True
+
+  def picker_key(self, key):
+    character = key if isinstance(key, str) else chr(key) if 0 <= key <= 255 else ""
+    key = ord(key) if isinstance(key, str) else key
+    if self.picker is None or (key == ord("q") and self.picker["step"] != "title"):
+      return False
+    picker = self.picker
+    if key == 27:
+      if picker["step"] == "topic":
         self.picker = None
-        self.agent_choice = None
-        self.confirm = None
-        self.refresh()
-
-    def refresh(self):
-        try:
-            records = tracker.selected(self.root)
-            folders, warnings = mapping.discover(self.root)
-        except (OSError, ValueError) as exc:
-            self.error = str(exc)  # Keep the last rows; existing terminals continue.
-            return
-        selected = self.selected()
-        self.error, self.message = "", "; ".join(warnings)
-        self.all_rows = work_rows(self.root, records, folders)
-        for row in self.all_rows:
-            self.inspect(row)
-        self.filter_rows(selected)
-
-    def filter_rows(self, selected):
-        self.all_rows.sort(key=work_key)
-        self.rows = [row for row in self.all_rows if not self.active or
-                     row["state"] in ("Alive", "Exited", sessions.UNKNOWN)]
-        choices = [i for i, row in enumerate(self.rows) if row["record"]]
-        kept = [i for i in choices if selected and
-                self.rows[i]["record"]["id"] == selected["record"]["id"]]
-        self.index = None
-        if choices:
-            self.select((kept or choices)[0])
-
-    def toggle_active(self):
-        selected = self.selected()
-        self.active = not self.active
-        self.filter_rows(selected)
-
-    def inspect(self, row):
-        row["session"], row["state"], reason = sessions.status(self.root, row["record"]["id"])
-        if reason:
-            row["reason"] = reason
-
-    def selected(self):
-        return self.rows[self.index] if self.index is not None else None
-
-    def select(self, index):
-        if 0 <= index < len(self.rows) and self.rows[index]["record"]:
-            self.index = index
-            self.follow = True  # Keyboard and clicks restore the selection-following view.
-            self.show()
-
-    def move(self, delta):
-        choices = [i for i, row in enumerate(self.rows) if row["record"]]
-        if choices and self.index in choices:
-            position = min(max(choices.index(self.index) + delta, 0), len(choices) - 1)
-            self.select(choices[position])
-
-    def show(self):
-        """Display the selected owned terminal; other natives keep running."""
-        row = self.selected()
-        session = row and row["session"]
-        if session and row["state"] != sessions.UNKNOWN:
-            try:  # The wheel belongs to the agent pane, not to the viewer's copy-mode.
-                # Window targets ("name:") work across tmux builds; bare "=name" does not.
-                sessions.tmux("set-option", "-t", "=" + session["name"] + ":", "mouse", "on")
-            except ValueError as exc:
-                self.message = str(exc)
-            key, command = session["name"], nested("attach-session", "-t", session["name"])
+      elif picker["step"] in ("harness", "title"):
+        picker["step"] = "record"
+      else:
+        picker.update(step="topic", index=0)
+      self.message = ""
+    elif picker["step"] == "title":
+      if key in (10, 13, curses.KEY_ENTER):
+        title = picker["title"].strip()
+        if not title:
+          picker["step"] = "record"
         else:
-            key, command = None, [*PLACEHOLDER, "No managed terminal here. Sidebar: c Claude, x Codex"]
-        if key != self.shown:
-            sessions.tmux("respawn-pane", "-k", "-t", self.viewer, *command)
-            self.shown = key
-
-    def open(self):
-        self.show()
-        if self.shown:
-            sessions.tmux("select-pane", "-t", self.viewer)
-        else:
-            self.message = "No managed terminal to open"
-
-    def start(self, harness, agent=None, row=None):
-        row = self.selected() if row is None else row
-        if row is None:
-            return
-        if self.error:
-            self.message = "Start disabled until Refresh succeeds"
-            return
-        if harness == "spectre" and agent is None:
-            self.choose_agent(row["record"], "work")
-            return
-        try:
-            row["session"] = sessions.launch(self.root, row["record"], row["folder"], harness, agent)
-            row["state"] = row["session"]["state"]
-            self.filter_rows(row)
-        except ValueError as exc:
+          try:
+            record = tracker.create(self.root, title, picker["topic"]["label"])
+            picker["records"].insert(0, record)
+            self.pick_record(record)
+            self.message = ""
+          except (OSError, ValueError) as exc:
             self.message = str(exc)
-
-    def hide(self):
-        row = self.selected()
-        if row is None:
-            return
-        if row["state"] == "Alive":
-            self.message = "Cannot hide Alive work; wait for it to exit"
-            return
-        try:
-            tracker.hide(self.root, row["record"]["id"])
-        except (OSError, ValueError) as exc:
-            self.message = str(exc)
-            return
-        self.refresh()
-
-    def ask_close(self):
-        """Ctrl-d: ask before closing the selected row's tmux session."""
-        row = self.selected()
-        if row and row["session"]:
-            self.confirm = row
-
-    def close(self):
-        """Kill the confirmed row's session only if ownership re-verifies now."""
-        row, self.confirm = self.confirm, None
-        work_id = row["record"]["id"]
-        try:
-            session = sessions.inspect(self.root, work_id)
-        except ValueError as exc:
-            message = f"Not closed: {work_id} session not owned ({exc})"
-        else:
-            if session is None:
-                message = f"Not closed: {work_id} session not found"
-            else:
-                try:
-                    if self.shown == session["name"]:
-                        # Release the viewer first: its nested client exiting would destroy the pane.
-                        sessions.tmux("respawn-pane", "-k", "-t", self.viewer,
-                                      *PLACEHOLDER, "Session closed. Select work in the sidebar.")
-                        self.shown = None
-                    sessions.tmux("kill-session", "-t", session["name"])
-                    message = f"Closed session for {work_id}"
-                    try:
-                        sessions.stop_scope(sessions.scope_unit(sessions.identity(self.root, work_id)))
-                    except ValueError as exc:
-                        message += f"; scope stop failed: {exc}"
-                except ValueError as exc:
-                    message = f"Close failed for {work_id}: {exc}"
-        self.refresh()
-        self.message = "; ".join(filter(None, [message, self.message]))
-
-    def open_picker(self):
-        try:
-            topics, warnings = mapping.discover(self.root)
-            self.picker = dict(step="topic", topics=sorted(topics, key=lambda f: f["path"]),
-                               topic=None, records=[], filter="", index=0, record=None)
-            self.keys = False
-            self.message = "; ".join(warnings)
-        except (OSError, ValueError) as exc:
-            self.message = str(exc)
-
-    def picker_choices(self):
-        picker = self.picker
-        if picker["step"] == "topic":
-            return picker["topics"]
-        query = picker["filter"].lower()
-        return [r for r in picker["records"] if query in f"{r['id']} {r['title']}".lower()]
-
-    def pick_record(self, record):
-        self.picker.update(step="harness", record=record)
-
-    def pick_harness(self, harness, agent=None):
-        record = self.picker["record"]
-        if harness == "spectre" and agent is None:
-            self.choose_agent(record, "harness")
-            return
-        try:
-            sessions.native_command(harness, record, agent)
-            if "gmap:show" not in record.get("labels", []):
-                tracker.select(self.root, record["id"])
-                record.setdefault("labels", []).append("gmap:show")
-            self.picker = None
-            self.refresh()
-            if self.error:
-                self.message = "Start disabled until Refresh succeeds"
-                return
-            # Launch by full identity even when the active view hides this row.
-            for row in self.all_rows:
-                if row["record"]["id"] == record["id"]:
-                    if row in self.rows:
-                        self.select(self.rows.index(row))
-                    self.start(harness, agent, row)
-                    return
-            self.message = self.error or "selection: chosen record is absent after Refresh"
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            self.message = str(exc)
-
-    def choose_agent(self, record, origin):
-        self.agent_choice = dict(record=record, origin=origin, index=0)
+      elif key in (curses.KEY_BACKSPACE, 127, 8):
+        picker["title"] = picker["title"][:-1]
+      elif character.isprintable():
+        picker["title"] += character
+    elif picker["step"] == "record" and key == ord("+"):
+      picker.update(step="title", title="")
+      self.message = ""
+    elif picker["step"] == "harness":
+      harness = {ord("c"): "claude", ord("x"): "codex", ord("s"): "spectre"}.get(key)
+      if harness:
         self.message = ""
-
-    def agent_key(self, key):
-        if self.agent_choice is None or key == ord("q"):
-            return False
-        choice = self.agent_choice
-        if key == 27:
-            self.agent_choice = None
+        self.pick_harness(harness)
+    elif key in (ord("j"), curses.KEY_DOWN, ord("k"), curses.KEY_UP):
+      delta = 1 if key in (ord("j"), curses.KEY_DOWN) else -1
+      picker["index"] = min(
+        max(picker["index"] + delta, 0), max(len(self.picker_choices()) - 1, 0)
+      )
+    elif key in (10, 13, curses.KEY_ENTER):
+      choices = self.picker_choices()
+      if choices:
+        choice = choices[picker["index"]]
+        if picker["step"] == "topic":
+          try:
+            records = tracker.candidates(self.root, choice["label"])
+            picker.update(
+              step="record", topic=choice, records=records, filter="", index=0
+            )
             self.message = ""
-        elif key in (curses.KEY_DOWN, curses.KEY_UP):
-            delta = 1 if key == curses.KEY_DOWN else -1
-            choice["index"] = min(max(choice["index"] + delta, 0),
-                                  len(sessions.SPECTRE_AGENTS) - 1)
-        elif key in (10, 13, curses.KEY_ENTER):
-            agent = sessions.SPECTRE_AGENTS[choice["index"]]
-            self.agent_choice = None
-            if choice["origin"] == "harness":
-                self.pick_harness("spectre", agent)
-            else:
-                self.start("spectre", agent)
-        return True
+          except (OSError, ValueError) as exc:
+            self.message = str(exc)
+        else:
+          self.pick_record(choice)
+    elif picker["step"] == "record":
+      if key in (curses.KEY_BACKSPACE, 127, 8):
+        picker["filter"] = picker["filter"][:-1]
+      elif character.isprintable():
+        picker["filter"] += character
+      picker["index"] = 0
+    return True
 
-    def picker_key(self, key):
-        character = key if isinstance(key, str) else chr(key) if 0 <= key <= 255 else ""
-        key = ord(key) if isinstance(key, str) else key
-        if self.picker is None or (key == ord("q") and self.picker["step"] != "title"):
-            return False
-        picker = self.picker
-        if key == 27:
-            if picker["step"] == "topic":
-                self.picker = None
-            elif picker["step"] in ("harness", "title"):
-                picker["step"] = "record"
-            else:
-                picker.update(step="topic", index=0)
-            self.message = ""
-        elif picker["step"] == "title":
-            if key in (10, 13, curses.KEY_ENTER):
-                title = picker["title"].strip()
-                if not title:
-                    picker["step"] = "record"
-                else:
-                    try:
-                        record = tracker.create(self.root, title, picker["topic"]["label"])
-                        picker["records"].insert(0, record)
-                        self.pick_record(record)
-                        self.message = ""
-                    except (OSError, ValueError) as exc:
-                        self.message = str(exc)
-            elif key in (curses.KEY_BACKSPACE, 127, 8):
-                picker["title"] = picker["title"][:-1]
-            elif character.isprintable():
-                picker["title"] += character
-        elif picker["step"] == "record" and key == ord("+"):
-            picker.update(step="title", title="")
-            self.message = ""
-        elif picker["step"] == "harness":
-            harness = {ord("c"): "claude", ord("x"): "codex", ord("s"): "spectre"}.get(key)
-            if harness:
-                self.message = ""
-                self.pick_harness(harness)
-        elif key in (ord("j"), curses.KEY_DOWN, ord("k"), curses.KEY_UP):
-            delta = 1 if key in (ord("j"), curses.KEY_DOWN) else -1
-            picker["index"] = min(max(picker["index"] + delta, 0),
-                                  max(len(self.picker_choices()) - 1, 0))
-        elif key in (10, 13, curses.KEY_ENTER):
-            choices = self.picker_choices()
-            if choices:
-                choice = choices[picker["index"]]
-                if picker["step"] == "topic":
-                    try:
-                        records = tracker.candidates(self.root, choice["label"])
-                        picker.update(step="record", topic=choice, records=records, filter="", index=0)
-                        self.message = ""
-                    except (OSError, ValueError) as exc:
-                        self.message = str(exc)
-                else:
-                    self.pick_record(choice)
-        elif picker["step"] == "record":
-            if key in (curses.KEY_BACKSPACE, 127, 8):
-                picker["filter"] = picker["filter"][:-1]
-            elif character.isprintable():
-                picker["filter"] += character
-            picker["index"] = 0
-        return True
+  def toggle_keys(self):
+    """Show or hide the keys panel in place of the rows."""
+    self.keys = not self.keys
 
-    def toggle_keys(self):
-        """Show or hide the keys panel in place of the rows."""
-        self.keys = not self.keys
+  def click(self, y):
+    if y >= 1:
+      self.select(self.top + y - 1)
 
-    def click(self, y):
-        if y >= 1:
-            self.select(self.top + y - 1)
+  def wheel(self, delta):
+    """Scroll the visible rows without moving the selection or the viewer."""
+    self.follow = False
+    self.top += delta
 
-    def wheel(self, delta):
-        """Scroll the visible rows without moving the selection or the viewer."""
-        self.follow = False
-        self.top += delta
+  def draw(self, screen):
+    screen.erase()
+    height, width = screen.getmaxyx()
+    palette = Palette(screen)
+    footer = (
+      self.close_prompt(palette.width)
+      if self.confirm
+      else AGENT_HELP
+      if self.agent_choice
+      else PICKER_HELP[self.picker["step"]]
+      if self.picker
+      else [HELP]
+    )
+    # Reserve the title, message/error lines and every footer line.
+    body = max(height - len(footer) - 3, 0)
+    if self.follow:
+      self.top = max(0, (self.index or 0) - body + 1)
+    self.top = min(max(self.top, 0), max(0, len(self.rows) - body))
+    # Row 0 is the title; record rows start immediately below it.
+    first = 1
 
-    def draw(self, screen):
-        screen.erase()
-        height, width = screen.getmaxyx()
-        palette = Palette(screen)
-        footer = (self.close_prompt(palette.width) if self.confirm else
-                  AGENT_HELP if self.agent_choice else
-                  PICKER_HELP[self.picker["step"]] if self.picker else [HELP])
-        # Reserve the title, message/error lines and every footer line.
-        body = max(height - len(footer) - 3, 0)
-        if self.follow:
-            self.top = max(0, (self.index or 0) - body + 1)
-        self.top = min(max(self.top, 0), max(0, len(self.rows) - body))
-        # Row 0 is the title; record rows start immediately below it.
-        first = 1
+    def put(y, text, attr=0):
+      try:
+        screen.addnstr(y, 0, mapping.text(text), max(width - 1, 1), attr)
+      except curses.error:
+        pass
 
-        def put(y, text, attr=0):
-            try:
-                screen.addnstr(y, 0, mapping.text(text), max(width - 1, 1), attr)
-            except curses.error:
-                pass
-        if not (self.agent_choice or self.picker):
-            put(0, "Galaxy Map: " + ("active" if self.active else "all"), curses.A_BOLD)
-        if self.agent_choice:
-            choice = self.agent_choice
-            put(0, "Spectre: Choose agent", curses.A_BOLD)
-            record = choice["record"]
-            put(1, f"{record['id']} {record['title']}")
-            for i, agent in enumerate(sessions.SPECTRE_AGENTS):
-                put(i + 2, "EDI" if agent == "edi" else agent.title(),
-                    curses.A_REVERSE if i == choice["index"] else 0)
-        elif self.picker:
-            picker = self.picker
-            put(0, f"New: {picker['step']} {picker['filter']}", curses.A_BOLD)
-            if picker["step"] == "title":
-                put(1, "Title: " + picker["title"])
-            elif picker["step"] == "harness":
-                put(1, f"{picker['record']['id']} {picker['record']['title']}")
-            else:
-                choices = self.picker_choices()
-                top = max(0, picker["index"] - body + 1)
-                for y, choice in enumerate(choices[top:top + body], 1):
-                    text = str(choice["path"].relative_to(self.root)) + "/" if picker["step"] == "topic" else (
-                        ("* " if "gmap:show" in choice.get("labels", []) else "  ")
-                        + f"{choice['id']} {choice['title']} [{choice['status']}]")
-                    put(y, text, curses.A_REVERSE if top + y - 1 == picker["index"] else 0)
-                if not choices:
-                    put(1, "No mapped topics" if picker["step"] == "topic" else "No matching records")
-        elif self.keys:
-            for y, line in enumerate(KEYS[:body], first):
-                palette.draw(screen, y, keys_segments(line))
-        drawn = [] if self.keys or self.picker or self.agent_choice else self.rows[self.top:self.top + body]
-        if drawn:
-            id_width = max(cells(mapping.text(short_id(row["record"]["id"], row["folder"]))) for row in drawn)
-            for y, row in enumerate(drawn, first):
-                row_draw(palette, screen, y, row, id_width, width - 1,
-                         self.top + y - first == self.index)
-        if not (self.keys or self.picker or self.agent_choice or self.error) and not any(row["record"] for row in self.rows):
-            empty = "No active work. a shows all" if self.active else tracker.NONE_SELECTED
-            for y, line in enumerate(textwrap.wrap(empty, max(width - 1, 1)), len(drawn) + 1):
-                if y >= height - 2:
-                    break
-                put(y, line)
-        put(height - len(footer) - 2, self.message)
-        if self.error:
-            palette.draw(screen, height - len(footer) - 1,
-                         [(f"Refresh failed: {self.error}; starts disabled", "error")])
-        for y, line in enumerate(footer, height - len(footer)):
-            palette.draw(screen, y, [(line, None)] if self.confirm else footer_segments(line))
-        screen.refresh()
+    if not (self.agent_choice or self.picker):
+      put(0, "Galaxy Map: " + ("active" if self.active else "all"), curses.A_BOLD)
+    if self.agent_choice:
+      choice = self.agent_choice
+      put(0, "Spectre: Choose agent", curses.A_BOLD)
+      record = choice["record"]
+      put(1, f"{record['id']} {record['title']}")
+      for i, agent in enumerate(sessions.SPECTRE_AGENTS):
+        put(
+          i + 2,
+          "EDI" if agent == "edi" else agent.title(),
+          curses.A_REVERSE if i == choice["index"] else 0,
+        )
+    elif self.picker:
+      picker = self.picker
+      put(0, f"New: {picker['step']} {picker['filter']}", curses.A_BOLD)
+      if picker["step"] == "title":
+        put(1, "Title: " + picker["title"])
+      elif picker["step"] == "harness":
+        put(1, f"{picker['record']['id']} {picker['record']['title']}")
+      else:
+        choices = self.picker_choices()
+        top = max(0, picker["index"] - body + 1)
+        for y, choice in enumerate(choices[top : top + body], 1):
+          text = (
+            str(choice["path"].relative_to(self.root)) + "/"
+            if picker["step"] == "topic"
+            else (
+              ("* " if "gmap:show" in choice.get("labels", []) else "  ")
+              + f"{choice['id']} {choice['title']} [{choice['status']}]"
+            )
+          )
+          put(y, text, curses.A_REVERSE if top + y - 1 == picker["index"] else 0)
+        if not choices:
+          put(
+            1,
+            "No mapped topics" if picker["step"] == "topic" else "No matching records",
+          )
+    elif self.keys:
+      for y, line in enumerate(KEYS[:body], first):
+        palette.draw(screen, y, keys_segments(line))
+    drawn = (
+      []
+      if self.keys or self.picker or self.agent_choice
+      else self.rows[self.top : self.top + body]
+    )
+    if drawn:
+      id_width = max(
+        cells(mapping.text(short_id(row["record"]["id"], row["folder"])))
+        for row in drawn
+      )
+      for y, row in enumerate(drawn, first):
+        row_draw(
+          palette,
+          screen,
+          y,
+          row,
+          id_width,
+          width - 1,
+          self.top + y - first == self.index,
+        )
+    if not (self.keys or self.picker or self.agent_choice or self.error) and not any(
+      row["record"] for row in self.rows
+    ):
+      empty = "No active work. a shows all" if self.active else tracker.NONE_SELECTED
+      for y, line in enumerate(textwrap.wrap(empty, max(width - 1, 1)), len(drawn) + 1):
+        if y >= height - 2:
+          break
+        put(y, line)
+    put(height - len(footer) - 2, self.message)
+    if self.error:
+      palette.draw(
+        screen,
+        height - len(footer) - 1,
+        [(f"Refresh failed: {self.error}; starts disabled", "error")],
+      )
+    for y, line in enumerate(footer, height - len(footer)):
+      palette.draw(screen, y, [(line, None)] if self.confirm else footer_segments(line))
+    screen.refresh()
 
-    def close_prompt(self, width):
-        """Two lines: the target, its title ending in … when it would not fit,
-        then the confirm key, so [y] is always visible."""
-        record = self.confirm["record"]
-        head, title = f'Close session for {record["id"]} · "', mapping.text(record["title"])
-        if cells(head + title + '"?') > width:
-            title = clipped(title, max(width - cells(head) - 3, 0)) + "…"
-        return [head + title + '"?', "[y] close / other cancels"]
+  def close_prompt(self, width):
+    """Two lines: the target, its title ending in … when it would not fit,
+    then the confirm key, so [y] is always visible."""
+    record = self.confirm["record"]
+    head, title = f'Close session for {record["id"]} · "', mapping.text(record["title"])
+    if cells(head + title + '"?') > width:
+      title = clipped(title, max(width - cells(head) - 3, 0)) + "…"
+    return [head + title + '"?', "[y] close / other cancels"]
 
-    def run(self, screen):
-        curses.mousemask(curses.ALL_MOUSE_EVENTS)
-        curses.mouseinterval(0)
+  def run(self, screen):
+    curses.mousemask(curses.ALL_MOUSE_EVENTS)
+    curses.mouseinterval(0)
+    try:
+      curses.curs_set(0)
+    except curses.error:
+      pass
+    actions = {
+      ord("j"): lambda: self.move(1),
+      curses.KEY_DOWN: lambda: self.move(1),
+      ord("k"): lambda: self.move(-1),
+      curses.KEY_UP: lambda: self.move(-1),
+      10: self.open,
+      13: self.open,
+      curses.KEY_ENTER: self.open,
+      ord("c"): lambda: self.start("claude"),
+      ord("x"): lambda: self.start("codex"),
+      ord("s"): lambda: self.start("spectre"),
+      ord("r"): self.refresh,
+      ord("n"): self.open_picker,
+      ord("a"): self.toggle_active,
+      ord("h"): self.hide,
+      4: self.ask_close,
+    }
+    while True:
+      self.draw(screen)
+      key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
+      code = ord(key) if isinstance(key, str) else key
+      if self.confirm is not None and code != curses.KEY_RESIZE:
+        # Any key other than y, including q, Esc and mouse, only cancels;
+        # a resize keeps the prompt and falls through to resize handling.
+        if code == ord("y"):
+          self.close()
+        else:
+          self.confirm = None
+        continue
+      if code == curses.KEY_MOUSE:
+        # Read the event before picker_key: wheel-up (0x10000) would feed \x10 as filter text.
         try:
-            curses.curs_set(0)
+          _, _, row_y, _, state = curses.getmouse()
         except curses.error:
-            pass
-        actions = {ord("j"): lambda: self.move(1), curses.KEY_DOWN: lambda: self.move(1),
-                   ord("k"): lambda: self.move(-1), curses.KEY_UP: lambda: self.move(-1),
-                   10: self.open, 13: self.open, curses.KEY_ENTER: self.open,
-                   ord("c"): lambda: self.start("claude"), ord("x"): lambda: self.start("codex"),
-                   ord("s"): lambda: self.start("spectre"), ord("r"): self.refresh,
-                   ord("n"): self.open_picker, ord("a"): self.toggle_active,
-                   ord("h"): self.hide, 4: self.ask_close}
-        while True:
-            self.draw(screen)
-            key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
-            code = ord(key) if isinstance(key, str) else key
-            if self.confirm is not None and code != curses.KEY_RESIZE:
-                # Any key other than y, including q, Esc and mouse, only cancels;
-                # a resize keeps the prompt and falls through to resize handling.
-                if code == ord("y"):
-                    self.close()
-                else:
-                    self.confirm = None
-                continue
-            if code == curses.KEY_MOUSE:
-                # Read the event before picker_key: wheel-up (0x10000) would feed \x10 as filter text.
-                try:
-                    _, _, row_y, _, state = curses.getmouse()
-                except curses.error:
-                    continue
-                if state & (curses.BUTTON4_PRESSED | curses.BUTTON5_PRESSED):
-                    step = curses.KEY_UP if state & curses.BUTTON4_PRESSED else curses.KEY_DOWN
-                    if self.agent_choice is not None:
-                        self.agent_key(step)
-                    elif self.picker is not None:
-                        self.picker_key(step)
-                    elif self.keys:
-                        pass  # The keys panel has no scrollable list.
-                    else:
-                        self.wheel(-1 if step == curses.KEY_UP else 1)
-                elif state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
-                    self.keys = False
-                    self.click(row_y)
-                continue
-            if self.agent_choice is not None and self.agent_key(code):
-                continue
-            if self.picker_key(key):
-                continue
-            key = code
-            if key == ord("q"):
-                try:
-                    if os.environ.get("TMUX_PANE"):
-                        detach_frontend(self.root)
-                except ValueError as exc:
-                    self.message = str(exc)
-                    continue
-                return
-            if key == ord("?"):
-                self.toggle_keys()
-            elif key == 27:
-                self.keys = False
-            elif key in actions:
-                self.message = ""
-                self.keys = False
-                actions[key]()
-            elif key == curses.KEY_RESIZE and os.environ.get("TMUX_PANE"):
-                sessions.tmux("resize-pane", "-t", os.environ["TMUX_PANE"], "-x", str(WIDTH))
+          continue
+        if state & (curses.BUTTON4_PRESSED | curses.BUTTON5_PRESSED):
+          step = curses.KEY_UP if state & curses.BUTTON4_PRESSED else curses.KEY_DOWN
+          if self.agent_choice is not None:
+            self.agent_key(step)
+          elif self.picker is not None:
+            self.picker_key(step)
+          elif self.keys:
+            pass  # The keys panel has no scrollable list.
+          else:
+            self.wheel(-1 if step == curses.KEY_UP else 1)
+        elif state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
+          self.keys = False
+          self.click(row_y)
+        continue
+      if self.agent_choice is not None and self.agent_key(code):
+        continue
+      if self.picker_key(key):
+        continue
+      key = code
+      if key == ord("q"):
+        try:
+          if os.environ.get("TMUX_PANE"):
+            detach_frontend(self.root)
+        except ValueError as exc:
+          self.message = str(exc)
+          continue
+        return
+      if key == ord("?"):
+        self.toggle_keys()
+      elif key == 27:
+        self.keys = False
+      elif key in actions:
+        self.message = ""
+        self.keys = False
+        actions[key]()
+      elif key == curses.KEY_RESIZE and os.environ.get("TMUX_PANE"):
+        sessions.tmux("resize-pane", "-t", os.environ["TMUX_PANE"], "-x", str(WIDTH))
 
 
 def main():
-    root = Path.cwd().resolve()
-    pane = os.environ["TMUX_PANE"]
-    try:
-        with ExitStack() as ownership:  # Held for the frontend lifetime.
-            # Creation holds the parent controller lock. Only its new child
-            # waits for that handoff; ordinary controller calls fail fast.
-            deadline = time.monotonic() + 10
-            while True:
-                try:
-                    ownership.enter_context(sessions.controller(root))
-                    break
-                except ValueError as exc:
-                    if (sys.argv[1:] != ["--startup"] or time.monotonic() >= deadline
-                            or str(exc) != "controller: another start or sidebar owns this root"):
-                        raise
-                    time.sleep(0.02)
-            viewer = sessions.tmux("split-window", "-h", "-d", "-t", pane, "-P", "-F",
-                                   "#{pane_id}", *PLACEHOLDER, "Select work in the sidebar. Ctrl-b ; returns to it.")
-            try:
-                sessions.tmux("resize-pane", "-t", pane, "-x", str(WIDTH))
-                curses.wrapper(Sidebar(root, viewer).run)
-            finally:
-                # Quit closes the frontend only: the viewer client, not work sessions.
-                subprocess.run(sessions.command("kill-pane", "-t", viewer),
-                               capture_output=True, timeout=10)
-    except ValueError as exc:
-        print(mapping.text(f"gmap: {exc}"), file=sys.stderr)
-        return 1
-    return 0
+  root = Path.cwd().resolve()
+  pane = os.environ["TMUX_PANE"]
+  try:
+    with ExitStack() as ownership:  # Held for the frontend lifetime.
+      # Creation holds the parent controller lock. Only its new child
+      # waits for that handoff; ordinary controller calls fail fast.
+      deadline = time.monotonic() + 10
+      while True:
+        try:
+          ownership.enter_context(sessions.controller(root))
+          break
+        except ValueError as exc:
+          if (
+            sys.argv[1:] != ["--startup"]
+            or time.monotonic() >= deadline
+            or str(exc) != "controller: another start or sidebar owns this root"
+          ):
+            raise
+          time.sleep(0.02)
+      viewer = sessions.tmux(
+        "split-window",
+        "-h",
+        "-d",
+        "-t",
+        pane,
+        "-P",
+        "-F",
+        "#{pane_id}",
+        *PLACEHOLDER,
+        "Select work in the sidebar. Ctrl-b ; returns to it.",
+      )
+      try:
+        sessions.tmux("resize-pane", "-t", pane, "-x", str(WIDTH))
+        curses.wrapper(Sidebar(root, viewer).run)
+      finally:
+        # Quit closes the frontend only: the viewer client, not work sessions.
+        subprocess.run(
+          sessions.command("kill-pane", "-t", viewer), capture_output=True, timeout=10
+        )
+  except ValueError as exc:
+    print(mapping.text(f"gmap: {exc}"), file=sys.stderr)
+    return 1
+  return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+  sys.exit(main())
