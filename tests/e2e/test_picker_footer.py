@@ -129,6 +129,7 @@ for line in sys.stdin:
         harness = self.state("New: harness")
         self.assertIn(name, harness)
         self.footer_has(harness, r"c\s*claude", r"x\s*codex", r"s\s*spectre", r"esc\s*back")
+        self.until(lambda: len(self.durable()["records"]) == 1, "created record durable")
         record = self.durable()["records"]
         self.assertEqual(len(record), 1)
         self.assertEqual(record[0], dict(id="new-1", title=name, status="open", assignee="diego",
