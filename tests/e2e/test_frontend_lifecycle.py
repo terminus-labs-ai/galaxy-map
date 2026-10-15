@@ -187,8 +187,11 @@ class FrontendLifecycleJourneys(Fixture):
         self.until(unlocked, "root controller released")
 
     def assert_association(self, row, work):
+        pattern = r"a\s+▶ ○ work-a\s+Current A"
+        self.until(lambda: re.search(pattern, sessions.tmux("capture-pane", "-p", "-t", row[1])),
+                   "sidebar association rows loaded")
         text = sessions.tmux("capture-pane", "-p", "-t", row[1])
-        self.assertRegex(text, r"a\s+▶ ○ work-a\s+Current A")
+        self.assertRegex(text, pattern)
         self.until(lambda: work["name"] in sessions.tmux("list-clients", "-F", "#{session_id}"),
                    "native viewer association restored")
 

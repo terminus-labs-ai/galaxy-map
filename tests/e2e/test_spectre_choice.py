@@ -158,7 +158,7 @@ for line in sys.stdin:
         self.assertEqual(len(entries), 1)
         entry = entries[0]
         self.assertEqual(entry["argv"], [str(self.bin / "sr2-spectre"), "--agent", agent,
-                                         "--interface", "tui", "--session-id", work])
+                                         "--session-id", work])
         self.assertEqual(entry["cwd"], str(self.root / folder))
         self.assertEqual(str(entry["pid"]), session["pid"])
         self.assertEqual(session["harness"], "spectre")
@@ -280,6 +280,7 @@ for line in sys.stdin:
         unrelated = self.until(lambda: clients("=unrelated"), "unrelated client attached")
         pid, fd = self.pty()
         self.state("Galaxy Map")
+        self.until(lambda: "work-a" in self.screen(), "rows loaded")
         pane = self.sidebar_pane()
         window = sessions.tmux("display-message", "-p", "-t", pane, "#{window_id}")
         extra = sessions.tmux("new-window", "-P", "-F", "#{window_id}", "-t",

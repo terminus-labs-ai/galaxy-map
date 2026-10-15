@@ -14,12 +14,18 @@ from tests.fixtures import Fixture
 from gmap import sessions
 
 
-def styled_cells(line):
-    """Decode capture-pane SGR into per-character (foreground, bold, reverse)."""
+def styled_lines(text):
+    """Decode a whole capture-pane -e screen into per-line lists of per-character
+    (foreground, bold, reverse).  tmux emits SGR as differences from the previous
+    cell and carries them across line breaks without a reset, so style state is
+    tracked through the whole screen rather than restarted on each line."""
     fg, bold, reverse = None, False, False
-    cells = []
-    for token in re.split(r"(\x1b\[[0-9;]*m)", line):
-        if token.startswith("\x1b["):
+    lines, cells = [], []
+    for token in re.split(r"(\x1b\[[0-9;]*m|\n)", text):
+        if token == "\n":
+            lines.append(cells)
+            cells = []
+        elif token.startswith("\x1b["):
             codes = [int(n or 0) for n in token[2:-1].split(";")]
             while codes:
                 code = codes.pop(0)
@@ -40,7 +46,7 @@ def styled_cells(line):
                     fg = codes.pop(0)
         else:
             cells.extend((char, fg, bold, reverse) for char in token)
-    return cells
+    return lines + [cells] if cells else lines
 
 
 class WorkListJourneys(Fixture):
@@ -148,7 +154,7 @@ class WorkListJourneys(Fixture):
         return text
 
     def rows(self):
-        return [styled_cells(line) for line in self.screen(True).splitlines()[1:11]]
+        return styled_lines(self.screen(True))[1:11]
 
     def selected_title(self):
         for row in self.rows():
@@ -188,7 +194,7 @@ class WorkListJourneys(Fixture):
         calls = [json.loads(line) for line in (self.root / "reads.log").read_text().splitlines()]
         self.assertTrue(all("--readonly" in call for call in calls))
         self.assertTrue(all(call[call.index("--db") + 1] == str(self.root / ".beads") for call in calls))
-        footer = styled_cells(self.screen(True).splitlines()[-1])
+        footer = styled_lines(self.screen(True))[-1]
         self.assertEqual(footer[0][:3], ("E", 2, False))
         self.assertEqual(footer[6][1:3], (None, False))
 
@@ -221,8 +227,7 @@ class WorkListJourneys(Fixture):
                              ("●", "blocked"), ("‖", "deferred"), ("✓", "closed"),
                              ("▪", "pinned"), ("◇", "hooked"), ("-", "any other status")):
             self.assertIn(glyph + " " + label, plain)
-        for line in self.screen(True).splitlines():
-            cells = styled_cells(line)
+        for cells in styled_lines(self.screen(True)):
             if cells and cells[0][0] in ("a", "h") and len(cells) > 10:
                 self.assertEqual(cells[0][1:3], (2, False))
                 self.assertTrue(all(c[1] is None and not c[2] for c in cells[20:]))

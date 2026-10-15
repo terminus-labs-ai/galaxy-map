@@ -1,4 +1,5 @@
 from tests.unit.test_filter_hide import drive
+from concurrent.futures import Executor, Future
 from contextlib import redirect_stderr, redirect_stdout
 import curses
 import io
@@ -29,6 +30,20 @@ class ChoiceScreen(Screen):
     def get_wch(self):
         key = self.keys.pop(0)
         return key(self) if callable(key) else key
+
+
+class SynchronousRunner(Executor):
+    """Executor that finishes each submitted job before submit returns."""
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def submit(self, fn, /, *args, **kwargs):
+        future = Future()
+        try:
+            future.set_result(fn(*args, **kwargs))
+        except BaseException as exc:
+            future.set_exception(exc)
+        return future
 
 
 class SpectreChoice(Fixture):
@@ -109,7 +124,7 @@ class SpectreChoice(Fixture):
                 output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-",
                                        "-t", session["pane"])
                 self.assertIn(str(self.root / folder), output)
-                self.assertIn(repr(["--agent", agent, "--interface", "tui",
+                self.assertIn(repr(["--agent", agent,
                                     "--session-id", work_id]), output)
         self.assertEqual(len(self.writes()), 1)
         self.assertEqual(self.writes()[0][-3:], ["work-c", "--add-label", "gmap:show"])
@@ -199,7 +214,10 @@ class SpectreChoice(Fixture):
         previous = os.getcwd()
         try:
             os.chdir(self.root)
+            # The scripted keys have no idle ticks, so main()'s background runner is
+            # made synchronous: the startup read has landed before "s" selects a row.
             with patch.dict(os.environ, TMUX_PANE="%sidebar"), \
+                    patch("gmap.sidebar.ThreadPoolExecutor", SynchronousRunner), \
                     patch("gmap.sidebar.subprocess.run", side_effect=process), \
                     patch("gmap.sidebar.curses.wrapper", side_effect=lambda run: run(screen)), \
                     patch("gmap.sidebar.curses.mousemask"), \

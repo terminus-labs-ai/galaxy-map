@@ -1,10 +1,16 @@
 """Explicitly rooted live Beads reads, selections and session creation."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
+import threading
 
 NONE_SELECTED = "No work selected: label records gmap:show; .gmap.yaml manifests group them (README Setup)"
+_reads = set()  # In-flight read children, so stopped_reads can terminate them (FR 24).
+_lock = threading.Lock()
+_stopped = False
 
 
 def invoke(root, *args, readonly=True):
@@ -15,15 +21,64 @@ def invoke(root, *args, readonly=True):
         raise ValueError(f"tracker: requires a direct real directory: {database}")
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("BEADS_", "BD_"))}
+    argv = ["bd", *(["--readonly"] if readonly else []), "--sandbox", "--db",
+            str(database), "--json", *args]
     try:
-        result = subprocess.run(
-            ["bd", *(["--readonly"] if readonly else []), "--sandbox", "--db",
-             str(database), "--json", *args], cwd=root, env=env,
-            capture_output=True, text=True, check=True, timeout=30)
+        if readonly:
+            return json.loads(_read(argv, root, env))
+        result = subprocess.run(argv, cwd=root, env=env,
+                                capture_output=True, text=True, check=True, timeout=30)
         return json.loads(result.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         detail = getattr(exc, "stderr", None) or str(exc)
         raise ValueError(f"tracker: live {'read' if readonly else 'write'} failed: {detail.strip()}") from exc
+
+
+def _read(argv, root, env):
+    """Run one read child that stopped_reads can terminate; same timeout and
+    failure contract as subprocess.run(check=True, timeout=30)."""
+    with _lock:
+        if _stopped:
+            raise OSError("reads stopped")
+        child = subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, process_group=0)
+        _reads.add(child)
+    try:
+        stdout, stderr = child.communicate(timeout=30)
+    except subprocess.TimeoutExpired:
+        _kill(child)
+        child.communicate()
+        raise
+    finally:
+        with _lock:
+            _reads.discard(child)
+    if child.returncode:
+        raise subprocess.CalledProcessError(child.returncode, argv, stdout, stderr)
+    return stdout
+
+
+def _kill(child):
+    try:
+        os.killpg(child.pid, signal.SIGKILL)  # Its own group: bd and any helper it ran.
+    except ProcessLookupError:
+        pass
+
+
+@contextmanager
+def stopped_reads():
+    """FR 24: terminate in-flight bd reads; reads started inside fail at once.
+    Writes are never terminated."""
+    global _stopped
+    with _lock:
+        _stopped = True
+        for child in _reads:
+            _kill(child)
+    try:
+        yield
+    finally:
+        with _lock:
+            _stopped = False
 
 
 def verify(root):
