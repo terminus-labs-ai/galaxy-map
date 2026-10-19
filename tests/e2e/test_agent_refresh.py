@@ -1,4 +1,4 @@
-"""J6: installed gmap reconciles an externally killed session within 30 s.
+"""J6: installed gmap reconciles an externally killed session within the configured cadence.
 
 Follows tests/e2e/test_hide_row.py's accepted pattern: the forkpty child execs
 the INSTALLED gmap, which creates the tmux frontend session and drives the
@@ -7,7 +7,7 @@ helpers are duplicated on purpose (the pattern's live in its test class).
 The unit layer owns U5 (ownership matrix, full-tuple parity, fixed batched
 call count); this file owns the real-entrypoint journey: a session killed
 OUTSIDE gmap flips state and row order on the sidebar with no keypress inside
-the 30 s contract, while unrelated native state and mappings stay untouched.
+the configured contract, while unrelated native state and mappings stay untouched.
 """
 import fcntl
 import json
@@ -22,7 +22,7 @@ import time
 import warnings
 
 from tests.fixtures import Fixture
-from gmap import sessions
+from gmap import sessions, sidebar
 
 
 # Minimal tracker substitute: the shared fixture `bd`'s sort/update
@@ -62,11 +62,12 @@ for line in sys.stdin:
 
 
 class AgentRefreshJourneys(Fixture):
-    # J6 contract 30 s; DEADLINE adds tolerance for one loop iteration plus
-    # render latency. The asserted quantity is the MEASURED observation time,
-    # which must stay inside the contract (34 s bound; 36 s poll ceiling).
-    RECONCILE = 30
-    DEADLINE = 36
+    # J6 contract: the configured cadence; DEADLINE adds tolerance for one
+    # loop iteration plus render latency. The asserted quantity is the
+    # MEASURED observation time, which must stay inside the contract
+    # (cadence + 4 s bound; cadence + 6 s poll ceiling).
+    RECONCILE = sidebar.reconcile_seconds()
+    DEADLINE = RECONCILE + 6
 
     def setUp(self):
         super().setUp()
@@ -270,7 +271,7 @@ class AgentRefreshJourneys(Fixture):
                    timeout=self.DEADLINE)
         elapsed = time.monotonic() - observed
         self.assertLess(elapsed, self.RECONCILE + 4,
-                        f"reconciliation took {elapsed:.1f}s, outside the 30 s contract")
+                        f"reconciliation took {elapsed:.1f}s, outside the configured contract")
         print(f"[j6] reconciliation observed {elapsed:.1f}s after external kill",
               flush=True)
         # State AND sort on the reconciled frame (same capture the timing

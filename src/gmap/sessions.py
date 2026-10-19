@@ -63,13 +63,17 @@ def scope_unit(name):
   return re.sub(r"[^A-Za-z0-9:_.-]", "_", name) + ".scope"
 
 
-def scope_limits():
-  """Return (memory_max, memory_swap_max) from the config file, read fresh."""
-  path = (
+def config_path():
+  return (
     Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
     / "gmap"
     / "config.toml"
   )
+
+
+def scope_limits():
+  """Return (memory_max, memory_swap_max) from the config file, read fresh."""
+  path = config_path()
   try:
     config = tomllib.loads(path.read_text())
   except OSError:

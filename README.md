@@ -115,7 +115,8 @@ and icon legend.
 | q | Detach this frontend client and quit its sidebar |
 
 Press r to refresh the tracker and re-read session state. Session state is also
-reconciled in batched tmux reads every 30 seconds, and after a launch; these
+reconciled in batched tmux reads every `reconcile_seconds` (default 5; set it
+under `[sidebar]` in `~/.config/gmap/config.toml`), and after a launch; these
 reads run no tracker command and never wait behind a running Refresh. A
 failed reconciliation keeps the previous rows and shows the error, as a failed
 Refresh does. While the topic picker, agent chooser, keys panel or close prompt

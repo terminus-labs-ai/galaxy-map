@@ -202,7 +202,7 @@ class ReconcileReadKinds(TestCase):
         return {row["record"]["id"]: row["state"] for row in bar.rows}
 
     def due(self):
-        self.clock.advance(sidebar.RECONCILE_SECONDS + 1)
+        self.clock.advance(sidebar.reconcile_seconds() + 1)
 
     # -- B12: reconciliation and post-launch read tmux state only ----------
     def test_due_reconciliation_reads_only_tmux_state(self):
@@ -314,3 +314,28 @@ class ReconcileReadKinds(TestCase):
                       "the due reconciliation reads on the loop: the next frame shows the new state")
         self.assertTrue(all(tick == sidebar.RECONCILE_TICK_MS for tick in screen.ticks), screen.ticks)
         self.assertFalse(any(ch in SPINNER for frame in screen.frames for ch in line(frame, 0)))
+
+
+class ReconcileCadence(TestCase):
+    """FR 13: the reconciliation cadence is user-configured."""
+
+    def cadence(self, text=None):
+        with tempfile.TemporaryDirectory() as home:
+            if text is not None:
+                (Path(home) / "gmap").mkdir()
+                (Path(home) / "gmap" / "config.toml").write_text(text)
+            with patch.dict(os.environ, {"XDG_CONFIG_HOME": home}):
+                return sidebar.reconcile_seconds()
+
+    def test_missing_config_uses_the_default(self):
+        self.assertEqual(self.cadence(), sidebar.RECONCILE_SECONDS)
+        self.assertEqual(self.cadence("[scope]\nmemory_max = \"4G\"\n"), sidebar.RECONCILE_SECONDS)
+
+    def test_configured_value_is_used(self):
+        self.assertEqual(self.cadence("[sidebar]\nreconcile_seconds = 12\n"), 12)
+
+    def test_invalid_value_is_rejected(self):
+        for text in ("[sidebar]\nreconcile_seconds = 0\n", "[sidebar]\nreconcile_seconds = \"5\"\n",
+                     "[sidebar]\nreconcile_seconds = true\n", "[sidebar\n"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.cadence(text)

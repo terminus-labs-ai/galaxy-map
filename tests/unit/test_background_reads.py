@@ -300,7 +300,7 @@ class BackgroundReads(TestCase):
         one = self.tmux_read.call_count - before
         self.assertGreaterEqual(one, 1, "r reads tmux state")
         before = self.tmux_read.call_count
-        self.drive(bar, "r", lambda: clock.advance(sidebar.RECONCILE_SECONDS + 1), DRAIN)
+        self.drive(bar, "r", lambda: clock.advance(bar.reconcile_seconds + 1), DRAIN)
         self.assertIn(self.tmux_read.call_count - before, {one + 1, 2 * one},
                       "the due reconciliation becomes exactly one follow-up read")
         submitted = self.runner.submitted

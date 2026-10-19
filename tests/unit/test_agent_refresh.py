@@ -5,7 +5,7 @@ sidebar's agent track uses instead of one `sessions.status` call per row.  The
 tmux server, the rooted tracker (`bd`) and the native harness are real (a
 private socket plus the fixture substitutes from tests/fixtures.py); only the
 clock (fake monotonic) and the curses terminal (cell-grid screen) are
-substituted, so the ownership matrix, the bounded call count and the 30 s
+substituted, so the ownership matrix, the bounded call count and the configured
 reconciliation schedule are proven against real tmux behaviour.
 """
 import contextlib
@@ -198,7 +198,7 @@ class AgentRefresh(Fixture):
         self.assertLessEqual(large - 7, small - 2,
                              "batched tmux call count must not grow with row count")
 
-    # -- U6: 30 s reconciliation, manual r and after-launch ------------------
+    # -- U6: configured reconciliation, manual r and after-launch -----------
     def test_reconciliation_reflects_an_external_kill_within_30s(self):
         session = self.alive("work-a")
         bar = sidebar.Sidebar(self.root, self.viewer)
@@ -206,14 +206,14 @@ class AgentRefresh(Fixture):
         sessions.tmux("send-keys", "-t", session["pane"], "quit", "Enter")
         self.wait_exited("work-a")
         with self.clock() as now:
-            now.advance(29)
+            now.advance(bar.reconcile_seconds - 1)
             drive(bar, ("z",))
             self.assertNotEqual(self.state_of(bar, "work-a"), "Exited",
-                                "no reconciliation before the 30 s boundary")
+                                "no reconciliation before the configured boundary")
             now.advance(2)
             drive(bar, ("z",))
             self.assertEqual(self.state_of(bar, "work-a"), "Exited",
-                             "30 s reconciliation reflects a session killed outside gmap")
+                             "reconciliation reflects a session killed outside gmap")
 
     def test_manual_r_rereads_session_state(self):
         session = self.alive("work-a")
@@ -403,14 +403,14 @@ class AgentRefresh(Fixture):
         self.kill("work-a")
         with self.clock() as now:
             drive(bar, open_keys)
-            now.advance(5)
-            # The 30 s schedule is anchored at construction, so no automatic
-            # read is due yet.
+            now.advance(bar.reconcile_seconds - 1)
+            # The configured schedule is anchored at construction, so no
+            # automatic read is due yet.
             with patch("gmap.sessions.status_all", side_effect=OSError("tmux down")) as read:
                 drive(bar, ("z",))
                 self.assertEqual(read.call_count, 0,
-                                 "no automatic read is due before the 30 s boundary")
-            now.advance(40)
+                                 "no automatic read is due before the configured boundary")
+            now.advance(2)
             with patch("gmap.sessions.status_all", side_effect=OSError("tmux down")) as read:
                 drive(bar, ("z",))
                 self.assertEqual(read.call_count, 1,

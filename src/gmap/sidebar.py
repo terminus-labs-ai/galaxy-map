@@ -9,6 +9,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import tomllib
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -19,7 +20,7 @@ from gmap import mapping, sessions, tracker
 
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
-RECONCILE_SECONDS = 5  # FR 13: the agent track re-reads every 5 s.
+RECONCILE_SECONDS = 5  # FR 13 default; config [sidebar] reconcile_seconds.
 RECONCILE_TICK_MS = 1000  # Bounded key-read timeout so an idle loop still ticks.
 BUSY_TICK_MS = 100  # FR 23: key-read timeout while background work is pending.
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -85,6 +86,21 @@ PLACEHOLDER = [
 _status = sessions.status  # Anchor: if gmap.sessions.status is substituted (the
 # frozen per-row seam), the agent track follows the substitute row by row
 # instead of the batched read.
+
+
+def reconcile_seconds():
+  """FR 13: the user-configured reconciliation cadence, read fresh."""
+  path = sessions.config_path()
+  try:
+    config = tomllib.loads(path.read_text())
+  except OSError:
+    return RECONCILE_SECONDS
+  except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+    raise ValueError(f"sidebar config: cannot parse {path}") from exc
+  value = config.get("sidebar", {}).get("reconcile_seconds", RECONCILE_SECONDS)
+  if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+    raise ValueError(f"sidebar config: invalid reconcile_seconds in {path}")
+  return value
 
 
 def frontend_name(root):
@@ -472,7 +488,8 @@ class Sidebar:
     self.picker = None
     self.agent_choice = None
     self.confirm = None
-    self._reconcile = time.monotonic() + RECONCILE_SECONDS
+    self.reconcile_seconds = reconcile_seconds()
+    self._reconcile = time.monotonic() + self.reconcile_seconds
     self._held_rows = (
       None  # None = no held read; dict = held states; False = held read failed
     )
@@ -609,7 +626,7 @@ class Sidebar:
 
   def reconcile_sessions(self, selected, apply=True):
     """FR 13/FR 15: one batched tmux read over the full selected dataset,
-    applied on r, after a launch and every 30 s reconciliation.  A failed
+    applied on r, after a launch and on each reconciliation.  A failed
     read never leaves rows half-updated: the previous rows survive and the
     error is reported, as a failed Refresh does (apply=False is the read
     only: it still reports and touches nothing — the holding path).
@@ -682,7 +699,7 @@ class Sidebar:
     return {item[0]["record"]["id"]: item[1:] for item in read}
 
   def reconcile_due(self):
-    """FR 13/FR 15: every 30 s the batched agent-track read runs, even
+    """FR 13/FR 15: on the configured cadence the batched agent-track read runs, even
     while the picker, agent chooser, keys panel or close prompt is open;
     its results are then HELD — the rows carry the new states but the
     display (filtering and sort) is not refreshed — and are applied exactly
@@ -701,7 +718,7 @@ class Sidebar:
     if getattr(self, "runner", None) is not None:
       # Background reads are held behind a modal by collect().
       if time.monotonic() >= deadline:
-        self._reconcile = time.monotonic() + RECONCILE_SECONDS
+        self._reconcile = time.monotonic() + self.reconcile_seconds
         self.request_states()  # B12: tmux state only, no bd process.
       return
     held = getattr(self, "_held_rows", None)
@@ -709,14 +726,14 @@ class Sidebar:
       if time.monotonic() >= deadline:
         # The read genuinely runs on schedule behind the modal; only
         # its application is held until the modal closes.
-        self._reconcile = time.monotonic() + RECONCILE_SECONDS
+        self._reconcile = time.monotonic() + self.reconcile_seconds
         # apply=False: the read runs but does NOT update the rows.
         # The states are stored in _held_rows for application on close.
         self._held_rows = self.reconcile_sessions(None, apply=False)
       return
     if held is not None:
       self._held_rows = None
-      self._reconcile = time.monotonic() + RECONCILE_SECONDS
+      self._reconcile = time.monotonic() + self.reconcile_seconds
       if held:
         # The held read succeeded while the modal was open.  Apply the
         # stored states to the rows (no second tmux read), then refresh
@@ -733,7 +750,7 @@ class Sidebar:
       # its reported error; closing the modal applies nothing and does
       # not clear the error.
     elif time.monotonic() >= self._reconcile:
-      self._reconcile = time.monotonic() + RECONCILE_SECONDS
+      self._reconcile = time.monotonic() + self.reconcile_seconds
       self.reconcile_sessions(self.selected())
 
   def filter_rows(self, selected):
