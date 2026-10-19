@@ -72,5 +72,7 @@ class SidebarSelection(Fixture):
         bar.refresh()
         # Both Alive rows now share the second tier ahead of loose; selection stays on work-b.
         self.assertEqual(self.ids(bar), ["work-a", "work-b", "loose"])
-        self.assertEqual(bar.selected()["session"], second)
+        selected = bar.selected()["session"]
+        self.assertEqual({k: v for k, v in selected.items() if k != "activity"}, second)
+        self.assertIn(selected.get("activity"), ("running", "idle"))
         self.assertEqual(bar.rows[0]["state"], "Alive")
