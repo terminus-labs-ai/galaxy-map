@@ -456,9 +456,13 @@ class Sidebar:
   def __init__(self, root, viewer, runner=None):
     """runner: an Executor for background reads (FR 16); None reads synchronously."""
     self.root, self.viewer, self.runner = root, viewer, runner
-    self._read = None  # The in-flight background read (a Future).
-    self._again = False  # One follow-up read was requested meanwhile (FR 17).
-    self._done = None  # A completed read not yet applied (held behind a modal).
+    self._read = None  # The in-flight tracker+discovery read (a Future).
+    self._again = False  # One follow-up tracker read was requested (FR 17).
+    self._tmux = None  # The in-flight tmux-state read (a Future).
+    self._tmux_again = False  # One follow-up tmux-state read was requested.
+    self._tmux_next = None  # Fresh tracker rows the follow-up must read.
+    self._done = []  # Completed reads not yet applied (held behind a modal).
+    self._synced = 0  # Synchronous refreshes; older background rows are stale.
     self.rows, self.index, self.shown, self.top = [], None, None, 0
     self.follow = True
     self.active = True
@@ -490,50 +494,98 @@ class Sidebar:
     selected = self.selected()
     self.error, self.message = "", "; ".join(warnings)
     self.all_rows = work_rows(self.root, records, folders)
+    self._synced = getattr(self, "_synced", 0) + 1
     self.reconcile_sessions(selected)
 
   def request_read(self):
-    """FR 17: at most one background read at a time; a request while one
-    runs schedules exactly one follow-up."""
+    """FR 17: the tracker+discovery read (startup, r, post-write); at most
+    one at a time, and a request while one runs schedules exactly one
+    follow-up.  Its rows then get their own tmux-state read (collect)."""
     if self._read is None:
-      self._read = self.runner.submit(self.fetch)
+      self._read = self.runner.submit(self.fetch, self._synced)
     else:
       self._again = True
 
-  def fetch(self):
-    """Background read: tracker, manifests, then one batched tmux read."""
+  def request_states(self, fresh=None):
+    """FR 13/17: the tmux-state read, its own kind, so reconciliation and
+    the post-launch read start no bd process and never wait behind a
+    tracker read.  fresh is a tracker read's (rows, warnings, synced); None
+    reads the rows held now.  One at a time with exactly one follow-up,
+    which keeps queued fresh rows over a plain re-read."""
+    if self._tmux is None:
+      read = fresh or (list(self.all_rows), None, None)  # Snapshot on the loop.
+      self._tmux = self.runner.submit(self.fetch_states, *read)
+      return
+    self._tmux_again = True
+    if fresh is not None:
+      self._tmux_next = fresh
+
+  def fetch(self, synced):
+    """Background read: tracker and manifests (no tmux read)."""
     records = tracker.selected(self.root)
     folders, warnings = mapping.discover(self.root)
-    rows = work_rows(self.root, records, folders)
-    for row, session, state, reason in self._reconcile_rows(rows):
-      row["session"], row["state"] = session, state
-      if reason:
-        row["reason"] = reason
-    return rows, warnings
+    return work_rows(self.root, records, folders), warnings, synced
+
+  def fetch_states(self, rows, warnings, synced):
+    """Background read: one batched tmux read; the states apply on the loop."""
+    states = [(item[0]["record"]["id"],) + item[1:] for item in self._reconcile_rows(rows)]
+    return rows, warnings, synced, states
 
   def collect(self):
-    """FR 16/15: take a finished read without waiting, start any follow-up,
-    and apply the latest result unless a modal is open (then it is held)."""
+    """FR 16/15: take finished reads without waiting and start follow-ups (a
+    tracker read's rows get their own tmux-state read), then apply completed
+    reads in order unless a modal is open (then they are held)."""
+    job = getattr(self, "_tmux", None)
+    if job is not None and job.done():
+      self._tmux = None
+      self._done.append(job)
+      if self._tmux_again:
+        fresh, self._tmux_again, self._tmux_next = self._tmux_next, False, None
+        self.request_states(fresh)
     job = getattr(self, "_read", None)
     if job is not None and job.done():
-      self._read, self._done = None, job
+      self._read = None
       if self._again:
         self._again = False
         self.request_read()
-    if getattr(self, "_done", None) is None or self.modal():
+      if job.exception() is None:
+        self.request_states(job.result())
+      else:
+        self._done.append(job)  # The failure is reported when applied.
+    if not getattr(self, "_done", None) or self.modal():
       return
-    job, self._done = self._done, None
+    done, self._done = self._done, []
+    for job in done:
+      self.apply_read(job)
+
+  def apply_read(self, job):
+    """FR 15: apply one completed read.  Fresh tracker rows replace the held
+    rows and clear the error; a plain tmux re-read, or tracker rows read
+    before a later synchronous refresh, updates states in place.  A failed
+    read keeps the last rows and reports the error."""
     try:
-      rows, warnings = job.result()
+      rows, warnings, synced, states = job.result()
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return
     selected = self.selected()
-    self.error = ""
-    if warnings:
-      self.message = "; ".join(warnings)
-    self.all_rows = rows
+    if warnings is not None and synced == self._synced:
+      self.error = ""
+      if warnings:
+        self.message = "; ".join(warnings)
+      self.all_rows = rows
+    held = {row["record"]["id"]: row for row in self.all_rows}
+    for work_id, session, state, reason in states:
+      row = held.get(work_id)
+      if row is not None:
+        row["session"], row["state"] = session, state
+        if reason:
+          row["reason"] = reason
     self.filter_rows(selected)
+
+  def reading(self):
+    """A background read of either kind is in flight (FR 23)."""
+    return any(getattr(self, name, None) is not None for name in ("_read", "_tmux"))
 
   def modal(self):
     """The picker, agent chooser, keys panel or close prompt is open (getattr
@@ -650,7 +702,7 @@ class Sidebar:
       # Background reads are held behind a modal by collect().
       if time.monotonic() >= deadline:
         self._reconcile = time.monotonic() + RECONCILE_SECONDS
-        self.request_read()
+        self.request_states()  # B12: tmux state only, no bd process.
       return
     held = getattr(self, "_held_rows", None)
     if modal:
@@ -768,7 +820,7 @@ class Sidebar:
       row["state"] = row["session"]["state"]
       self.filter_rows(row)
       if self.runner is not None:
-        self.request_read()  # FR 13/17: post-launch read.
+        self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
     except ValueError as exc:
       self.message = str(exc)
 
@@ -1083,7 +1135,7 @@ class Sidebar:
         if y >= height - 2:
           break
         put(y, line)
-    if self._read is not None:  # FR 23: busy spinner at the header's right end.
+    if self.reading():  # FR 23: busy spinner at the header's right end.
       try:
         screen.addnstr(
           0, palette.width - 1, SPINNER[int(time.monotonic() * 10) % len(SPINNER)], 1
@@ -1143,7 +1195,7 @@ class Sidebar:
       tick = getattr(screen, "timeout", None)
       if tick is not None:
         tick(
-          RECONCILE_TICK_MS if getattr(self, "_read", None) is None else BUSY_TICK_MS
+          BUSY_TICK_MS if self.reading() else RECONCILE_TICK_MS
         )
       try:
         key = screen.get_wch() if hasattr(screen, "get_wch") else screen.getch()
@@ -1193,8 +1245,9 @@ class Sidebar:
         except ValueError as exc:
           self.message = str(exc)
           continue
-        if getattr(self, "_read", None) is not None:
-          self._read.cancel()  # Quit never waits on a read (FR 24).
+        for job in (getattr(self, "_read", None), getattr(self, "_tmux", None)):
+          if job is not None:
+            job.cancel()  # Quit never waits on a read (FR 24).
         return
       if key == ord("?"):
         self.toggle_keys()
