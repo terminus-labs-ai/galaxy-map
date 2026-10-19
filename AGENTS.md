@@ -8,9 +8,10 @@ by the repository setup.
 ## Commands
 
 Install: python3 -m venv .venv && .venv/bin/python -m pip install -e .
-Full suite: .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
-Unit layer (once authored): .venv/bin/python -m unittest discover -s tests/unit -p 'test_*.py' -v
-E2E layer (once authored): .venv/bin/python -m unittest discover -s tests/e2e -p 'test_*.py' -v
+Full suite: PYTHONPATH="$PWD/src" .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
+Unit layer (once authored): PYTHONPATH="$PWD/src" .venv/bin/python -m unittest discover -s tests/unit -p 'test_*.py' -v
+E2E layer (once authored): PYTHONPATH="$PWD/src" .venv/bin/python -m unittest discover -s tests/e2e -p 'test_*.py' -v
+Run these from the checkout under test. PYTHONPATH makes a build worktree import its own src, not the main checkout that the shared editable install points at.
 Do not treat zero discovered tests as a passing feature validation layer.
 
 ## Mandates
