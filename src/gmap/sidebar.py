@@ -552,6 +552,7 @@ class Sidebar:
     """FR 16/15: take finished reads without waiting and start follow-ups (a
     tracker read's rows get their own tmux-state read), then apply completed
     reads in order unless a modal is open (then they are held)."""
+    self.collect_candidates()
     job = getattr(self, "_tmux", None)
     if job is not None and job.done():
       self._tmux = None
@@ -574,6 +575,26 @@ class Sidebar:
     done, self._done = self._done, []
     for job in done:
       self.apply_read(job)
+
+  def collect_candidates(self):
+    """FR 18: apply the picker's finished candidate read.  Only the read of
+    the topic whose record step is showing is tracked; an abandoned read is
+    dropped on Esc, so its result is never shown.  A failed read returns to
+    the topic list with its error, as the synchronous read does."""
+    picker = getattr(self, "picker", None)
+    job = picker.get("loading") if picker else None
+    if job is None or not job.done():
+      return
+    picker["loading"] = None
+    exc = job.exception()
+    if exc is None:
+      picker["records"] = job.result()
+    elif isinstance(exc, (OSError, ValueError)):
+      if picker["step"] == "record":
+        picker.update(step="topic", index=picker["topics"].index(picker["topic"]))
+      self.message = str(exc)
+    else:
+      raise exc
 
   def apply_read(self, job):
     """FR 15: apply one completed read.  Fresh tracker rows replace the held
@@ -601,8 +622,12 @@ class Sidebar:
     self.filter_rows(selected)
 
   def reading(self):
-    """A background read of either kind is in flight (FR 23)."""
-    return any(getattr(self, name, None) is not None for name in ("_read", "_tmux"))
+    """A background read of either kind, or the picker's candidate read, is
+    in flight (FR 23)."""
+    picker = getattr(self, "picker", None)
+    return any(
+      getattr(self, name, None) is not None for name in ("_read", "_tmux")
+    ) or bool(picker and picker.get("loading") is not None)
 
   def modal(self):
     """The picker, agent chooser, keys panel or close prompt is open (getattr
@@ -988,7 +1013,9 @@ class Sidebar:
       elif picker["step"] in ("harness", "title"):
         picker["step"] = "record"
       else:
-        picker.update(step="topic", index=0)
+        if picker.get("loading") is not None:
+          picker["loading"].cancel()  # FR 18: Esc while loading abandons the read.
+        picker.update(step="topic", index=0, loading=None)
       self.message = ""
     elif picker["step"] == "title":
       if key in (10, 13, curses.KEY_ENTER):
@@ -1024,7 +1051,14 @@ class Sidebar:
       choices = self.picker_choices()
       if choices:
         choice = choices[picker["index"]]
-        if picker["step"] == "topic":
+        if picker["step"] == "topic" and getattr(self, "runner", None) is not None:
+          # FR 18: the record step shows loading… until the read completes.
+          job = self.runner.submit(tracker.candidates, self.root, choice["label"])
+          picker.update(
+            step="record", topic=choice, records=[], filter="", index=0, loading=job
+          )
+          self.message = ""
+        elif picker["step"] == "topic":
           try:
             records = tracker.candidates(self.root, choice["label"])
             picker.update(
@@ -1103,6 +1137,8 @@ class Sidebar:
         put(1, "Title: " + picker["title"])
       elif picker["step"] == "harness":
         put(1, f"{picker['record']['id']} {picker['record']['title']}")
+      elif picker.get("loading") is not None:
+        put(1, "loading…")
       else:
         choices = self.picker_choices()
         top = max(0, picker["index"] - body + 1)

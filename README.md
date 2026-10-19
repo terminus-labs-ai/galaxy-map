@@ -139,7 +139,10 @@ Closing never changes the tracker record.
 
 Press n to list mapped topics by path. Enter opens the topic's open, in_progress,
 blocked and deferred records, newest updated first; * marks selected records.
-Each picker step shows its own shortcuts in the footer, including + Create
+The picker opens at once: the record step shows `loading…` while the topic's
+records are read in the background, then the records. A failed read returns to
+the topic list and shows its error. Esc while loading returns to the topic
+list, and the abandoned topic's records are never shown. Each picker step shows its own shortcuts in the footer, including + Create
 when the record list is empty. Type an ID or title substring to filter,
 Backspace to edit, j/k or arrows to move, and Enter to choose. In the record
 filter, j/k, arrows, + and q are reserved for their actions; c/x/s/n/r/? remain
