@@ -479,6 +479,12 @@ class Sidebar:
     self._tmux_next = None  # Fresh tracker rows the follow-up must read.
     self._done = []  # Completed reads not yet applied (held behind a modal).
     self._synced = 0  # Synchronous refreshes; older background rows are stale.
+    self._writes = []  # Queued tracker writes, oldest first; only the head runs.
+    self._epoch = 0  # Settled writes; a read requested before the latest is stale.
+    self._hidden = {}  # Hidden row IDs -> whether their hide write completed.
+    self._failed = ""  # A write failure held while a modal is open (FR 22).
+    self.failure = ""  # The write failure shown in red on the message line.
+    self.saving = False  # q waits here for queued writes (FR 24).
     self.rows, self.index, self.shown, self.top = [], None, None, 0
     self.follow = True
     self.active = True
@@ -510,7 +516,7 @@ class Sidebar:
       return
     selected = self.selected()
     self.error, self.message = "", "; ".join(warnings)
-    self.all_rows = work_rows(self.root, records, folders)
+    self.all_rows = self.unhidden(work_rows(self.root, records, folders))
     self._synced = getattr(self, "_synced", 0) + 1
     self.reconcile_sessions(selected)
 
@@ -519,7 +525,7 @@ class Sidebar:
     one at a time, and a request while one runs schedules exactly one
     follow-up.  Its rows then get their own tmux-state read (collect)."""
     if self._read is None:
-      self._read = self.runner.submit(self.fetch, self._synced)
+      self._read = self.runner.submit(self.fetch, (self._synced, self._epoch))
     else:
       self._again = True
 
@@ -553,6 +559,10 @@ class Sidebar:
     tracker read's rows get their own tmux-state read), then apply completed
     reads in order unless a modal is open (then they are held)."""
     self.collect_candidates()
+    self.collect_writes()
+    if getattr(self, "_failed", "") and not self.modal():
+      self.message = self.failure = self._failed  # FR 22: shown once no modal is open.
+      self._failed = ""
     job = getattr(self, "_tmux", None)
     if job is not None and job.done():
       self._tmux = None
@@ -596,6 +606,56 @@ class Sidebar:
     else:
       raise exc
 
+  def queue_write(self, settle, fn, *args):
+    """FR 21: queue a tracker write behind earlier ones.  Writes run one at
+    a time in issue order and are never cancelled; settle(exc) runs on the
+    loop when the write completes (exc is None on success)."""
+    self._writes.append(dict(job=None, work=(fn, args), settle=settle))
+    if len(self._writes) == 1:
+      self.start_write()
+
+  def start_write(self):
+    if self._writes:
+      fn, args = self._writes[0]["work"]
+      self._writes[0]["job"] = self.runner.submit(fn, *args)
+
+  def collect_writes(self):
+    """FR 21/22: settle the finished head write, then start the next one; a
+    failure undoes only its own change and later writes still run."""
+    writes = getattr(self, "_writes", None)
+    if not writes or not writes[0]["job"].done():
+      return
+    write = writes.pop(0)
+    self._epoch += 1  # Reads requested before now are stale.
+    exc = write["job"].exception()
+    if exc is not None and not isinstance(exc, (OSError, ValueError)):
+      raise exc
+    write["settle"](exc)
+    self.start_write()
+
+  def settle_hide(self, row, exc):
+    """FR 19/22: a done hide stays hidden until a later read applies; a
+    failed one returns its row without moving the selection, in red."""
+    work_id = row["record"]["id"]
+    if exc is None:
+      self._hidden[work_id] = True
+      if not self.saving:
+        self.request_read()  # FR 10/17: the post-write refresh.
+      return
+    del self._hidden[work_id]
+    self.all_rows.append(row)
+    self.filter_rows(self.selected())
+    self._failed = str(exc)
+
+  def unhidden(self, rows):
+    """FR 21: drop hidden rows from fresh tracker rows.  Hides whose write
+    completed before this read was requested are in the read: release them."""
+    hidden = getattr(self, "_hidden", {})
+    rows = [row for row in rows if row["record"]["id"] not in hidden]
+    for work_id in [key for key, done in hidden.items() if done]:
+      del hidden[work_id]
+    return rows
+
   def apply_read(self, job):
     """FR 15: apply one completed read.  Fresh tracker rows replace the held
     rows and clear the error; a plain tmux re-read, or tracker rows read
@@ -606,12 +666,17 @@ class Sidebar:
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return
+    if warnings is not None and synced[1] != self._epoch:
+      # FR 21: requested before the latest write completed; discard it.
+      if self._read is None:
+        self.request_read()
+      return
     selected = self.selected()
-    if warnings is not None and synced == self._synced:
+    if warnings is not None and synced[0] == self._synced:
       self.error = ""
       if warnings:
         self.message = "; ".join(warnings)
-      self.all_rows = rows
+      self.all_rows = self.unhidden(rows)
     held = {row["record"]["id"]: row for row in self.all_rows}
     for work_id, session, state, reason in states:
       row = held.get(work_id)
@@ -622,10 +687,10 @@ class Sidebar:
     self.filter_rows(selected)
 
   def reading(self):
-    """A background read of either kind, or the picker's candidate read, is
-    in flight (FR 23)."""
+    """A background read of either kind, a queued write, or the picker's
+    candidate read is in flight (FR 23)."""
     picker = getattr(self, "picker", None)
-    return any(
+    return bool(getattr(self, "_writes", None)) or any(
       getattr(self, name, None) is not None for name in ("_read", "_tmux")
     ) or bool(picker and picker.get("loading") is not None)
 
@@ -676,9 +741,9 @@ class Sidebar:
       if sessions.status is not _status or not apply:
         rows = list(self.all_rows)
       else:
-        rows = work_rows(
+        rows = self.unhidden(work_rows(
           self.root, tracker.selected(self.root), mapping.discover(self.root)[0]
-        )
+        ))
       read = self._reconcile_rows(rows)
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
@@ -872,6 +937,16 @@ class Sidebar:
       return
     if row["state"] == "Alive":
       self.message = "Cannot hide Alive work; wait for it to exit"
+      return
+    if getattr(self, "runner", None) is not None:
+      # FR 19: the row leaves the next frame; the write is queued.
+      work_id = row["record"]["id"]
+      self._hidden[work_id] = False
+      self.all_rows.remove(row)
+      self.filter_rows(None)
+      self.queue_write(
+        lambda exc: self.settle_hide(row, exc), tracker.hide, self.root, work_id
+      )
       return
     try:
       tracker.hide(self.root, row["record"]["id"])
@@ -1095,7 +1170,9 @@ class Sidebar:
     height, width = screen.getmaxyx()
     palette = Palette(screen)
     footer = (
-      self.close_prompt(palette.width)
+      ["saving…"]  # FR 24: q waits for queued writes.
+      if getattr(self, "saving", False)
+      else self.close_prompt(palette.width)
       if self.confirm
       else AGENT_HELP
       if self.agent_choice
@@ -1195,7 +1272,10 @@ class Sidebar:
         )
       except curses.error:
         pass
-    put(height - len(footer) - 2, self.message)
+    if self.message and self.message == getattr(self, "failure", ""):
+      palette.draw(screen, height - len(footer) - 2, [(self.message, "error")])
+    else:
+      put(height - len(footer) - 2, self.message)
     if self.error:
       palette.draw(
         screen,
@@ -1205,6 +1285,20 @@ class Sidebar:
     for y, line in enumerate(footer, height - len(footer)):
       palette.draw(screen, y, [(line, None)] if self.confirm else footer_segments(line))
     screen.refresh()
+
+  def quit(self):
+    """Detach the frontend and abandon reads; False keeps the sidebar open."""
+    self.saving = False
+    try:
+      if os.environ.get("TMUX_PANE"):
+        detach_frontend(self.root)
+    except ValueError as exc:
+      self.message = str(exc)
+      return False
+    for job in (getattr(self, "_read", None), getattr(self, "_tmux", None)):
+      if job is not None:
+        job.cancel()  # Quit never waits on a read (FR 24).
+    return True
 
   def close_prompt(self, width):
     """Two lines: the target, its title ending in … when it would not fit,
@@ -1241,6 +1335,8 @@ class Sidebar:
     }
     while True:
       self.collect()
+      if getattr(self, "saving", False) and not self._writes and self.quit():
+        return
       self.reconcile_due()
       # FR 15: every loop iteration draws the full frame; the terminal's
       # own cell diffing keeps unchanged content visually stable.
@@ -1255,8 +1351,8 @@ class Sidebar:
       except curses.error:
         continue
       code = ord(key) if isinstance(key, str) else key
-      if code == curses.ERR:
-        # Timeout tick: not a key; re-run the loop (reconcile + draw).
+      if code == curses.ERR or getattr(self, "saving", False):
+        # Timeout tick, or keys ignored while saving (FR 24): re-run the loop.
         continue
       if self.confirm is not None and code != curses.KEY_RESIZE:
         # Any key other than y, including q, Esc and mouse, only cancels;
@@ -1292,16 +1388,11 @@ class Sidebar:
         continue
       key = code
       if key == ord("q"):
-        try:
-          if os.environ.get("TMUX_PANE"):
-            detach_frontend(self.root)
-        except ValueError as exc:
-          self.message = str(exc)
-          continue
-        for job in (getattr(self, "_read", None), getattr(self, "_tmux", None)):
-          if job is not None:
-            job.cancel()  # Quit never waits on a read (FR 24).
-        return
+        if getattr(self, "_writes", None):
+          self.saving = True  # FR 24: exit once queued writes complete.
+        elif self.quit():
+          return
+        continue
       if key == ord("?"):
         self.toggle_keys()
       elif key == 27:
