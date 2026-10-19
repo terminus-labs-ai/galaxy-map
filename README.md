@@ -153,6 +153,17 @@ filter, j/k, arrows, + and q are reserved for their actions; c/x/s/n/r/? remain
 filter text. Press c or x to add gmap:show and launch the harness. Press s
 to choose a Spectre agent, then confirm to add gmap:show and launch.
 
+Choosing a harness closes the picker and shows the record's row at once as a
+starting row: a gray `·` and gray `starting…`. It shows in the active view and
+is selected; h and the harness keys refuse it. The label write runs in the
+background behind earlier writes, and the session launches by the record's
+full ID only after that write succeeds. The row becomes the live session row
+on the next session read after the launch. A failed write is not retried: it
+launches nothing, removes the starting row and shows its error in red. A
+failed launch removes the starting row, keeps gmap:show and shows the launch
+error. q while the write is pending shows `saving…`, lets the write finish and
+launches nothing.
+
 From either the work list or harness picker, s opens the agent chooser with
 Miranda selected each time. Up/Down move through Miranda, EDI, Liara and Tali,
 stopping at each end. Enter launches; Esc returns to the originating screen
@@ -167,7 +178,10 @@ In the record list, press + to enter a title. All printable characters, includin
 q, are title text. Backspace edits it; Enter creates
 a durable task assigned to diego with the topic label, gmap:show and gmap:session,
 then offers the harness keys. Esc or an empty title returns without creating.
-Creation errors prevent launch. A launch error keeps the new record selected;
+The harness keys show at once while the create runs in the background; a
+harness chosen then shows a starting row that launches with the created ID once
+the create succeeds. Esc at the harness step launches nothing, and the create
+still completes. Creation errors prevent launch. A launch error keeps the new record selected;
 retry with its ordinary harness key. Close or hide session records manually
 with bd close or by removing gmap:show through bd.
 
