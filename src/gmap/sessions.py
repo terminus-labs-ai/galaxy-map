@@ -284,35 +284,67 @@ def _row_view(rows, root, work_id, shared):
   return session, session["state"], ""
 
 
+# Busy markers shown while a Claude or Codex turn runs: the live spinner
+# ("Generating… (16m 2s · …)"), a running tool ("Running… (2m 23s · …)") or
+# "esc to interrupt".  Both harnesses keep their input prompt drawn while
+# working, so a visible busy marker vetoes Idle: a false Idle is worse than a
+# missed one.
+_BUSY = re.compile("… ?\\(|esc to interrupt")
+_FOOTER = re.compile("  \\S")  # An indented status line drawn under the prompt.
+
+
+def _footer_only(lines):
+  """True when the lines below a prompt are at most three indented status lines."""
+  return len(lines) <= 3 and all(_FOOTER.match(line_text) for line_text in lines)
+
+
+def _claude_waiting(text):
+  """Claude Code's waiting-for-input signature over the bottom lines.
+
+  Current layout (live panes 2026-10-19): the "❯" input row sits between
+  two "───" rules (the upper one may carry a session label)
+  with only the indented model/mode footer below.  The boxed layout instead
+  ends the screen at the box's bottom border.  Either is Idle only when no
+  busy marker is on screen."""
+  lines = [line_text.rstrip() for line_text in text.splitlines() if line_text.strip()]
+  if not lines or _BUSY.search(text):
+    return False
+  if re.fullmatch("╰─+╯", lines[-1].strip()):
+    return True
+  for index in range(len(lines) - 2, 0, -1):
+    if (
+      lines[index].startswith("❯")
+      and lines[index - 1].lstrip().startswith("─" * 3)
+      and re.fullmatch("─+", lines[index + 1].strip())
+    ):
+      return _footer_only(lines[index + 2 :])
+  return False
+
+
+def _codex_waiting(text):
+  """Codex's waiting-for-input signature: the empty composer's
+  "› Ask Codex to do anything" placeholder (live panes 2026-10-18/19)
+  with only the indented model/shortcuts footer below, and no busy marker."""
+  lines = [line_text.rstrip() for line_text in text.splitlines() if line_text.strip()]
+  if _BUSY.search(text):
+    return False
+  for index in range(len(lines) - 1, -1, -1):
+    if lines[index].startswith("› Ask Codex to do anything"):
+      return _footer_only(lines[index + 1 :])
+  return False
+
+
 # FR 27 (Increment 2): per-harness waiting-for-input signatures, tuned against
-# live panes (Codex and Spectre seeds captured 2026-10-18).  Data, not control
-# flow; the "question" entry arrives with gmap-35 (FR 29).  Each entry is true
-# only when the captured screen's bottom non-blank line is that harness's
-# waiting-for-input prompt: a compiled pattern is searched over the whole
-# screen and over that line; a callable seam is called with the whole screen.
+# live panes.  Data, not control flow; the "question" entry arrives with
+# gmap-35 (FR 29).  A compiled pattern is searched over the whole screen and
+# its bottom non-blank line; a callable gets the whole screen and inspects its
+# bottom lines (Claude and Codex draw a footer under their prompt).
 ACTIVITY_SIGNATURES = {
-  # Claude Code waits with its input box drawn at the bottom: a line of box
-  # characters (the confirmed marker is the box's bottom border, with or
-  # without a trailing space).  A streaming pane ends at tool or text lines;
-  # their trailing text and box corners keep them out of the set.  A
-  # Codex-style prompt line shown in a Claude pane is the same waiting-for-
-  # input marker, so it is claimed here too (harness tuning is the
-  # implementer's call; the box-border shape above stays the live Claude one).
-  "claude": {
-    "prompt": lambda text: bool(
-      re.search("(?m)^[" + "\u2500\u2570\u256f" + "][" + "\u2500\u2570\u256f" + "\\s]*$(?!\\n\\S)", text)
-      or re.search("Ask Codex to do anything[\\s\\u203a]*\\Z", text)
-    )
-  },
-  # Codex waits at "› Ask Codex to do anything" (live pane 2026-10-18).
-  # The prompt text ends the screen; the (?!\n\S) tail keeps it at the
-  # screen's bottom.
-  "codex": {"prompt": re.compile("(?m)Ask Codex to do anything[\\s\\u203a]*$(?!\\n\\S)")},
-  # Spectre waits at a bare ">" prompt (live pane 2026-10-18).  The class
-  # holds no ">", so a whole-screen search matches only a line that is
-  # nothing but the prompt, and the (?!\n\S) tail demands it sit at the
-  # screen's bottom: a prompt scrolled above live output never matches.
-  "spectre": {"prompt": re.compile(r"(?m)^[\s]*>[\s]*$(?!\n\S)")},
+  "claude": {"prompt": _claude_waiting},
+  "codex": {"prompt": _codex_waiting},
+  # Spectre waits at a bare ">" prompt ending the screen (live panes
+  # 2026-10-18/19); \Z keeps a prompt scrolled above output from matching.
+  "spectre": {"prompt": re.compile(r"(?m)^[ \t]*>\s*\Z")},
 }
 
 
