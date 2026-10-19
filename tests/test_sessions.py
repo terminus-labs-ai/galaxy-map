@@ -76,7 +76,10 @@ class Sessions(Fixture):
     def test_status_maps_missing_live_and_unverifiable_sessions(self):
         self.assertEqual(sessions.status(self.root, "work-a"), (None, "Not started", ""))
         live = self.launch()
-        self.assertEqual(sessions.status(self.root, "work-a"), (live, "Alive", ""))
+        session, state, reason = sessions.status(self.root, "work-a")
+        self.assertEqual((session, state, reason)[:2], (live, "Alive"))
+        self.assertEqual(reason, "")
+        self.assertIn(session.get("activity"), ("running", "idle"))
         with patch("gmap.sessions.inspect", side_effect=ValueError("tmux: uncertain")):
             self.assertEqual(sessions.status(self.root, "work-a"), (None, "Unknown", "tmux: uncertain"))
         sessions.tmux("set-option", "-p", "-t", live["pane"], "@gmap-ready", "unknown")

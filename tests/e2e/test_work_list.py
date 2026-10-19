@@ -222,7 +222,8 @@ class WorkListJourneys(Fixture):
         plain = self.screen()
         self.assertRegex(plain, r"(?m)^a\s+.*active")
         self.assertRegex(plain, r"(?m)^h\s+.*hide")
-        for glyph, label in (("▶", "Alive"), ("■", "Exited"), ("·", "Not started"),
+        for glyph, label in (("▶", "Running"), ("□", "Idle"), ("■", "Exited"),
+                             ("·", "Not started"),
                              ("?", "Unknown"), ("○", "open"), ("◐", "in_progress"),
                              ("●", "blocked"), ("‖", "deferred"), ("✓", "closed"),
                              ("▪", "pinned"), ("◇", "hooked"), ("-", "any other status")):
