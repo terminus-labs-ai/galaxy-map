@@ -502,7 +502,7 @@ class ActivityRows(SessionFixture):
         self.assertEqual(colour, GREEN)
 
     def test_alive_idle_renders_yellow_square(self):
-        self.launch("work-a")
+        self.launch("work-a", "codex")  # IDLE_MARKER is the Codex prompt
         screen = sessions.output(sessions.inspect(self.root, "work-a"))
         idle_screen = screen + "\n" + IDLE_MARKER + "\n"
         with patch("gmap.sessions.visible_output", return_value=idle_screen):
@@ -572,8 +572,10 @@ class ActivityRows(SessionFixture):
 
     def test_active_filter_shows_every_live_row_and_hides_not_started(self):
         self.add_records("work-d")
+        # Both panes get the same captured screen ending at the Codex prompt:
+        # the Claude row stays Running, the Codex row reads Idle.
         self.launch("work-a")  # Alive Running
-        self.launch("work-b")
+        self.launch("work-b", "codex")
         screen = sessions.output(sessions.inspect(self.root, "work-b"))
         with patch("gmap.sessions.visible_output",
                    return_value=screen + "\n" + IDLE_MARKER + "\n"):
@@ -590,7 +592,7 @@ class ActivityRows(SessionFixture):
         self.assertNotIn("work-d", shown, "Not started stays hidden")
 
     def test_h_refuses_a_live_row_with_no_tracker_write(self):
-        self.launch("work-a")
+        self.launch("work-a", "codex")  # IDLE_MARKER is the Codex prompt
         bar, _ = self.render(keys=("q",))
         bar.select(next(i for i, row in enumerate(bar.rows)
                         if row["record"]["id"] == "work-a"))

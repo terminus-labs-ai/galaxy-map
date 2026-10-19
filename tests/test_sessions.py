@@ -77,7 +77,8 @@ class Sessions(Fixture):
         self.assertEqual(sessions.status(self.root, "work-a"), (None, "Not started", ""))
         live = self.launch()
         session, state, reason = sessions.status(self.root, "work-a")
-        self.assertEqual((session, state, reason)[:2], (live, "Alive"))
+        bare = {key: value for key, value in session.items() if key != "activity"}
+        self.assertEqual((bare, state), (live, "Alive"))
         self.assertEqual(reason, "")
         self.assertIn(session.get("activity"), ("running", "idle"))
         with patch("gmap.sessions.inspect", side_effect=ValueError("tmux: uncertain")):
