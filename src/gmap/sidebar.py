@@ -446,6 +446,8 @@ def row_draw(palette, screen, y, row, id_width, limit, selected):
   )
   if activity_icon:
     session_glyph, session_color = activity_icon
+  if row.get("starting"):
+    session_glyph, session_color = SESSION_ICONS[sessions.NOT_STARTED]  # FR 20.
   bead_glyph, bead_color = BEAD_ICONS.get(record["status"], ("-", GRAY))
   short = mapping.text(short_id(record["id"], row["folder"]))
   title = mapping.text(record["title"])
@@ -487,6 +489,9 @@ class Sidebar:
     self._writes = []  # Queued tracker writes, oldest first; only the head runs.
     self._epoch = 0  # Settled writes; a read requested before the latest is stale.
     self._hidden = {}  # Hidden row IDs -> whether their hide write completed.
+    self._launches = []  # Write-dependent launches in flight: (job, starting row).
+    self._launched = 0  # Completed launches; tags which tmux reads follow them.
+    self._tags = {}  # tmux-state read job -> _launched when it was requested.
     self._failed = ""  # A write failure held while a modal is open (FR 22).
     self.failure = ""  # The write failure shown in red on the message line.
     self.saving = False  # q waits here for queued writes (FR 24).
@@ -543,6 +548,7 @@ class Sidebar:
     if self._tmux is None:
       read = fresh or (list(self.all_rows), None, None)  # Snapshot on the loop.
       self._tmux = self.runner.submit(self.fetch_states, *read)
+      self._tags[self._tmux] = self._launched  # FR 20: launches it follows.
       return
     self._tmux_again = True
     if fresh is not None:
@@ -565,6 +571,7 @@ class Sidebar:
     reads in order unless a modal is open (then they are held)."""
     self.collect_candidates()
     self.collect_writes()
+    self.collect_launches()
     if getattr(self, "_failed", "") and not self.modal():
       self.message = self.failure = self._failed  # FR 22: shown once no modal is open.
       self._failed = ""
@@ -652,6 +659,72 @@ class Sidebar:
     self.filter_rows(self.selected())
     self._failed = str(exc)
 
+  def settle_select(self, row, exc):
+    """FR 20-22, 24: the add-label write behind a starting row finished."""
+    if exc is None:
+      row["record"].setdefault("labels", []).append("gmap:show")
+    self.settle_start(row, exc)
+
+  def settle_create(self, pending, created, topic, exc):
+    """FR 20-22: the create finished.  The pending record becomes the created
+    one in place; a starting row waiting on it launches, else nothing does."""
+    row = next((r for r in self.all_rows if r["record"] is pending), None)
+    picker = self.picker
+    if exc is None:
+      pending.update(created[0])
+      if picker and picker.get("topic") is topic:
+        picker["records"].insert(0, pending)
+    elif picker and picker.get("record") is pending and picker["step"] == "harness":
+      picker["step"] = "record"  # Undo: the record to launch does not exist.
+    if row is not None:
+      self.settle_start(row, exc)
+    elif exc is None:
+      if not self.saving:
+        self.request_read()
+    else:
+      self._failed = str(exc)
+
+  def settle_start(self, row, exc):
+    """FR 22/24: launch after a successful write unless q is saving; a failed
+    write removes the starting row and shows its error in red."""
+    if exc is None and not self.saving:
+      self.request_read()  # FR 17: the post-write refresh.
+      self.launch_start(row)
+      return
+    self.drop_start(row)
+    if exc is not None:
+      self._failed = str(exc)
+
+  def launch_start(self, row):
+    """FR 20: the launch by the record's full ID runs in the background."""
+    harness, agent = row["starting"]["launch"]
+    job = self.runner.submit(
+      sessions.launch, self.root, dict(row["record"]), row["folder"], harness, agent
+    )
+    self._launches.append((job, row))
+
+  def collect_launches(self):
+    """FR 20/22: a launched starting row waits for a tmux read requested after
+    it; a failed launch removes it, reports as launches do and re-reads, so
+    the record, which keeps gmap:show, returns as an ordinary row."""
+    for job, row in [item for item in getattr(self, "_launches", []) if item[0].done()]:
+      self._launches = [item for item in self._launches if item[0] is not job]
+      exc = job.exception()
+      if exc is None:
+        self._launched += 1
+        row["session"], row["starting"]["launched"] = job.result(), self._launched
+        self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
+      elif isinstance(exc, (OSError, ValueError, subprocess.SubprocessError)):
+        self.drop_start(row)
+        self.message = str(exc)
+        self.request_read()
+      else:
+        raise exc
+
+  def drop_start(self, row):
+    self.all_rows = [r for r in self.all_rows if r is not row]
+    self.filter_rows(self.selected())
+
   def unhidden(self, rows):
     """FR 21: drop hidden rows from fresh tracker rows.  Hides whose write
     completed before this read was requested are in the read: release them."""
@@ -666,6 +739,7 @@ class Sidebar:
     rows and clear the error; a plain tmux re-read, or tracker rows read
     before a later synchronous refresh, updates states in place.  A failed
     read keeps the last rows and reports the error."""
+    tag = self._tags.pop(job, None)  # The launches this tmux read follows.
     try:
       rows, warnings, synced, states = job.result()
     except (OSError, ValueError) as exc:
@@ -681,10 +755,21 @@ class Sidebar:
       self.error = ""
       if warnings:
         self.message = "; ".join(warnings)
-      self.all_rows = self.unhidden(rows)
+      # FR 20/21: starting rows outlive every tracker read.
+      starts = [row for row in self.all_rows if row.get("starting")]
+      ids = {row["record"]["id"] for row in starts}
+      self.all_rows = [
+        row for row in self.unhidden(rows) if row["record"]["id"] not in ids
+      ] + starts
     held = {row["record"]["id"]: row for row in self.all_rows}
     for work_id, session, state, reason in states:
       row = held.get(work_id)
+      start = row and row.get("starting")
+      if start:
+        if start["launched"] is None or tag is None or tag < start["launched"]:
+          continue  # FR 20: read before the launch completed; keep starting.
+        row["reason"] = start["reason"]
+        del row["starting"]
       if row is not None:
         row["session"], row["state"] = session, state
         if reason:
@@ -692,10 +777,10 @@ class Sidebar:
     self.filter_rows(selected)
 
   def reading(self):
-    """A background read of either kind, a queued write, or the picker's
-    candidate read is in flight (FR 23)."""
+    """A background read of either kind, a queued write, a write-dependent
+    launch or the picker's candidate read is in flight (FR 23)."""
     picker = getattr(self, "picker", None)
-    return bool(getattr(self, "_writes", None)) or any(
+    return bool(getattr(self, "_writes", None) or getattr(self, "_launches", None)) or any(
       getattr(self, name, None) is not None for name in ("_read", "_tmux")
     ) or bool(picker and picker.get("loading") is not None)
 
@@ -922,6 +1007,9 @@ class Sidebar:
     if self.error:
       self.message = "Start disabled until Refresh succeeds"
       return
+    if row.get("starting"):
+      self.message = "Starting; wait for its launch"  # FR 20: no launch before its write.
+      return
     if harness == "spectre" and agent is None:
       self.choose_agent(row["record"], "work")
       return
@@ -1035,6 +1123,9 @@ class Sidebar:
     if harness == "spectre" and agent is None:
       self.choose_agent(record, "harness")
       return
+    if getattr(self, "runner", None) is not None:
+      self.pick_harness_background(record, harness, agent)
+      return
     try:
       sessions.native_command(harness, record, agent)
       if "gmap:show" not in record.get("labels", []):
@@ -1055,6 +1146,35 @@ class Sidebar:
       self.message = self.error or "selection: chosen record is absent after Refresh"
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
       self.message = str(exc)
+
+  def pick_harness_background(self, record, harness, agent):
+    """FR 20: the record's row shows at once in a starting state, sorted and
+    filtered as Alive and selected; the needed write is queued and the launch
+    follows it.  A create still running (no ID yet) launches when it settles."""
+    try:
+      sessions.native_command(harness, record, agent)
+    except ValueError as exc:
+      self.message = str(exc)
+      return
+    record.setdefault("labels", [])
+    row = work_rows(self.root, [record], self.picker["topics"])[0]
+    row.update(
+      state="Alive",
+      reason="starting…",
+      starting=dict(launch=(harness, agent), reason=row["reason"], launched=None),
+    )
+    self.picker = None
+    self.all_rows = [r for r in self.all_rows if r["record"]["id"] != record["id"]]
+    self.all_rows.append(row)
+    self.filter_rows(row)
+    if not record["id"]:
+      return
+    if "gmap:show" in record["labels"]:
+      self.launch_start(row)
+    else:
+      self.queue_write(
+        lambda exc: self.settle_select(row, exc), tracker.select, self.root, record["id"]
+      )
 
   def choose_agent(self, record, origin):
     self.agent_choice = dict(record=record, origin=origin, index=0)
@@ -1102,6 +1222,19 @@ class Sidebar:
         title = picker["title"].strip()
         if not title:
           picker["step"] = "record"
+        elif getattr(self, "runner", None) is not None:
+          # FR 20: the harness step shows the title at once while the create runs.
+          topic, created = picker["topic"], []
+          pending = dict(
+            id="", title=title, status="open",
+            labels=[topic["label"], "gmap:show", "gmap:session"],
+          )
+          self.queue_write(
+            lambda exc: self.settle_create(pending, created, topic, exc),
+            lambda: created.append(tracker.create(self.root, title, topic["label"])),
+          )
+          self.pick_record(pending)
+          self.message = ""
         else:
           try:
             record = tracker.create(self.root, title, picker["topic"]["label"])
