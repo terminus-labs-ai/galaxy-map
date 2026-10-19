@@ -123,8 +123,11 @@ Refresh does. While the topic picker, agent chooser, keys panel or close prompt
 is open, automatic results are held and applied when it closes.
 
 Press h to remove only gmap:show from a Not started, Exited or Unknown row.
-The list refreshes immediately. Alive sessions refuse hiding; a failed write
-keeps the row and shows the error. Hiding leaves native sessions, panes,
+The row leaves the list at once and the write runs in the background; writes
+run one at a time in the order you made them, and the list refreshes after
+each. Alive sessions refuse hiding. A failed write is not retried: its row
+returns and the error shows in red (after the picker, keys panel or close
+prompt closes, when one is open). Hiding leaves native sessions, panes,
 processes and history intact. Select the bead again through the picker to
 restore its row.
 
@@ -181,7 +184,9 @@ when started inside tmux) on its own sidebar session and changes no key bindings
 A failed Refresh is shown in the sidebar and disables Start until a Refresh
 succeeds; listed terminals stay selectable. The sidebar holds the root lock
 while open, so gmap start and a second gmap for the same root are rejected.
-A detached sidebar session is reattached instead. Quit first detaches its
+A detached sidebar session is reattached instead. While a write is still
+running, q shows `saving…` in the footer, ignores keys and quits once the write
+completes; reads still running are abandoned. Quit first detaches its
 frontend client, then closes the sidebar and its viewer, releases the lock and
 leaves work sessions running. Extra frontend windows and their processes stay
 intact. Reopening reuses a healthy sidebar, or creates a fresh sidebar window
