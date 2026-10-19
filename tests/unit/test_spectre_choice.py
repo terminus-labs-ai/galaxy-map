@@ -98,9 +98,9 @@ class SpectreChoice(Fixture):
 
     def test_chooser_arrows_follow_supported_order_and_clamp_at_both_ends(self):
         screen = self.run_keys("s", curses.KEY_UP,
-                               *([curses.KEY_DOWN] * 4), *([curses.KEY_UP] * 4), 27, "q")
-        for frame, agent in enumerate(("miranda", "miranda", "edi", "liara", "tali",
-                                       "tali", "liara", "edi", "miranda", "miranda"), 1):
+                               *([curses.KEY_DOWN] * 5), *([curses.KEY_UP] * 5), 27, "q")
+        for frame, agent in enumerate(("miranda", "miranda", "edi", "liara", "tali", "vexa",
+                                       "vexa", "tali", "liara", "edi", "miranda", "miranda"), 1):
             self.assert_choice(screen, frame, agent)
         self.assertEqual(self.writes(), [])
         self.assertIsNone(sessions.inspect(self.root, "work-b"))
