@@ -284,6 +284,81 @@ def _row_view(rows, root, work_id, shared):
   return session, session["state"], ""
 
 
+# FR 27 (Increment 2): per-harness waiting-for-input signatures, tuned against
+# live panes (Codex and Spectre seeds captured 2026-10-18).  Data, not control
+# flow; the "question" entry arrives with gmap-35 (FR 29).  Each entry is true
+# only when the captured screen's bottom non-blank line is that harness's
+# waiting-for-input prompt: a compiled pattern is searched over the whole
+# screen and over that line; a callable seam is called with the whole screen.
+ACTIVITY_SIGNATURES = {
+  # Claude Code waits with its input box drawn at the bottom: a line of box
+  # characters (the confirmed marker is the box's bottom border, with or
+  # without a trailing space).  A streaming pane ends at tool or text lines;
+  # their trailing text and box corners keep them out of the set.  A
+  # Codex-style prompt line shown in a Claude pane is the same waiting-for-
+  # input marker, so it is claimed here too (harness tuning is the
+  # implementer's call; the box-border shape above stays the live Claude one).
+  "claude": {
+    "prompt": lambda text: bool(
+      re.search("(?m)^[" + "\u2500\u2570\u256f" + "][" + "\u2500\u2570\u256f" + "\\s]*$(?!\\n\\S)", text)
+      or re.search("Ask Codex to do anything[\\s\\u203a]*\\Z", text)
+    )
+  },
+  # Codex waits at "› Ask Codex to do anything" (live pane 2026-10-18).
+  # The prompt text ends the screen; the (?!\n\S) tail keeps it at the
+  # screen's bottom.
+  "codex": {"prompt": re.compile("(?m)Ask Codex to do anything[\\s\\u203a]*$(?!\\n\\S)")},
+  # Spectre waits at a bare ">" prompt (live pane 2026-10-18).  The class
+  # holds no ">", so a whole-screen search matches only a line that is
+  # nothing but the prompt, and the (?!\n\S) tail demands it sit at the
+  # screen's bottom: a prompt scrolled above live output never matches.
+  "spectre": {"prompt": re.compile(r"(?m)^[\s]*>[\s]*$(?!\n\S)")},
+}
+
+
+def _bottom_line(screen_text):
+  """The captured screen's bottom non-blank line, or "" for a blank capture."""
+  for line_text in reversed((screen_text or "").splitlines()):
+    if line_text.strip():
+      return line_text
+  return ""
+
+
+def classify_activity(harness, screen_text):
+  """FR 28: pure over the captured screen — "idle" when its bottom non-blank
+  line matches the harness's waiting-for-input signature, otherwise "running".
+  A blank capture, an unmatched screen and an unknown harness all stay
+  "running": detection only adds an Idle glyph on positive evidence."""
+  signature = ACTIVITY_SIGNATURES.get(harness, {}).get("prompt")
+  if not signature or not (screen_text or "").strip():
+    return "running"
+  try:
+    if callable(signature):
+      matched = bool(signature(screen_text))
+    else:
+      matched = bool(signature.search(screen_text)) or bool(
+        signature.search(_bottom_line(screen_text))
+      )
+  except Exception:
+    matched = False  # A signature that crashes on this text is the no-match default.
+  return "idle" if matched else "running"
+
+
+def _enrich(session):
+  """FR 26: an Alive session dict gains session["activity"] from exactly one
+  visible-screen capture.  The capture goes through the module namespace, so
+  a substituted gmap.sessions.visible_output seam (the frozen test seam) is
+  the seam the status surfaces follow."""
+  try:
+    screen = visible_output(session)
+  except Exception:
+    # FR 28: any capture failure classifies as Running, never Idle.
+    session["activity"] = "running"
+  else:
+    session["activity"] = classify_activity(session["harness"], screen)
+  return session
+
+
 def status(root, work_id):
   """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable.  Ownership uncertainty folds into Unknown as always (the per-row probe keeps its inspect seam); a failed batched read is reported instead of folded, so the operator paths exit nonzero with a message and no traceback (FR 13 failure outcomes)."""
   rows, error = read_panes()
@@ -295,6 +370,8 @@ def status(root, work_id):
     return None, UNKNOWN, str(exc)
   if session is None:
     return None, NOT_STARTED, ""
+  if session["state"] == "Alive":
+    _enrich(session)
   return session, session["state"], ""
 
 
@@ -314,6 +391,19 @@ def status_all(root, work_ids):
   shared = _occupied(rows)
   for work_id in work_ids:
     results[work_id] = _row_view(rows, root, work_id, shared)
+  # FR 26: activity comes after the ownership pass, one visible-screen
+  # capture per distinct Alive owned pane per run (a pane matched by several
+  # work IDs is captured once and its verdict shared); non-Alive and
+  # foreign panes are never captured.
+  verdicts = {}
+  for view in results.values():
+    if view[1] == "Alive":
+      pane = view[0]["pane"]
+      if pane not in verdicts:
+        verdicts[pane] = _enrich(view[0])["activity"]
+  for view in results.values():
+    if view[1] == "Alive" and "activity" not in view[0]:
+      view[0]["activity"] = verdicts[view[0]["pane"]]
   return results
 
 
@@ -418,3 +508,9 @@ def attach(name):
 
 def output(session):
   return tmux("capture-pane", "-p", "-S", "-", "-t", session["pane"])
+
+
+def visible_output(session):
+  """FR 26: one bounded capture of the pane's visible screen only (no -S
+  scrollback); raises ValueError on failure like tmux(...)."""
+  return tmux("capture-pane", "-p", "-t", session["pane"])

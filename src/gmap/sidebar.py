@@ -30,6 +30,9 @@ SESSION_ICONS = {
   sessions.NOT_STARTED: ("·", GRAY),
   sessions.UNKNOWN: ("?", curses.COLOR_RED),
 }
+# FR 30 (Increment 2): the activity sub-states of Alive.  Alive with no
+# activity or "running" keeps the existing green ▶.
+ACTIVITY_ICONS = {"idle": ("□", curses.COLOR_YELLOW)}
 BEAD_ICONS = {
   "open": ("○", None),
   "in_progress": ("◐", curses.COLOR_CYAN),
@@ -67,7 +70,8 @@ KEYS = [
   "Ctrl-d              close selected session",
   "q                   quit sidebar; work runs",
   "",
-  "Icons  ▶ Alive  ■ Exited  · Not started  ? Unknown",
+  "Icons  ▶ Running  □ Idle  ■ Exited",
+  "       · Not started  ? Unknown",
   "       ○ open  ◐ in_progress  ● blocked",
   "       ‖ deferred  ✓ closed  ▪ pinned",
   "       ◇ hooked  - any other status",
@@ -414,6 +418,13 @@ def row_draw(palette, screen, y, row, id_width, limit, selected):
   session_glyph, session_color = SESSION_ICONS.get(
     row["state"], ("?", curses.COLOR_RED)
   )
+  activity_icon = (
+    ACTIVITY_ICONS.get((row.get("session") or {}).get("activity"))
+    if row["state"] == "Alive"
+    else None
+  )
+  if activity_icon:
+    session_glyph, session_color = activity_icon
   bead_glyph, bead_color = BEAD_ICONS.get(record["status"], ("-", GRAY))
   short = mapping.text(short_id(record["id"], row["folder"]))
   title = mapping.text(record["title"])

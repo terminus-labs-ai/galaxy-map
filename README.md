@@ -91,8 +91,9 @@ hooked work, then other work, then closed work. Each tier sorts by updated_at
 newest first (missing timestamps last), then full ID. Refresh keeps the selected
 record when it remains in the list.
 
-Session icons: ▶ Alive (green), ■ Exited (yellow), · Not started (gray),
-? Unknown (red). Bead icons: ○ open, ◐ in_progress (cyan), ● blocked (red),
+Session icons: ▶ Running (green), □ Idle (yellow), ■ Exited (yellow),
+· Not started (gray), ? Unknown (red). Bead icons: ○ open, ◐ in_progress
+(cyan), ● blocked (red),
 ‖ deferred (gray), ✓ closed (gray), ▪ pinned, ◇ hooked (cyan), - other (gray).
 Gray uses color 8 on terminals with at least 16 colors, otherwise dim text.
 Monochrome terminals retain the glyphs, bold titles and reverse selection.
