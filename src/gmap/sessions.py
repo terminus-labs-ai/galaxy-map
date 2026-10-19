@@ -338,18 +338,31 @@ def _codex_waiting(text):
   return False
 
 
-# FR 27 (Increment 2): per-harness waiting-for-input signatures, tuned against
-# live panes.  Data, not control flow; the "question" entry arrives with
-# gmap-35 (FR 29).  A compiled pattern is searched over the whole screen and
-# its bottom non-blank line; a callable gets the whole screen and inspects its
-# bottom lines (Claude and Codex draw a footer under their prompt).
+# FR 27 (Increment 2): per-harness signatures, tuned against live panes.  Data,
+# not control flow.  "prompt" is the waiting-for-input signature: a compiled
+# pattern is searched over the whole screen and its bottom non-blank line; a
+# callable gets the whole screen and inspects its bottom lines (Claude and
+# Codex draw a footer under their prompt).  "question" (FR 29) matches the
+# input-prompt line; the last output block above it decides Question.
 ACTIVITY_SIGNATURES = {
-  "claude": {"prompt": _claude_waiting},
-  "codex": {"prompt": _codex_waiting},
+  "claude": {"prompt": _claude_waiting, "question": re.compile("^(❯|│ >)")},
+  "codex": {
+    "prompt": _codex_waiting,
+    "question": re.compile("^› Ask Codex to do anything"),
+  },
   # Spectre waits at a bare ">" prompt ending the screen (live panes
   # 2026-10-18/19); \Z keeps a prompt scrolled above output from matching.
-  "spectre": {"prompt": re.compile(r"(?m)^[ \t]*>\s*\Z")},
+  "spectre": {
+    "prompt": re.compile(r"(?m)^[ \t]*>\s*\Z"),
+    "question": re.compile(r"^[ \t]*>\s*$"),
+  },
 }
+# FR 29 precision-first: a Question block is at most this many lines and
+# characters, holds no code and ends in "?".  Anything else stays Idle.
+QUESTION_MAX_LINES = 3
+QUESTION_MAX_CHARS = 240
+_RULE = re.compile(r"^\s*[─╭]")  # A rule or box border drawn above the prompt.
+_CODE = re.compile(r"```|^(?:\t| {4})")
 
 
 def _bottom_line(screen_text):
@@ -361,8 +374,9 @@ def _bottom_line(screen_text):
 
 
 def classify_activity(harness, screen_text):
-  """FR 28: pure over the captured screen — "idle" when its bottom non-blank
-  line matches the harness's waiting-for-input signature, otherwise "running".
+  """FR 28-29: pure over the captured screen — "idle" when its bottom non-blank
+  line matches the harness's waiting-for-input signature, "question" when that
+  stopped screen's last output block is a short question, else "running".
   A blank capture, an unmatched screen and an unknown harness all stay
   "running": detection only adds an Idle glyph on positive evidence."""
   signature = ACTIVITY_SIGNATURES.get(harness, {}).get("prompt")
@@ -377,7 +391,37 @@ def classify_activity(harness, screen_text):
       )
   except Exception:
     matched = False  # A signature that crashes on this text is the no-match default.
-  return "idle" if matched else "running"
+  if not matched:
+    return "running"
+  return "question" if _asks_question(harness, screen_text) else "idle"
+
+
+def _asks_question(harness, screen_text):
+  """FR 29: the last output block above the input prompt is short, holds no
+  code and ends in "?".  A missing prompt line or a block running off the top
+  of the screen (length unknown) is not a question."""
+  prompt = ACTIVITY_SIGNATURES.get(harness, {}).get("question")
+  lines = screen_text.splitlines()
+  start = next(
+    (i for i in range(len(lines) - 1, -1, -1) if prompt and prompt.search(lines[i])),
+    None,
+  )
+  if start is None:
+    return False
+  index = start - 1
+  while index >= 0 and (not lines[index].strip() or _RULE.match(lines[index])):
+    index -= 1
+  block = []
+  while index >= 0 and lines[index].strip():
+    block.insert(0, lines[index].rstrip())
+    index -= 1
+  return (
+    index >= 0
+    and 0 < len(block) <= QUESTION_MAX_LINES
+    and sum(len(line_text) for line_text in block) <= QUESTION_MAX_CHARS
+    and not any(_CODE.search(line_text) for line_text in block)
+    and block[-1].endswith("?")
+  )
 
 
 def _enrich(session):

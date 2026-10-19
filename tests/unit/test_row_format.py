@@ -443,26 +443,34 @@ class WorkList(TestCase):
                 self.key_and_label(panel, find(panel, label), key, label)
 
     # O1
-    def row(self, status, state, updated=None):
+    def row(self, status, state, updated=None, activity=None):
         record = self.record("galaxy-map-1", "T", status, "project:galaxy-map", updated, state)
         session, state, reason = self.states[record["id"]]
+        if activity:
+            session["activity"] = activity
         return dict(record=record, folder=None, reason=reason, session=session, state=state)
 
     def test_tier_classes_and_order(self):
-        tiers = [[("open", sessions.UNKNOWN), ("open", "Exited"), ("closed", "Exited"),
-                  ("in_progress", sessions.UNKNOWN)],
-                 [("open", "Alive"), ("closed", "Alive")],
-                 [("in_progress", sessions.NOT_STARTED), ("hooked", sessions.NOT_STARTED)],
-                 [(status, sessions.NOT_STARTED) for status in
+        # FR 31: Question, Unknown/Exited, Running (or no activity), Idle, then
+        # the bead tiers.
+        tiers = [[("open", "Alive", "question"), ("closed", "Alive", "question")],
+                 [("open", sessions.UNKNOWN, None), ("open", "Exited", None),
+                  ("closed", "Exited", None), ("in_progress", sessions.UNKNOWN, None)],
+                 [("open", "Alive", "running"), ("closed", "Alive", None),
+                  ("in_progress", "Alive", "running")],
+                 [("open", "Alive", "idle"), ("in_progress", "Alive", "idle")],
+                 [("in_progress", sessions.NOT_STARTED, None), ("hooked", sessions.NOT_STARTED, None)],
+                 [(status, sessions.NOT_STARTED, None) for status in
                   ("open", "blocked", "deferred", "pinned", "triage")],
-                 [("closed", sessions.NOT_STARTED)]]
+                 [("closed", sessions.NOT_STARTED, None)]]
         values = []
         for members in tiers:
-            found = {sidebar.tier(self.row(status, state)) for status, state in members}
+            found = {sidebar.tier(self.row(status, state, activity=activity))
+                     for status, state, activity in members}
             self.assertEqual(len(found), 1, members)
             values.append(found.pop())
         self.assertEqual(values, sorted(values))
-        self.assertEqual(len(set(values)), 5)
+        self.assertEqual(len(set(values)), 7)
 
     def test_rows_sort_by_tier_then_updated_then_id_across_topics(self):
         records = [

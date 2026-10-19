@@ -86,12 +86,13 @@ gray reason. Long topic names and titles end with an ellipsis. Matching IDs drop
 the manifest's id_prefix followed by a hyphen, or the project label slug when
 id_prefix is absent. Other IDs remain complete.
 
-Unknown and Exited sessions sort first, then Alive sessions and in_progress or
-hooked work, then other work, then closed work. Each tier sorts by updated_at
+Question sessions sort first, then Unknown and Exited, then Running, then Idle
+sessions, then in_progress or hooked work, then other work, then closed work. Each tier sorts by updated_at
 newest first (missing timestamps last), then full ID. Refresh keeps the selected
 record when it remains in the list.
 
-Session icons: ▶ Running (green), □ Idle (yellow), ■ Exited (yellow),
+Session icons: ▶ Running (green), □ Idle (yellow), ! Question (red),
+■ Exited (yellow),
 · Not started (gray), ? Unknown (red). Bead icons: ○ open, ◐ in_progress
 (cyan), ● blocked (red),
 ‖ deferred (gray), ✓ closed (gray), ▪ pinned, ◇ hooked (cyan), - other (gray).

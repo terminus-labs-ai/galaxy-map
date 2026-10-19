@@ -33,7 +33,10 @@ SESSION_ICONS = {
 }
 # FR 30 (Increment 2): the activity sub-states of Alive.  Alive with no
 # activity or "running" keeps the existing green ▶.
-ACTIVITY_ICONS = {"idle": ("□", curses.COLOR_YELLOW)}
+ACTIVITY_ICONS = {
+  "idle": ("□", curses.COLOR_YELLOW),
+  "question": ("!", curses.COLOR_RED),
+}
 BEAD_ICONS = {
   "open": ("○", None),
   "in_progress": ("◐", curses.COLOR_CYAN),
@@ -71,7 +74,7 @@ KEYS = [
   "Ctrl-d              close selected session",
   "q                   quit sidebar; work runs",
   "",
-  "Icons  ▶ Running  □ Idle  ■ Exited",
+  "Icons  ▶ Running  □ Idle  ! Question  ■ Exited",
   "       · Not started  ? Unknown",
   "       ○ open  ◐ in_progress  ● blocked",
   "       ‖ deferred  ✓ closed  ▪ pinned",
@@ -263,16 +266,18 @@ def short_id(work_id, folder):
 
 
 def tier(row):
-  """Priority tier (FR 8): 1 needs Diego now, 5 is closed."""
-  if row["state"] in (sessions.UNKNOWN, "Exited"):
-    return 1
+  """Priority tier (FR 31): 1 a Question needs Diego now, 7 is closed.  A live
+  row with no activity sorts as Running."""
   if row["state"] == "Alive":
+    activity = (row.get("session") or {}).get("activity")
+    return {"question": 1, "idle": 4}.get(activity, 3)
+  if row["state"] in (sessions.UNKNOWN, "Exited"):
     return 2
   if row["record"]["status"] in ("in_progress", "hooked"):
-    return 3
-  if row["record"]["status"] == "closed":
     return 5
-  return 4
+  if row["record"]["status"] == "closed":
+    return 7
+  return 6
 
 
 def work_key(row):
