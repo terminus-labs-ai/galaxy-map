@@ -112,6 +112,7 @@ for line in sys.stdin:
         self.footer_has(topic, r"j/k", r"arrows|up/down|↑", r"enter", r"esc\s*(cancel|back)")
         os.write(fd, b"\r")
         records = self.state("New: record")
+        records = self.until(lambda: (lambda t: t if "No matching records" in t else None)(self.state("New: record")), "record step loaded")
         self.assertIn("No matching records", records)
         self.footer_has(records, r"id", r"title", r"filter", r"j/k", r"arrows|up/down|↑",
                         r"\+\s*create", r"esc\s*back", r"q\s*quit", lines=2)
