@@ -19,7 +19,7 @@ from gmap import mapping, sessions, tracker
 
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
-RECONCILE_SECONDS = 30  # FR 13: the agent track re-reads every 30 s.
+RECONCILE_SECONDS = 5  # FR 13: the agent track re-reads every 5 s.
 RECONCILE_TICK_MS = 1000  # Bounded key-read timeout so an idle loop still ticks.
 BUSY_TICK_MS = 100  # FR 23: key-read timeout while background work is pending.
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
