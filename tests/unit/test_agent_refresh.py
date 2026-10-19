@@ -192,7 +192,10 @@ class AgentRefresh(Fixture):
             self.alive(wid)
         ids = ["work-a", "work-b", "work-c", "work-d", "work-e", "work-f", "work-g", "work-h"]
         large = self.tmux_calls(lambda: sessions.status_all(self.root, ids))
-        self.assertLessEqual(large, small,
+        # Diego ruling (gmap-34, 2026-10-19): FR 26 adds exactly one visible-screen
+        # capture-pane per Alive owned session (2 in the small run, 7 in the large);
+        # beyond that the call count must not grow with row count.
+        self.assertLessEqual(large - 7, small - 2,
                              "batched tmux call count must not grow with row count")
 
     # -- U6: 30 s reconciliation, manual r and after-launch ------------------
