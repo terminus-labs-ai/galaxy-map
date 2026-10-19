@@ -451,8 +451,8 @@ class WorkList(TestCase):
     def test_tier_classes_and_order(self):
         tiers = [[("open", sessions.UNKNOWN), ("open", "Exited"), ("closed", "Exited"),
                   ("in_progress", sessions.UNKNOWN)],
-                 [("open", "Alive"), ("closed", "Alive"), ("in_progress", sessions.NOT_STARTED),
-                  ("hooked", sessions.NOT_STARTED)],
+                 [("open", "Alive"), ("closed", "Alive")],
+                 [("in_progress", sessions.NOT_STARTED), ("hooked", sessions.NOT_STARTED)],
                  [(status, sessions.NOT_STARTED) for status in
                   ("open", "blocked", "deferred", "pinned", "triage")],
                  [("closed", sessions.NOT_STARTED)]]
@@ -462,7 +462,7 @@ class WorkList(TestCase):
             self.assertEqual(len(found), 1, members)
             values.append(found.pop())
         self.assertEqual(values, sorted(values))
-        self.assertEqual(len(set(values)), 4)
+        self.assertEqual(len(set(values)), 5)
 
     def test_rows_sort_by_tier_then_updated_then_id_across_topics(self):
         records = [
@@ -479,7 +479,7 @@ class WorkList(TestCase):
                         state=sessions.UNKNOWN)]
         frame = self.render(records, keys=("q",))[0]
         order = sorted((r["title"] for r in records), key=lambda title: find(frame, title))
-        self.assertEqual(order, ["Unknown new", "Exited old", "Progress tie", "Hooked tie", "Alive missing",
+        self.assertEqual(order, ["Unknown new", "Exited old", "Alive missing", "Progress tie", "Hooked tie",
                                  "Blocked newer", "Deferred older", "Open missing", "Closed newest"])
         self.assertEqual(self.bar.selected()["record"]["id"], "galaxy-map-2")
 

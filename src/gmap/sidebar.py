@@ -243,14 +243,16 @@ def short_id(work_id, folder):
 
 
 def tier(row):
-  """Priority tier (FR 8): 1 needs Diego now, 4 is closed."""
+  """Priority tier (FR 8): 1 needs Diego now, 5 is closed."""
   if row["state"] in (sessions.UNKNOWN, "Exited"):
     return 1
-  if row["state"] == "Alive" or row["record"]["status"] in ("in_progress", "hooked"):
+  if row["state"] == "Alive":
     return 2
+  if row["record"]["status"] in ("in_progress", "hooked"):
+    return 3
   if row["record"]["status"] == "closed":
-    return 4
-  return 3
+    return 5
+  return 4
 
 
 def work_key(row):
