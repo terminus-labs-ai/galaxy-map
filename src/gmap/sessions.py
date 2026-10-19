@@ -9,14 +9,14 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
-from urllib.parse import quote
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from gmap.mapping import workspace
 
 HARNESSES = ("claude", "codex", "spectre")
-SPECTRE_AGENTS = ("miranda", "edi", "liara", "tali")
+SPECTRE_AGENTS = ("miranda", "edi", "liara", "tali", "vexa")
 NOT_STARTED, UNKNOWN = "Not started", "Unknown"
 
 
@@ -65,7 +65,11 @@ def scope_unit(name):
 
 def scope_limits():
   """Return (memory_max, memory_swap_max) from the config file, read fresh."""
-  path = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "gmap" / "config.toml"
+  path = (
+    Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+    / "gmap"
+    / "config.toml"
+  )
   try:
     config = tomllib.loads(path.read_text())
   except OSError:
@@ -87,7 +91,10 @@ def stop_scope(unit):
   try:
     result = subprocess.run(
       ["systemctl", "--user", "stop", unit],
-      capture_output=True, text=True, check=False, timeout=10
+      capture_output=True,
+      text=True,
+      check=False,
+      timeout=10,
     )
   except (OSError, subprocess.SubprocessError) as exc:
     raise ValueError(f"systemctl: {exc}") from exc
@@ -126,6 +133,7 @@ class ReportedFailure(ValueError):
   """A failed batched list-panes read.  Owned by the read itself: it carries
   the operator-facing message; the status surface reports it (nonzero exit,
   no traceback) instead of folding it into a row (FR 13)."""
+
   pass
 
 
@@ -159,8 +167,10 @@ def read_panes():
       "list-panes",
       "-a",
       "-F",
-      ("#{pane_id}\t#{session_name}\t#{@gmap-root}\t#{@gmap-work}\t"
-       "#{@gmap-harness}\t#{@gmap-workspace}\t#{@gmap-ready}\t#{pane_dead}\t#{pane_pid}\t#{session_id}"),
+      (
+        "#{pane_id}\t#{session_name}\t#{@gmap-root}\t#{@gmap-work}\t"
+        "#{@gmap-harness}\t#{@gmap-workspace}\t#{@gmap-ready}\t#{pane_dead}\t#{pane_pid}\t#{session_id}"
+      ),
     ),
     capture_output=True,
     text=True,
@@ -176,6 +186,7 @@ def read_panes():
     return [], message
   return [row.split("\t") for row in result.stdout.splitlines()], ""
 
+
 def _state(dead, pid, ready):
   state = UNKNOWN
   if ready == "yes":
@@ -188,6 +199,7 @@ def _state(dead, pid, ready):
       except (OSError, ValueError):
         pass
   return state
+
 
 def _session(pane, row, root, work_id):
   """Build the session dict from a verified list-panes row, or raise ValueError."""
@@ -213,12 +225,17 @@ def _session(pane, row, root, work_id):
     harness=tags["harness"],
   )
 
+
 def _matches(rows, root, work_id):
   """Owned rows for one work ID: the exact session name, or the (root, work) tags."""
   name = identity(root, work_id)
-  return [row for row in rows
-          if len(row) == 10
-          and (row[1] == name or row[2:4] == [json.dumps(str(root)), json.dumps(work_id)])]
+  return [
+    row
+    for row in rows
+    if len(row) == 10
+    and (row[1] == name or row[2:4] == [json.dumps(str(root)), json.dumps(work_id)])
+  ]
+
 
 def _occupied(rows):
   """Session names whose live panes exceed one, so any pane of such a session
@@ -229,6 +246,7 @@ def _occupied(rows):
       live[row[1]] = live.get(row[1], 0) + 1
   return {name for name, count in live.items() if count > 1}
 
+
 def _verify_row(root, work_id, row, shared):
   """Verify one candidate row against the ownership rules, returning the
   session dict; raises ValueError for any foreign or unverifiable outcome."""
@@ -236,6 +254,7 @@ def _verify_row(root, work_id, row, shared):
   if name in shared:
     raise ValueError("tmux: foreign panes share the owned session")
   return _session(pane, row, root, work_id)
+
 
 def inspect(root, work_id):
   """The owned session for one work ID (base folding rules: an unverifiable
@@ -248,6 +267,7 @@ def inspect(root, work_id):
   if len(matches) != 1:
     raise ValueError("tmux: uncertain ownership; expected one exact pane")
   return _verify_row(root, work_id, matches[0], _occupied(rows))
+
 
 def _row_view(rows, root, work_id, shared):
   """One work ID's (session, state, reason) from read rows, under the same
@@ -276,6 +296,7 @@ def status(root, work_id):
   if session is None:
     return None, NOT_STARTED, ""
   return session, session["state"], ""
+
 
 def status_all(root, work_ids):
   """Batched FR 13: one list-panes read for every work ID; each value has the
@@ -326,7 +347,9 @@ def launch(root, record, folder, harness, agent=None):
   # the tmux session is reserved, so a failure leaves no tmux session behind.
   probe = subprocess.run(
     ["systemctl", "--user", "show", "-p", "ActiveState", "--value", unit],
-    capture_output=True, text=True, timeout=10
+    capture_output=True,
+    text=True,
+    timeout=10,
   )
   if not probe.returncode and probe.stdout.strip() == "active":
     stop_scope(unit)
@@ -354,10 +377,26 @@ def launch(root, record, folder, harness, agent=None):
     tmux("set-option", "-p", "-t", pane, "@gmap-" + key, value)
   tmux("set-option", "-w", "-t", pane, "remain-on-exit", "on")
   tmux(
-    "respawn-pane", "-k", "-t", pane, "-c", str(cwd),
-    "systemd-run", "--user", "--scope", "--quiet", "--unit=" + unit,
-    "-p", "MemoryMax=" + memory_max, "-p", "MemorySwapMax=" + memory_swap_max,
-    "--", "/usr/bin/env", "SR2_SCOPE_UNIT=" + unit, native, *argv[1:]
+    "respawn-pane",
+    "-k",
+    "-t",
+    pane,
+    "-c",
+    str(cwd),
+    "systemd-run",
+    "--user",
+    "--scope",
+    "--quiet",
+    "--unit=" + unit,
+    "-p",
+    "MemoryMax=" + memory_max,
+    "-p",
+    "MemorySwapMax=" + memory_swap_max,
+    "--",
+    "/usr/bin/env",
+    "SR2_SCOPE_UNIT=" + unit,
+    native,
+    *argv[1:],
   )
   tmux("set-option", "-p", "-t", pane, "@gmap-ready", "yes")
   return inspect(root, record["id"])
