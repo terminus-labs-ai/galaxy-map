@@ -27,6 +27,14 @@ Do not treat zero discovered tests as a passing feature validation layer.
 - No deferred event daemon, notification store, plugin framework or recovery system.
 - Keep tracker/process/tmux boundaries testable; prefer plain functions and cohesive
   modules over abstractions for hypothetical future features.
+- gmap runs on Linux and macOS; sessions.platform() is the only platform source.
+- Platform branches live only in the launch command and sessions.cleanup; nothing
+  else may test the platform.
+- The full suite stays green on both platforms: tests of the systemd path pin
+  GMAP_PLATFORM=linux, tests of the darwin path pin darwin, and tests needing the
+  real macOS ps skip unless sys.platform == "darwin".
+- Memory caps are Linux-only. The Mac sweep gap (detached Apple platform binaries)
+  is documented in README, never claimed closed.
 
 ## Test ownership
 
