@@ -12,7 +12,7 @@ from gmap import sessions
 
 class Fixture(TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="gmap-test-")
+        self.temp = tempfile.TemporaryDirectory(prefix="gmap-test-", dir=os.path.realpath(tempfile.gettempdir()))
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "root"
         self.root.mkdir()

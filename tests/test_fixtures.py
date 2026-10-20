@@ -17,6 +17,10 @@ class FixtureTempdirIsolation(Fixture):
                     / sessions.identity(self.root, "controller"))
             self.assertTrue(lock.exists())
 
+    def test_temporary_directory_is_its_own_real_path(self):
+        self.assertEqual(self.temp.name, os.path.realpath(self.temp.name))
+        self.assertEqual(self.root, self.root.resolve())
+
 
 class FixtureTmuxIsolation(TestCase):
     def test_inherited_tmux_environment_is_removed_and_restored(self):
