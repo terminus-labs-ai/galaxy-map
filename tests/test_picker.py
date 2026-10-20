@@ -119,7 +119,7 @@ class Picker(Fixture):
         self.assertEqual(record["id"], "work-c")
         self.assertIn("gmap:show", record["labels"])
         session = sessions.inspect(self.root, "work-c")
-        self.assertIn(str(self.root / "a"), self.wait_output(session, "NATIVE"))
+        self.assertIn(str(self.root / "a"), self.wait_output(session, "NATIVE").replace("\n", ""))  # Long paths wrap.
         self.bar.start("codex")
         self.assertEqual(sessions.inspect(self.root, "work-c"), session)
         self.assertEqual(len([c for c in self.calls() if "update" in c]), 1)

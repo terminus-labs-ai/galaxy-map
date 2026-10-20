@@ -50,7 +50,7 @@ class Creation(Fixture):
         self.assertEqual(self.bar.selected()["record"]["id"], record["id"])
         self.assertIn(record["id"], [r["id"] for r in tracker.selected(self.root)])
         session = sessions.inspect(self.root, record["id"])
-        self.assertIn(str(self.root / "a"), self.wait_output(session, "NATIVE"))
+        self.assertIn(str(self.root / "a"), self.wait_output(session, "NATIVE").replace("\n", ""))  # Long paths wrap.
 
     def test_empty_cancel_and_whitespace_return_to_records_without_write(self):
         for keys in ((10,), ("x", 27), (127, 8, curses.KEY_BACKSPACE, 10), (" ", 10)):

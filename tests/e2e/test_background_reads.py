@@ -22,7 +22,10 @@ import subprocess
 import sys
 import termios
 import threading
+import tempfile
 import time
+from types import SimpleNamespace
+from unittest import TestCase, mock
 import warnings
 
 from tests.fixtures import Fixture
@@ -184,15 +187,12 @@ class BackgroundReadJourneys(Fixture):
         return running[-1] if running else None
 
     def bd_processes(self):
-        """Live processes running this test's substitute bd (zombies have no cmdline)."""
+        """Live processes running this test's substitute bd; zombies (STAT Z) excluded."""
         found = []
-        for proc in Path("/proc").iterdir():
-            try:
-                argv = (proc / "cmdline").read_bytes().split(b"\0")
-            except OSError:
-                continue
-            if str(self.bin / "bd").encode() in argv:
-                found.append(int(proc.name))
+        for line in sessions.ps("-ww", "-axo", "pid=,stat=,command=").splitlines():
+            fields = line.split()
+            if len(fields) > 2 and not fields[1].startswith("Z") and str(self.bin / "bd") in fields[2:]:
+                found.append(int(fields[0]))
         return found
 
     def idle(self):
@@ -280,6 +280,36 @@ class BackgroundReadJourneys(Fixture):
         self.assertEqual(self.bd_processes(), [])
         self.assertNotIn(read["pid"], {c["pid"] for c in self.calls() if c["event"] == "end"},
                          "the in-flight read was left to finish instead of terminated")
+
+
+class BdProcessesHelper(TestCase):
+    """Both journeys' bd_processes: a live substitute bd counts, a zombie does not."""
+
+    def test_live_bd_is_counted_and_a_zombie_is_not(self):
+        from tests.e2e import test_background_writes
+        temp = tempfile.TemporaryDirectory(prefix="gmap-test-")
+        self.addCleanup(temp.cleanup)
+        holder = SimpleNamespace(bin=Path(temp.name))
+        bd = holder.bin / "bd"
+        bd.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")
+        bd.chmod(0o755)
+        helpers = (BackgroundReadJourneys.bd_processes, test_background_writes.BackgroundWriteJourneys.bd_processes)
+        child = subprocess.Popen([str(bd)])
+        self.addCleanup(lambda: child.poll() is None and (child.kill(), child.wait()))
+        for helper in helpers:
+            self.assertEqual(helper(holder), [child.pid])
+        child.kill()  # Exited and not reaped: a zombie until wait().
+        deadline = time.monotonic() + 3
+        while any(helper(holder) for helper in helpers) and time.monotonic() < deadline:
+            time.sleep(.01)
+        for helper in helpers:
+            self.assertEqual(helper(holder), [])
+        child.wait()
+        # A zombie that ps still lists with its argv is excluded by its Z state.
+        listing = f"  41 S    python3 {bd} list\n  42 Z    python3 {bd}\n  43 Z+   {bd}\n  44 S    python3 {bd}x\n"
+        with mock.patch.object(sessions, "ps", return_value=listing):
+            for helper in helpers:
+                self.assertEqual(helper(holder), [41])
 
 
 if __name__ == "__main__":

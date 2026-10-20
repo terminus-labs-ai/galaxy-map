@@ -54,7 +54,7 @@ class InstalledCLI(Fixture):
         second = sessions.inspect(self.root, "work-b")
         for session, folder in ((first, "a"), (second, "b")):
             output = self.wait_output(session, "NATIVE")
-            self.assertIn(str(self.root / folder) + " []", output)
+            self.assertIn(str(self.root / folder) + " []", output.replace("\n", ""))  # Long paths wrap.
         self.attach("work-a")
         self.attach("work-b")
         self.attach("work-a")

@@ -151,7 +151,9 @@ class ChooserDiscovery(Fixture):
     def test_empty_agents_dir_draws_one_message_naming_the_directory(self):
         # AC 4: one message naming the directory; Enter launches and writes nothing.
         # (The width-30 screen clips each drawn line; compare against the clip.)
-        os.environ["SR2_HOME"] = str(Path(self.env["SR2_HOME"]) / "absent")
+        # A short fixed absent SR2_HOME keeps the message whole whatever TMPDIR is.
+        os.environ["SR2_HOME"] = "/nonexistent-gmap-sr2"
+        self.assertFalse(Path(os.environ["SR2_HOME"]).exists())
         directory = str(Path(os.environ["SR2_HOME"]) / "agents")
         message = f"spectre: no agents in {directory}"
         before = (self.root / "data.json").read_text()
@@ -159,7 +161,7 @@ class ChooserDiscovery(Fixture):
         chooser = frames[1]
         self.assertEqual(chooser[0], "Spectre: Choose agent")
         self.assertTrue(message.startswith(chooser[2].strip()))
-        self.assertIn("sr2-home", chooser[2])  # The drawn line names the directory.
+        self.assertIn(directory, chooser[2])  # The drawn line names the directory.
         self.assertEqual(chooser[3], "")
         self.assertIsNone(sessions.inspect(self.root, "work-a"))
         self.assertIsNone(sessions.inspect(self.root, "work-b"))

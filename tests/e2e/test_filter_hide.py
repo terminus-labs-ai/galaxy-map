@@ -125,7 +125,7 @@ class ActiveFilterJourneys(Fixture):
         work = self.until(started, "filtered record launches after selection refresh")
         self.wait_output(work, "NATIVE")
         self.assertEqual(work["harness"], "claude")
-        self.assertIn(str(self.root / "a"), sessions.output(work))
+        self.assertIn(str(self.root / "a"), sessions.output(work).replace("\n", ""))  # Long paths wrap.
         self.assert_view("active", ("Hidden idea",), ("Current A", "Current B"))
         expected = json.loads(json.dumps(before))
         expected["records"][2]["labels"].append("gmap:show")

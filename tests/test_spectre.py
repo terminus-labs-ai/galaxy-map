@@ -2,6 +2,7 @@
 from tests.unit.test_filter_hide import drive
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -113,7 +114,10 @@ class Spectre(Fixture):
             with self.assertRaisesRegex(ValueError, "launch: native harness unavailable"):
                 sessions.start(self.root, self.records[0], dict(path=self.root / "a"), "spectre")
         # Hide any real Spectre binary as well; keep Python, bd and tmux available.
-        with patch.dict(self.env, PATH=str(self.bin) + ":/usr/bin:/bin"):
+        tmux_only = Path(self.temp.name) / "tmux-only"
+        tmux_only.mkdir()
+        (tmux_only / "tmux").symlink_to(shutil.which("tmux"))
+        with patch.dict(self.env, PATH=str(self.bin) + ":" + str(tmux_only) + ":/usr/bin:/bin"):
             self.assertIn("launch: native harness unavailable",
                           self.cli("start", "work-a", "--harness", "spectre", ok=False))
         self.assertIsNone(sessions.inspect(self.root, "work-a"))

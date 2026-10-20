@@ -314,8 +314,10 @@ for line in sys.stdin:
 
     def test_j9_missing_agents_dir_shows_one_message_and_touches_nothing(self):
         # AC 4: empty chooser, Enter does not launch and writes no label.
-        # A short SR2_HOME keeps the drawn message whole on the 58-cell sidebar.
-        absent = self.sr2_home.parent / "x"
+        # A short fixed SR2_HOME keeps the drawn message whole on the 58-cell
+        # sidebar whatever TMPDIR is.
+        absent = Path("/nonexistent-gmap-sr2")
+        self.assertFalse(absent.exists())
         self.env["SR2_HOME"] = str(absent)
         os.environ["SR2_HOME"] = self.env["SR2_HOME"]
         directory = str(absent / "agents")

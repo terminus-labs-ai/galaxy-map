@@ -202,15 +202,12 @@ class BackgroundWriteJourneys(Fixture):
         return next(r for r in data["records"] if r["id"] == work_id)["labels"]
 
     def bd_processes(self):
-        """Live processes running this test's substitute bd (zombies have no cmdline)."""
+        """Live processes running this test's substitute bd; zombies (STAT Z) excluded."""
         found = []
-        for proc in Path("/proc").iterdir():
-            try:
-                argv = (proc / "cmdline").read_bytes().split(b"\0")
-            except OSError:
-                continue
-            if str(self.bin / "bd").encode() in argv:
-                found.append(int(proc.name))
+        for line in sessions.ps("-ww", "-axo", "pid=,stat=,command=").splitlines():
+            fields = line.split()
+            if len(fields) > 2 and not fields[1].startswith("Z") and str(self.bin / "bd") in fields[2:]:
+                found.append(int(fields[0]))
         return found
 
     def exited(self):

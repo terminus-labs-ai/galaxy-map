@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -230,7 +231,7 @@ class SessionScope(Fixture):
         # but no systemd-run.
         clean = Path(self.temp.name) / "clean"
         clean.mkdir()
-        (clean / "tmux").symlink_to("/usr/bin/tmux")
+        (clean / "tmux").symlink_to(shutil.which("tmux"))
         old_path = os.environ["PATH"]
         os.environ["PATH"] = str(self.bin) + ":" + str(clean)
         self.addCleanup(lambda: os.environ.__setitem__("PATH", old_path))
