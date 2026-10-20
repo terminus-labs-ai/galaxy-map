@@ -1,9 +1,23 @@
 from tests.unit.test_filter_hide import drive
 import curses
+from contextlib import ExitStack
 from unittest.mock import patch
 from fixtures import Fixture
 from gmap import sessions, sidebar
 from tests.unit.test_row_format import Screen as Cells
+
+
+def mouse_v1():
+    """Simulate ncurses mouse version 1 (the macOS venv's ncurses 6.0): no BUTTON5_*
+    constants and the v1 bit layout. On a real v1 curses this changes nothing."""
+    stack = ExitStack()
+    for name, value in (("BUTTON4_PRESSED", 0x80000), ("REPORT_MOUSE_POSITION", 0x8000000),
+                        ("ALL_MOUSE_EVENTS", 0x7ffffff)):
+        stack.enter_context(patch.object(curses, name, value))
+    for name in [name for name in dir(curses) if name.startswith("BUTTON5_")]:
+        stack.enter_context(patch.object(curses, name))
+        delattr(curses, name)  # patch.object restores the original on exit.
+    return stack
 
 
 class Screen(Cells):
@@ -51,12 +65,12 @@ class SidebarKeys(Fixture):
         # The keys panel grows with the icon legend; leave room for all of it plus the footer.
         return max(20, len(sidebar.KEYS) + 6)
 
-    def run_keys(self, *keys, mouse_y=1):
+    def run_keys(self, *keys, mouse_y=1, state=curses.BUTTON1_CLICKED):
         screen = Screen([ord(k) if isinstance(k, str) else k for k in keys], self.height())
         with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
                 patch("gmap.sidebar.curses.curs_set"), \
                 patch("gmap.sidebar.curses.getmouse",
-                      return_value=(0, 0, mouse_y, 0, curses.BUTTON1_CLICKED)):
+                      return_value=(0, 0, mouse_y, 0, state)):
             self.bar.run(screen)
         self.reversed = screen.reversed
         return screen.frames
@@ -93,6 +107,19 @@ class SidebarKeys(Fixture):
         self.assertEqual(self.bar.selected()["record"]["id"], "work-b")
         self.assertEqual(self.body(frames[5]), sidebar.KEYS)  # q quits with the panel open.
         self.assertTrue(self.bar.keys)
+
+    def test_click_selects_row_on_mouse_v1_as_on_v2(self):
+        # AC9: without BUTTON5_PRESSED a left click still selects the clicked row.
+        for state in (curses.BUTTON1_CLICKED, curses.BUTTON1_PRESSED):
+            with self.subTest(state=state):
+                self.bar.select(0)
+                v2 = self.run_keys(curses.KEY_MOUSE, "q", mouse_y=2, state=state)
+                self.bar.select(0)
+                with mouse_v1():
+                    v1 = self.run_keys(curses.KEY_MOUSE, "q", mouse_y=2, state=state)
+                self.assertEqual(self.reversed[1], [2])
+                self.assertEqual(self.bar.selected()["record"]["id"], "work-a")
+                self.assertEqual(v1, v2)
 
     def test_keys_fit_sidebar_without_colour(self):
         self.assertIn("Ctrl-b Ctrl-b       send Ctrl-b to work terminal", sidebar.KEYS)

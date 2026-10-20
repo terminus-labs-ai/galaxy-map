@@ -3,12 +3,13 @@ from tests.unit.test_filter_hide import drive
 import curses
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # tests/ for standalone discovery.
 from fixtures import Fixture
-from test_sidebar_keys import Screen
+from test_sidebar_keys import Screen, mouse_v1
 from gmap import sessions, sidebar
 
 REAL_RUN = subprocess.run  # Captured before any patch so record() can delegate for real.
@@ -81,7 +82,7 @@ class WheelList(MouseRun):
         index, shown = self.bar.index, self.bar.shown
         max_top = len(self.bar.rows) - self.body
         # Scroll down past the last page, then back up past the first page.
-        states = [curses.BUTTON5_PRESSED] * (max_top + 4) \
+        states = [sidebar.wheel_down()] * (max_top + 4) \
             + [curses.BUTTON4_PRESSED] * (max_top + 4)
         frames = self.run_events([], [(state, 1) for state in states], self.height)
         # Initial frame: first visible row is the first record row.
@@ -98,7 +99,7 @@ class WheelList(MouseRun):
     def test_wheel_clamps_at_both_ends_and_keeps_a_full_last_page(self):
         max_top = len(self.bar.rows) - self.body
         states = [curses.BUTTON4_PRESSED] * 4 \
-            + [curses.BUTTON5_PRESSED] * (len(self.bar.rows) + 4)
+            + [sidebar.wheel_down()] * (len(self.bar.rows) + 4)
         frames = self.run_events([], [(state, 1) for state in states], self.height)
         # Clamped at the top: first two frames are identical.
         self.assertEqual(frames[0], frames[1])
@@ -112,7 +113,7 @@ class WheelList(MouseRun):
     def test_keys_arrows_enter_and_click_follow_after_wheel(self):
         # Wheel down to move the view, then j/k/Enter/click act on the existing selection.
         keys = [curses.KEY_MOUSE, ord("j"), ord("k"), ord("q")]
-        events = [(curses.BUTTON5_PRESSED, 1)]
+        events = [(sidebar.wheel_down(), 1)]
         before = self.bar.selected()["record"]["id"]
         frames = self.run_events(keys, events, self.height)
         # After wheel down, the view scrolled; selection is unchanged.
@@ -123,7 +124,7 @@ class WheelList(MouseRun):
     def test_wheel_on_keys_panel_does_nothing(self):
         # run_events appends ord("q") to quit; the two wheel events arrive while the panel is open.
         keys = [ord("?")]
-        events = [(curses.BUTTON5_PRESSED, 1), (curses.BUTTON4_PRESSED, 1)]
+        events = [(sidebar.wheel_down(), 1), (curses.BUTTON4_PRESSED, 1)]
         frames = self.run_events(keys, events, self.height)
         self.assertTrue(self.bar.keys)
         # The keys panel is drawn at full height; wheel events do not scroll it.
@@ -160,7 +161,7 @@ class WheelOverlay(MouseRun):
 
     def test_wheel_moves_topic_picker_highlight_like_arrow_keys(self):
         wheel = self.frames_for(["n", 10, "W", "W", "W", 27, 27],
-                                [curses.BUTTON5_PRESSED, curses.BUTTON5_PRESSED,
+                                [sidebar.wheel_down(), sidebar.wheel_down(),
                                  curses.BUTTON4_PRESSED])
         keys = self.frames_for(["n", 10, curses.KEY_DOWN, curses.KEY_DOWN, curses.KEY_UP,
                                 27, 27], [])
@@ -172,13 +173,58 @@ class WheelOverlay(MouseRun):
 
     def test_wheel_moves_agent_chooser_highlight_like_arrow_keys(self):
         wheel = self.frames_for(["s", "W", "W", 27],
-                                [curses.BUTTON5_PRESSED, curses.BUTTON4_PRESSED])
+                                [sidebar.wheel_down(), curses.BUTTON4_PRESSED])
         keys = self.frames_for(["s", curses.KEY_DOWN, curses.KEY_UP, 27], [])
         self.assertEqual(wheel, keys)
         self.assertEqual(wheel[1][0], "Spectre: Choose agent")
         self.assertIn("Miranda", wheel[1])
         self.assertIn("EDI", wheel[2])
         self.assertIn("Miranda", wheel[3])
+
+
+class MouseV1:
+    """AC9: rerun a wheel class under ncurses mouse version 1 (no BUTTON5_PRESSED)."""
+
+    def setUp(self):
+        self.enterContext(mouse_v1())
+        super().setUp()
+
+
+class WheelListV1(MouseV1, WheelList):
+    def test_wheel_down_is_report_mouse_position(self):
+        self.assertEqual(sidebar.wheel_down(), curses.REPORT_MOUSE_POSITION)
+        self.assertEqual(sidebar.wheel_down(), 0x8000000)
+        self.assertEqual(curses.BUTTON4_PRESSED, 0x80000)
+
+    def test_v1_button4_double_click_is_not_wheel_down(self):
+        # 0x200000 is BUTTON5_PRESSED on v2 but BUTTON4_DOUBLE_CLICKED on v1.
+        top, index = self.bar.top, self.bar.index
+        frames = self.run_events([], [(0x200000, 1)] * 3, self.height)
+        self.assertEqual(frames[1:4], [frames[0]] * 3)
+        self.assertEqual((self.bar.top, self.bar.index), (top, index))
+
+
+class WheelOverlayV1(MouseV1, WheelOverlay):
+    pass
+
+
+class MouseMask(MouseRun):
+    def mask(self):
+        with patch("gmap.sidebar.curses.mousemask") as mousemask, \
+                patch("gmap.sidebar.curses.mouseinterval"), patch("gmap.sidebar.curses.curs_set"):
+            self.bar.run(Screen([ord("q")]))
+        return mousemask.call_args_list
+
+    @unittest.skipUnless(hasattr(curses, "BUTTON5_PRESSED"), "needs ncurses mouse version 2")
+    def test_mouse_v2_mask_is_all_mouse_events(self):
+        self.assertEqual(self.mask(), [((curses.ALL_MOUSE_EVENTS,),)])
+
+    def test_mouse_v1_mask_adds_report_mouse_position(self):
+        with mouse_v1():
+            self.assertEqual(self.mask(),
+                             [((curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION,),)])
+            self.assertNotEqual(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION,
+                                curses.ALL_MOUSE_EVENTS)
 
 
 class ViewerMouse(MouseRun):

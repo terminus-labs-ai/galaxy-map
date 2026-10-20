@@ -91,6 +91,12 @@ _status = sessions.status  # Anchor: if gmap.sessions.status is substituted (the
 # instead of the batched read.
 
 
+def wheel_down():
+  """The wheel-down event state, read at call time. Mouse version 1 (macOS ncurses 6.0)
+  has no BUTTON5_*; its wheel-down arrives as REPORT_MOUSE_POSITION."""
+  return getattr(curses, "BUTTON5_PRESSED", curses.REPORT_MOUSE_POSITION)
+
+
 def reconcile_seconds():
   """FR 13: the user-configured reconciliation cadence, read fresh."""
   path = sessions.config_path()
@@ -1470,7 +1476,9 @@ class Sidebar:
     return [head + title + '"?', "[y] close / other cancels"]
 
   def run(self, screen):
-    curses.mousemask(curses.ALL_MOUSE_EVENTS)
+    # Mouse v1 getmouse() fails on wheel-down unless REPORT_MOUSE_POSITION is in the mask.
+    curses.mousemask(curses.ALL_MOUSE_EVENTS if hasattr(curses, "BUTTON5_PRESSED")
+                     else curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
     curses.mouseinterval(0)
     try:
       curses.curs_set(0)
@@ -1528,7 +1536,7 @@ class Sidebar:
           _, _, row_y, _, state = curses.getmouse()
         except curses.error:
           continue
-        if state & (curses.BUTTON4_PRESSED | curses.BUTTON5_PRESSED):
+        if state & (curses.BUTTON4_PRESSED | wheel_down()):
           step = curses.KEY_UP if state & curses.BUTTON4_PRESSED else curses.KEY_DOWN
           if self.agent_choice is not None:
             self.agent_key(step)
