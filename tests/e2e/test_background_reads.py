@@ -270,8 +270,9 @@ class BackgroundReadJourneys(Fixture):
         self.assertEqual(self.until(exited, "installed gmap exits", timeout=READ), [0])
 
         def sidebar_gone():
-            stat = Path(f"/proc/{sidebar_pid}/stat")
-            return not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z"
+            stat = subprocess.run(["ps", "-o", "stat=", "-p", str(sidebar_pid)],
+                                  capture_output=True, text=True).stdout.strip()
+            return not stat or stat.startswith("Z")
         self.until(sidebar_gone, "sidebar process exits", timeout=READ)
         abandoned = time.time()
         self.assertLess(abandoned, read["at"] + READ, "quit waited for the read")
