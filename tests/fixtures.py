@@ -1,6 +1,7 @@
 """Disposable rooted tracker/native substitutes and private tmux only."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -27,6 +28,13 @@ class Fixture(TestCase):
         self.old_env = dict(os.environ)
         os.environ.clear()
         os.environ.update(self.env)
+        # Spectre agents are discovered from $SR2_HOME/agents (gmap.sessions);
+        # point it at a fixture roster so no test reads the developer's ~/.sr2.
+        self.sr2_home = Path(self.temp.name) / "sr2-home"
+        self.agents = self.sr2_home / "agents"
+        self.agent_roster("miranda", "edi", "liara", "tali", "vexa")
+        self.env["SR2_HOME"] = str(self.sr2_home)
+        os.environ["SR2_HOME"] = str(self.sr2_home)
         self.old_tempdir = tempfile.tempdir
         tempfile.tempdir = self.temp.name
         self.addCleanup(self.restore)
@@ -115,6 +123,18 @@ for line in sys.stdin:
 
     def save(self):
         (self.root / "data.json").write_text(json.dumps(self.data))
+
+    def agent_roster(self, *names):
+        """Replace the fixture agents dir with base.yaml plus one named YAML
+        per stem in names; returns the dir.  Reads are fresh per call in
+        gmap.sessions, so tests may rewrite the roster at any time."""
+        shutil.rmtree(self.agents, ignore_errors=True)
+        self.agents.mkdir(parents=True)
+        (self.agents / "base.yaml").write_text("# shared squadron config\nmodels: {}\n")
+        for name in names:
+            (self.agents / (name + ".yaml")).write_text(
+                "extends: base.yaml\nagent:\n  name: " + name + "\n")
+        return self.agents
 
     def cli(self, *args, ok=True):
         result = subprocess.run([self.gmap, *args], cwd=self.root, env=self.env,

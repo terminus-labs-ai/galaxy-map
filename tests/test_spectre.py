@@ -1,7 +1,9 @@
 """Spectre uses the same owned native terminals as the existing harnesses."""
 from tests.unit.test_filter_hide import drive
 import json
+import os
 import time
+from pathlib import Path
 from unittest.mock import patch
 from fixtures import Fixture
 import test_cli
@@ -60,6 +62,41 @@ class Spectre(Fixture):
                 self.assertIn(repr(["--agent", "miranda",
                                     "--session-id", "work-a"]), output)
                 sessions.tmux("kill-session", "-t", session["name"])
+
+    def test_cli_accepts_every_discovered_agent_and_rejects_undiscovered(self):
+        # AC 3: discovery drives acceptance; the roster is read per invocation.
+        for agent in ("edi", "liara", "miranda", "tali", "vexa"):
+            with self.subTest(agent=agent):
+                self.assertIn("Alive", self.cli("start", "work-a", "--harness", "spectre",
+                                                "--agent", agent))
+                session = sessions.inspect(self.root, "work-a")
+                self.wait_output(session, "NATIVE")
+                output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
+                self.assertIn(repr(["--agent", agent, "--session-id", "work-a"]), output)
+                sessions.tmux("kill-session", "-t", session["name"])
+        for agent in ("diego", ""):
+            with self.subTest(agent=agent):
+                self.assertIn("agent", self.cli("start", "work-a", "--harness", "spectre",
+                                                "--agent", agent, ok=False))
+                self.assertIsNone(sessions.inspect(self.root, "work-a"))
+
+    def test_dropping_an_agent_yaml_needs_no_restart(self):
+        # Read fresh per call: the CLI sees a roster edit on the next invocation.
+        (Path(self.env["SR2_HOME"]) / "agents" / "vexa.yaml").unlink()
+        self.assertIn("agent", self.cli("start", "work-a", "--harness", "spectre",
+                                        "--agent", "vexa", ok=False))
+        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+
+    def test_cli_without_agents_names_the_directory_and_launches_nothing(self):
+        # AC 4: one message naming the directory, no launch, no label write.
+        os.environ["SR2_HOME"] = str(Path(self.env["SR2_HOME"]) / "absent")
+        self.env["SR2_HOME"] = os.environ["SR2_HOME"]  # The installed CLI reads it too.
+        before = (self.root / "data.json").read_text()
+        directory = str(Path(os.environ["SR2_HOME"]) / "agents")
+        self.assertIn(f"spectre: no agents in {directory}",
+                      self.cli("start", "work-a", "--harness", "spectre", ok=False))
+        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+        self.assertEqual((self.root / "data.json").read_text(), before)
 
     def test_unknown_owned_terminal_blocks_open_and_retry(self):
         self.cli("start", "work-a", "--harness", "spectre")

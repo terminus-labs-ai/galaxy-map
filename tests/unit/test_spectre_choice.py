@@ -68,16 +68,17 @@ class SpectreChoice(Fixture):
 
     def assert_choice(self, screen, frame, agent):
         text = " ".join(screen.frames[frame]).lower()
-        for name in ("miranda", "edi", "liara", "tali"):
+        for name in ("miranda", "edi", "liara", "tali", "vexa"):
             self.assertIn(name, text)
         self.assertEqual(len(screen.focus[frame]), 1)
-        self.assertIn(agent, screen.focus[frame][0].lower())
+        # The focus row is the one reverse-video line; match it exactly.
+        self.assertEqual(screen.focus[frame][0].strip().lower(), agent)
 
-    def test_ordinary_escape_restores_work_and_resets_miranda_without_writes(self):
+    def test_ordinary_escape_restores_default_and_resets_selection_without_writes(self):
         before = (self.root / "data.json").read_text()
-        screen = self.run_keys("s", curses.KEY_DOWN, 27, "s", 27, "q")
+        screen = self.run_keys("s", curses.KEY_UP, 27, "s", 27, 27, "q")
         self.assert_choice(screen, 1, "miranda")
-        self.assert_choice(screen, 2, "edi")
+        self.assert_choice(screen, 2, "liara")
         self.assertEqual(screen.frames[3], screen.frames[0])
         self.assertEqual(screen.focus[3], screen.focus[0])
         self.assert_choice(screen, 4, "miranda")
@@ -85,22 +86,25 @@ class SpectreChoice(Fixture):
         self.assertEqual((self.root / "data.json").read_text(), before)
         self.assertIsNone(sessions.inspect(self.root, "work-b"))  # The selected first row.
 
-    def test_picker_escape_restores_harness_and_resets_miranda_without_writes(self):
+    def test_picker_escape_restores_harness_and_resets_selection_without_writes(self):
         before = (self.root / "data.json").read_text()
-        screen = self.run_keys("n", 10, 10, "s", curses.KEY_DOWN, 27, "s", 27, "q")
+        screen = self.run_keys("n", 10, 10, "s", curses.KEY_UP, 27, "s", 27, "q")
         self.assert_choice(screen, 4, "miranda")
-        self.assert_choice(screen, 5, "edi")
+        self.assert_choice(screen, 5, "liara")
         self.assertEqual(screen.frames[6], screen.frames[3])
         self.assert_choice(screen, 7, "miranda")
         self.assertEqual(self.writes(), [])
         self.assertEqual((self.root / "data.json").read_text(), before)
         self.assertIsNone(sessions.inspect(self.root, "work-c"))
 
-    def test_chooser_arrows_follow_supported_order_and_clamp_at_both_ends(self):
+    def test_chooser_arrows_follow_sorted_order_and_clamp_at_both_ends(self):
+        # The discovered roster is sorted: edi, liara, miranda, tali, vexa.
+        # The chooser opens on the default (miranda); arrows clamp at both ends.
         screen = self.run_keys("s", curses.KEY_UP,
                                *([curses.KEY_DOWN] * 5), *([curses.KEY_UP] * 5), 27, "q")
-        for frame, agent in enumerate(("miranda", "miranda", "edi", "liara", "tali", "vexa",
-                                       "vexa", "tali", "liara", "edi", "miranda", "miranda"), 1):
+        for frame, agent in enumerate(("miranda", "liara", "miranda", "tali", "vexa",
+                                       "vexa", "vexa", "tali", "miranda", "liara", "edi",
+                                       "edi"), 1):
             self.assert_choice(screen, frame, agent)
         self.assertEqual(self.writes(), [])
         self.assertIsNone(sessions.inspect(self.root, "work-b"))
@@ -109,7 +113,7 @@ class SpectreChoice(Fixture):
         # Ordinary origin acts on the selected first row: in_progress work-b in folder b sorts first.
         for origin, work_id, folder, agent, arrows in (
                 ((), "work-b", "b", "miranda", ()),
-                (("n", 10, 10), "work-c", "a", "tali", (curses.KEY_DOWN,) * 3)):
+                (("n", 10, 10), "work-c", "a", "edi", (curses.KEY_UP,) * 2)):
             with self.subTest(origin=origin):
                 def confirm(screen):
                     self.assert_choice(screen, -1, agent)

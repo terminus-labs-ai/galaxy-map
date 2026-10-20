@@ -119,13 +119,14 @@ for line in sys.stdin:
                           heading)
 
     def chooser(self, agent="Miranda"):
+        # gmap-48: the chooser lists the discovered roster in sorted order.
         def complete():
             text = self.screen()
             return text if (text.startswith("Spectre: Choose agent") and
-                            text.splitlines()[2:6] == ["Miranda", "EDI", "Liara", "Tali"] and
+                            text.splitlines()[2:7] == ["EDI", "Liara", "Miranda", "Tali", "Vexa"] and
                             "Enter Launch" in text.splitlines()[-1]) else None
         text = self.until(complete, "complete chooser frame")
-        self.assertEqual(text.splitlines()[2:6], ["Miranda", "EDI", "Liara", "Tali"])
+        self.assertEqual(text.splitlines()[2:7], ["EDI", "Liara", "Miranda", "Tali", "Vexa"])
         footer = text.splitlines()[-1]
         for action in ("Up/Down Choose agent", "Enter Launch", "Esc Back", "q Quit"):
             self.assertIn(action, footer)
@@ -210,12 +211,14 @@ for line in sys.stdin:
                    "second work selected")
         os.write(fd, b"s")
         self.chooser()
-        for agent in ("EDI", "Liara", "Tali"):
-            os.write(fd, b"\x1bOB")
+        for agent in ("Liara", "EDI"):
+            os.write(fd, b"\x1bOA")
             self.chooser(agent)
+            time.sleep(.15)  # Let the first key draw before the next arrives.
         os.write(fd, b"\r")
         self.state("Galaxy Map")
-        second = self.assert_native("work-b", "tali", "b")
+        # Sorted roster: Miranda up twice selects EDI.
+        second = self.assert_native("work-b", "edi", "b")
         before = self.launches()
         os.write(fd, b"s")
         self.chooser()
@@ -269,6 +272,73 @@ for line in sys.stdin:
                 self.wait_output(original, "USER:preserved")
                 self.assertEqual(self.durable(), self.original_data)
                 self.assertEqual(self.writes(), [])
+
+    def test_j8_discovered_roster_chooses_sorted_agents_and_rejects_undiscovered(self):
+        # AC 1: the chooser lists the discovered roster in sorted order, base
+        # excluded, and Enter launches sr2-spectre --agent <stem> --session-id <work id>.
+        pid, fd = self.pty()
+        self.state("Galaxy Map")
+        os.write(fd, b"a")
+        self.until(lambda: "work-a Current A" in self.screen() and
+                   "all" in self.screen().splitlines()[0], "all work ready")
+        os.write(fd, b"s")
+        text = self.state("Spectre: Choose agent")
+        self.assertEqual(text.splitlines()[2:7],
+                         ["EDI", "Liara", "Miranda", "Tali", "Vexa"])
+        self.assertEqual(self.launches(), [])
+        self.assertEqual(self.writes(), [])
+        os.write(fd, b"\r")  # The default selection is Miranda; the selected
+        # row is work-b (in_progress sorts first), as j2 establishes.
+        self.state("Galaxy Map")
+        self.assert_native("work-b", "miranda", "b")
+        os.write(fd, b"j")  # Move the selection to work-a, as j2 does.
+        self.until(lambda: "work-a Current A" in self.screen() and
+                   re.search(r"\x1b\[[0-9;]*7[0-9;]*m[^\n]*work-a",
+                             self.screen(styled=True)), "second work selected")
+        os.write(fd, b"s")
+        self.chooser()
+        os.write(fd, b"\x1bOB")  # Down from Miranda selects Tali.
+        os.write(fd, b"\r")
+        self.state("Galaxy Map")
+        self.assert_native("work-a", "tali", "a")
+        # The sidebar holds the root controller, so a CLI start is rejected
+        # while it runs; the launches stay untouched either way.
+        self.cli("start", "work-a", "--harness", "spectre", "--agent", "diego", ok=False)
+        self.assertEqual(len(self.launches()), 2)
+        os.write(fd, b"q")
+        self.exited(pid)
+        # With the sidebar gone, the undiscovered name is rejected by discovery.
+        self.assertIn("agent must be supported", self.cli("start", "work-a", "--harness",
+                                                          "spectre", "--agent", "diego", ok=False))
+        self.assertEqual(len(self.launches()), 2)
+
+    def test_j9_missing_agents_dir_shows_one_message_and_touches_nothing(self):
+        # AC 4: empty chooser, Enter does not launch and writes no label.
+        # A short SR2_HOME keeps the drawn message whole on the 58-cell sidebar.
+        absent = self.sr2_home.parent / "x"
+        self.env["SR2_HOME"] = str(absent)
+        os.environ["SR2_HOME"] = self.env["SR2_HOME"]
+        directory = str(absent / "agents")
+        self.assertLess(len(f"spectre: no agents in {directory}"), 58)
+        pid, fd = self.pty()
+        self.state("Galaxy Map")
+        os.write(fd, b"a")
+        self.until(lambda: "work-a Current A" in self.screen() and
+                   "all" in self.screen().splitlines()[0], "all work ready")
+        os.write(fd, b"s")
+        text = self.state("Spectre: Choose agent")
+        self.assertEqual(text.splitlines()[2], f"spectre: no agents in {directory}")
+        os.write(fd, b"\r")
+        # Enter on the empty chooser reports the message and stays put: no
+        # launch, no selection-label write, no return to the work list.
+        text = self.state("Spectre: Choose agent")
+        self.assertEqual(text.splitlines()[2], f"spectre: no agents in {directory}")
+        self.assertEqual(self.launches(), [])
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.durable(), self.original_data)
+        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+        os.write(fd, b"q")
+        self.exited(pid)
 
     def chooser_quit(self, picker):
         self.cli("start", "work-a", "--harness", "spectre")

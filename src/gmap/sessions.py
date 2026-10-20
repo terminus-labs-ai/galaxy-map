@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
+import yaml
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -16,24 +17,86 @@ from urllib.parse import quote
 from gmap.mapping import workspace
 
 HARNESSES = ("claude", "codex", "spectre")
-SPECTRE_AGENTS = ("miranda", "edi", "liara", "tali", "vexa")
 NOT_STARTED, UNKNOWN = "Not started", "Unknown"
+# The squadron roster is data in the sr2-spectre home, not a gmap constant:
+# every <agents dir>/*.yaml whose config carries an agent name is an agent.
+# base.yaml is the shared squadron config: the one file there with no agent
+# name, so it is never an agent.
+BASE_AGENT = "base"
+# The default agent when discovery finds it; never launched when the
+# discovered roster does not hold it (the first sorted agent takes it).  The
+# one permitted roster name in src/gmap (AC 5): the bead's design names this
+# default, and GMAP_DEFAULT_AGENT overrides it so the suite proves the
+# fallback picks a discovered name, never a hardcoded one.
+PREFERRED_DEFAULT = "miranda"
+
+
+def preferred_default():
+  return os.environ.get("GMAP_DEFAULT_AGENT", PREFERRED_DEFAULT)
+
+
+def agents_dir():
+  """The squadron agents directory, resolved like sr2-spectre's SR2_HOME:
+  $SR2_HOME/agents, else ~/.sr2/agents."""
+  home = os.environ.get("SR2_HOME")
+  root = Path(home).expanduser() if home else Path.home() / ".sr2"
+  return root / "agents"
+
+
+def spectre_agents():
+  """The discovered roster: sorted stems of <agents dir>/*.yaml except base,
+  the shared squadron config (the only file there with no agent.name).  Read
+  fresh per call, so a new agent YAML needs no gmap restart; a missing or
+  empty directory discovers no agents."""
+  try:
+    files = sorted(agents_dir().glob("*.yaml"))
+  except OSError:
+    return ()
+  agents = []
+  for file in files:
+    if file.stem == BASE_AGENT:
+      continue
+    try:
+      data = yaml.safe_load(file.read_text())
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+      data = None
+    if isinstance(data, dict) and (data.get("agent") or {}).get("name"):
+      agents.append(file.stem)
+  return tuple(agents)
+
+
+def no_agents_message():
+  return f"spectre: no agents in {agents_dir()}"
+
+
+def default_agent(agents):
+  """The agent to launch when none is chosen: the preferred default when
+  discovered, else the first agent in sorted order; never a name that does
+  not exist."""
+  if not agents:
+    raise ValueError(no_agents_message())
+  preferred = preferred_default()
+  return preferred if preferred in agents else agents[0]
 
 
 def native_command(harness, record, agent=None):
   """Build the native harness argv for this work record."""
-  if agent is not None and (harness != "spectre" or agent not in SPECTRE_AGENTS):
+  if harness != "spectre":
+    if agent is not None:
+      raise ValueError("launch: agent must be supported and used with Spectre")
+    return [harness]
+  agents = spectre_agents()
+  if agent is None:
+    agent = default_agent(agents)
+  elif agent not in agents:
     raise ValueError("launch: agent must be supported and used with Spectre")
-  if harness == "spectre":
-    agent = "miranda" if agent is None else agent
-    return [
-      "sr2-spectre",
-      "--agent",
-      agent,
-      "--session-id",
-      record["id"],
-    ]
-  return [harness]
+  return [
+    "sr2-spectre",
+    "--agent",
+    agent,
+    "--session-id",
+    record["id"],
+  ]
 
 
 def identity(root, work_id):

@@ -137,7 +137,8 @@ def open_frontend(root):
         size = shutil.get_terminal_size()
         env = [
           item
-          for key in ("PATH", "PYTHONPATH", "GMAP_TMUX_SOCKET")
+          # SR2_HOME carries the discovered Spectre roster into the sidebar.
+          for key in ("PATH", "PYTHONPATH", "GMAP_TMUX_SOCKET", "SR2_HOME")
           if key in os.environ
           for item in ("-e", key + "=" + os.environ[key])
         ]
@@ -1177,8 +1178,18 @@ class Sidebar:
       )
 
   def choose_agent(self, record, origin):
-    self.agent_choice = dict(record=record, origin=origin, index=0)
+    # The chooser opens on the default agent: the preferred default when
+    # discovered, else the first agent in sorted order; an empty roster
+    # selects nothing.
+    agents = sessions.spectre_agents()
+    index = agents.index(sessions.default_agent(agents)) if agents else 0
+    self.agent_choice = dict(record=record, origin=origin, index=index)
     self.message = ""
+
+  def agent_label(self, stem):
+    """Display label from the file stem, no name literals: a stem of three
+    characters or fewer renders uppercase, a longer stem title-case."""
+    return stem.upper() if len(stem) <= 3 else stem.title()
 
   def agent_key(self, key):
     if self.agent_choice is None or key == ord("q"):
@@ -1188,12 +1199,20 @@ class Sidebar:
       self.agent_choice = None
       self.message = ""
     elif key in (curses.KEY_DOWN, curses.KEY_UP):
+      agents = sessions.spectre_agents()
+      if not agents:
+        return True
       delta = 1 if key == curses.KEY_DOWN else -1
       choice["index"] = min(
-        max(choice["index"] + delta, 0), len(sessions.SPECTRE_AGENTS) - 1
+        max(choice["index"] + delta, 0), len(agents) - 1
       )
     elif key in (10, 13, curses.KEY_ENTER):
-      agent = sessions.SPECTRE_AGENTS[choice["index"]]
+      agents = sessions.spectre_agents()
+      if not agents:
+        # No roster: Enter neither launches nor writes a selection label.
+        self.message = sessions.no_agents_message()
+        return True
+      agent = agents[choice["index"]]
       self.agent_choice = None
       if choice["origin"] == "harness":
         self.pick_harness("spectre", agent)
@@ -1339,12 +1358,16 @@ class Sidebar:
       put(0, "Spectre: Choose agent", curses.A_BOLD)
       record = choice["record"]
       put(1, f"{record['id']} {record['title']}")
-      for i, agent in enumerate(sessions.SPECTRE_AGENTS):
-        put(
-          i + 2,
-          "EDI" if agent == "edi" else agent.title(),
-          curses.A_REVERSE if i == choice["index"] else 0,
-        )
+      agents = sessions.spectre_agents()
+      if not agents:
+        put(2, sessions.no_agents_message())
+      else:
+        for i, stem in enumerate(agents):
+          put(
+            i + 2,
+            self.agent_label(stem),
+            curses.A_REVERSE if i == choice["index"] else 0,
+          )
     elif self.picker:
       picker = self.picker
       put(0, f"New: {picker['step']} {picker['filter']}", curses.A_BOLD)

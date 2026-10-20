@@ -40,14 +40,19 @@ gmap select <work-id>
 gmap start <work-id> --harness claude
 gmap start <other-work-id> --harness codex
 gmap start <spectre-work-id> --harness spectre
-gmap start <other-spectre-work-id> --harness spectre --agent tali
+gmap start <other-spectre-work-id> --harness spectre --agent <discovered-name>
 gmap open <work-id>
 gmap status <work-id>
 ~~~
 
-Spectre defaults to Miranda regardless of the record's assignee. Use --agent
-miranda, edi, liara or tali to choose explicitly; --agent requires Spectre.
-Its session ID is the work ID. Agent choice never changes tracker fields.
+Spectre agents are discovered from `$SR2_HOME/agents` (default `~/.sr2/agents`):
+every `*.yaml` there is an agent, named by its file stem, except `base.yaml`,
+the shared squadron config. The list is read fresh on each use, so adding an
+agent file needs no restart. Without `--agent`, gmap launches `miranda` when
+that file is present, otherwise the first agent in sorted order; it never
+launches a name the directory does not hold. With no agent files, gmap prints
+`spectre: no agents in <dir>` and launches nothing. Its session ID is the work
+ID. Agent choice never changes tracker fields.
 
 Open attaches the real native tmux terminal. Supply task context and answer setup
 prompts there. Detach with native tmux Ctrl-b then d and open another record.
@@ -164,11 +169,12 @@ failed launch removes the starting row, keeps gmap:show and shows the launch
 error. q while the write is pending shows `saving…`, lets the write finish and
 launches nothing.
 
-From either the work list or harness picker, s opens the agent chooser with
-Miranda selected each time. Up/Down move through Miranda, EDI, Liara and Tali,
-stopping at each end. Enter launches; Esc returns to the originating screen
-without a launch or selection-label write; q quits. Choosing another agent
-reuses an existing owned terminal without replacing its process.
+From either the work list or harness picker, s opens the agent chooser listing
+the discovered roster in sorted order, with the default agent (miranda when
+present, otherwise the first in sorted order) selected each time. Up/Down move
+through the list, stopping at each end. Enter launches; Esc returns to the
+originating screen without a launch or selection-label write; q quits. Choosing
+another agent reuses an existing owned terminal without replacing its process.
 Esc returns one step, or closes the topic list; q quits. A label error prevents
 launch. After a successful label write, a launch error leaves the record selected:
 retry with its ordinary harness key. gmap select adds the same label from the CLI
