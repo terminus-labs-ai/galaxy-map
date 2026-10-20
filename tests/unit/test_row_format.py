@@ -135,6 +135,13 @@ class WorkList(TestCase):
         self.manifest("eps", "label: project:eps\nname: ElevenChars\n")
         env = self.enterContext(patch.dict(os.environ))
         env.pop("TMUX_PANE", None)
+        sr2 = tempfile.TemporaryDirectory(prefix="gmap-sr2-")
+        self.addCleanup(sr2.cleanup)
+        agents = Path(sr2.name) / "agents"
+        agents.mkdir()
+        (agents / "base.yaml").write_text("# shared squadron config\nmodels: {}\n")
+        (agents / "liara.yaml").write_text("extends: base.yaml\nagent:\n  name: liara\n")
+        env["SR2_HOME"] = sr2.name
         self.states, self.pairs = {}, {}
 
     def manifest(self, folder, text):

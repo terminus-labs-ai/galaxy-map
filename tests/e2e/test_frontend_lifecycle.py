@@ -320,6 +320,7 @@ class FrontendLifecycleJourneys(Fixture):
         self.assertEqual(list(rejected.values()), [1])
         losing_output = next(output for child, _, output in attempts if child in rejected)
         self.until(lambda: b"controller:" in losing_output, "racing controller rejection")
+        self.until(lambda: len(self.clients("=" + self.frontend)) == 1, "one client attached")
         self.assertEqual(len(self.clients("=" + self.frontend)), 1)
         self.assertEqual(self.sidebar_ready(), old)
         self.assertEqual(self.pane_rows("=" + self.frontend), layout)
