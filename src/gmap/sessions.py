@@ -6,9 +6,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import yaml
 from contextlib import contextmanager
@@ -30,6 +32,8 @@ BASE_AGENT = "base"
 # default, and GMAP_DEFAULT_AGENT overrides it so the suite proves the
 # fallback picks a discovered name, never a hardcoded one.
 PREFERRED_DEFAULT = "miranda"
+# Seconds a swept process gets to exit after SIGTERM, and again after SIGKILL.
+SWEEP_GRACE = 2
 
 
 def preferred_default():
@@ -175,15 +179,115 @@ def stop_scope(unit):
     raise ValueError(f"systemctl: {result.stderr.strip()}")
 
 
-def cleanup(root, work_id, session):
-  """Platform cleanup after a successful kill-session; returns the status-line
-  suffix and never raises.  Linux stops the work's scope; darwin has nothing
-  to stop yet."""
-  if platform() == "linux":
+def ps(*args):
+  try:
+    return subprocess.run(
+      ["ps", *args], capture_output=True, text=True, check=True, timeout=10
+    ).stdout
+  except (OSError, subprocess.SubprocessError) as exc:
+    raise ValueError(f"ps: {exc}") from exc
+
+
+def descendants(pid):
+  """Transitive children of pid from one `ps -axo pid=,ppid=` read."""
+  children = {}
+  for line in ps("-axo", "pid=,ppid=").splitlines():
+    fields = line.split()
+    if len(fields) == 2 and all(field.isdigit() for field in fields):
+      children.setdefault(int(fields[1]), set()).add(int(fields[0]))
+  found, frontier = set(), [pid]
+  while frontier:
+    for child in children.get(frontier.pop(), ()):
+      if child not in found:
+        found.add(child)
+        frontier.append(child)
+  return found
+
+
+def marked(name):
+  """PIDs whose `ps -axE -o pid=,command=` row holds the exact token
+  GMAP_SESSION=<name>, from one read, minus the gmap process itself."""
+  token = "GMAP_SESSION=" + name
+  found = set()
+  for line in ps("-axE", "-o", "pid=,command=").splitlines():
+    fields = line.split()
+    if fields and fields[0].isdigit() and token in fields[1:]:
+      found.add(int(fields[0]))
+  return found - {os.getpid()}
+
+
+def owned(name, pane_pid):
+  """The sweep's candidate set: the pane's transitive children (when a live
+  pane PID is given) plus every process marked for name.  Raises
+  ValueError("ps: ...") when a read fails."""
+  found = descendants(pane_pid) if pane_pid is not None else set()
+  return {pid for pid in found | marked(name) if pid > 1}
+
+
+def _signal(pids, sig):
+  """Send sig to each PID; returns (sent, refused).  A PID that is gone is
+  in neither set; EPERM puts it in refused."""
+  sent, refused = set(), set()
+  for pid in pids:
+    try:
+      os.kill(pid, sig)
+      sent.add(pid)
+    except ProcessLookupError:
+      pass
+    except PermissionError:
+      refused.add(pid)
+  return sent, refused
+
+
+def _alive_after_grace(pids):
+  """The PIDs still present once they all exit or SWEEP_GRACE passes."""
+  deadline = time.monotonic() + SWEEP_GRACE
+  while True:
+    pids = set().union(*_signal(pids, 0))  # signal 0: sent or EPERM means present
+    if not pids or time.monotonic() >= deadline:
+      return pids
+    time.sleep(0.05)
+
+
+def sweep(pids):
+  """SIGTERM every candidate, SIGKILL those alive after the grace, then
+  wait again; returns (killed, survivors).  Only pids is ever signalled."""
+  sent, survivors = _signal(pids, signal.SIGTERM)
+  sent, refused = _signal(_alive_after_grace(sent), signal.SIGKILL)
+  survivors |= refused | _alive_after_grace(sent)
+  return set(pids) - survivors, survivors
+
+
+def _pids(pids):
+  return ", ".join(str(pid) for pid in sorted(pids))
+
+
+def cleanup(root, work_id, session, kill):
+  """Close the work's session through kill() (called exactly once; its
+  ValueError propagates) and return the status-line suffix, never raising
+  after a successful kill.  Linux stops the work's scope after the kill;
+  darwin reads its candidates while the pane is alive, kills, then sweeps."""
+  system = platform()
+  if system == "darwin":
+    pane_pid = int(session["pid"]) if session["state"] == "Alive" else None
+    try:
+      candidates = owned(identity(root, work_id), pane_pid)
+    except ValueError as exc:
+      candidates = exc
+  kill()
+  if system == "linux":
     try:
       stop_scope(scope_unit(identity(root, work_id)))
     except ValueError as exc:
       return f"; scope stop failed: {exc}"
+  elif system == "darwin":
+    if isinstance(candidates, ValueError):
+      return f"; sweep failed: {candidates}"
+    killed, survivors = sweep(candidates)
+    if survivors:
+      return f"; {len(survivors)} owned processes still running: {_pids(survivors)}"
+    if killed:
+      return f"; swept {len(killed)} processes"
   return ""
 
 
@@ -594,6 +698,11 @@ def launch(root, record, folder, harness, agent=None):
     raise ValueError("launch: native harness unavailable")
   name = identity(root, record["id"])
   if system == "darwin":
+    # Processes still marked for this identity are swept before the tmux
+    # session is reserved, so a survivor leaves no tmux session behind.
+    survivors = sweep(owned(name, None))[1]
+    if survivors:
+      raise ValueError(f"launch: owned processes still running: {_pids(survivors)}")
     wrapper = ["/usr/bin/env", "GMAP_SESSION=" + name]
   else:
     if shutil.which("systemd-run") is None:

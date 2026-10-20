@@ -1079,9 +1079,13 @@ class Sidebar:
               "Session closed. Select work in the sidebar.",
             )
             self.shown = None
-          sessions.tmux("kill-session", "-t", session["name"])
           message = f"Closed session for {work_id}"
-          message += sessions.cleanup(self.root, work_id, session)
+          message += sessions.cleanup(
+            self.root,
+            work_id,
+            session,
+            lambda: sessions.tmux("kill-session", "-t", session["name"]),
+          )
         except ValueError as exc:
           message = f"Close failed for {work_id}: {exc}"
     self.refresh()

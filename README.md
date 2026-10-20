@@ -73,6 +73,14 @@ under `[scope]` in `~/.config/gmap/config.toml`, read fresh on each start;
 close stops that scope after killing the tmux session.
 `[scope]` limits apply on Linux only: on macOS, start never reads `[scope]`
 and runs the harness directly with `GMAP_SESSION=<session name>` set.
+On macOS, close reads the pane's descendants (`ps -axo pid=,ppid=`) and the
+processes whose environment carries that marker (`ps -axE`) before killing the
+tmux session, then sends them SIGTERM and, after about 2 s, SIGKILL; the status
+line reports `swept N processes`, the PIDs still running, or `sweep failed`.
+A start sweeps marked leftovers first and refuses to launch while one survives.
+Known gap: `ps -E` hides the environment of Apple platform binaries (`/bin/sh`,
+`/bin/sleep`, ...), so such a process that detached and whose parent already
+exited is invisible to the sweep and keeps running.
 
 ## Sidebar
 
