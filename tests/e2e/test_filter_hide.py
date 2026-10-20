@@ -134,6 +134,7 @@ class ActiveFilterJourneys(Fixture):
                                          "--json", "update", "work-c", "--add-label", "gmap:show"]])
         os.write(fd, b"r")
         self.assert_view("active", ("Hidden idea",), ("Current A", "Current B"))
+        self.until(lambda: "starting…" not in self.screen(), "starting row cleared")
         os.write(fd, b"s")
         text = self.state("Spectre: Choose agent")
         self.assertIn("work-c Hidden idea", text.splitlines()[1])
