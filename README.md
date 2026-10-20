@@ -67,6 +67,13 @@ changes leave existing owned terminals in their original folders.
 Transient root locks live outside the tracker. GMAP_TMUX_SOCKET selects a tmux
 socket for isolated use; ordinary invocation uses the normal native tmux server.
 
+On Linux, start runs the harness in a systemd user scope (systemd-run must be
+on PATH) capped by `memory_max` (default 6G) and `memory_swap_max` (default 0)
+under `[scope]` in `~/.config/gmap/config.toml`, read fresh on each start;
+close stops that scope after killing the tmux session.
+`[scope]` limits apply on Linux only: on macOS, start never reads `[scope]`
+and runs the harness directly with `GMAP_SESSION=<session name>` set.
+
 ## Sidebar
 
 ~~~bash

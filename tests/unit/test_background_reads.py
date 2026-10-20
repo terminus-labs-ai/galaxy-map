@@ -150,6 +150,10 @@ class BackgroundReads(TestCase):
         (self.root / "a" / ".gmap.yaml").write_text("label: project:a\nname: alpha\n")
         env = self.enterContext(patch.dict(os.environ))
         env.pop("TMUX_PANE", None)
+        prior = os.environ.get("GMAP_PLATFORM")
+        os.environ["GMAP_PLATFORM"] = "linux"
+        self.addCleanup(lambda: os.environ.pop("GMAP_PLATFORM", None) if prior is None
+                        else os.environ.__setitem__("GMAP_PLATFORM", prior))
         self.records = [dict(id=f"work-{k}", title=title, status="open",
                              labels=["gmap:show", "project:a"])
                         for k, title in (("a", "Current A"), ("b", "Current B"), ("c", "Quiet C"))]

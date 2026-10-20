@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import yaml
@@ -108,6 +109,11 @@ def identity(root, work_id):
   return f"gmap-{bead}-{root_hash}"
 
 
+def platform():
+  """The platform gmap runs as: GMAP_PLATFORM when set, else sys.platform."""
+  return os.environ.get("GMAP_PLATFORM", sys.platform)
+
+
 def command(*args):
   socket = os.environ.get("GMAP_TMUX_SOCKET")
   return ["tmux", *(["-S", socket] if socket else []), *args]
@@ -167,6 +173,18 @@ def stop_scope(unit):
     raise ValueError(f"systemctl: {exc}") from exc
   if result.returncode and "not loaded" not in result.stderr:
     raise ValueError(f"systemctl: {result.stderr.strip()}")
+
+
+def cleanup(root, work_id, session):
+  """Platform cleanup after a successful kill-session; returns the status-line
+  suffix and never raises.  Linux stops the work's scope; darwin has nothing
+  to stop yet."""
+  if platform() == "linux":
+    try:
+      stop_scope(scope_unit(identity(root, work_id)))
+    except ValueError as exc:
+      return f"; scope stop failed: {exc}"
+  return ""
 
 
 @contextmanager
@@ -567,25 +585,45 @@ def launch(root, record, folder, harness, agent=None):
     raise ValueError("launch: closed record")
   if folder is None:
     raise ValueError("launch: Unfiled record")
+  system = platform()
+  if system not in ("linux", "darwin"):
+    raise ValueError(f"launch: unsupported platform {system}")
   cwd = workspace(root, folder["path"])
   native = shutil.which(argv[0]) if harness in HARNESSES else None
   if not native:
     raise ValueError("launch: native harness unavailable")
-  if shutil.which("systemd-run") is None:
-    raise ValueError("launch: systemd-run unavailable")
-  memory_max, memory_swap_max = scope_limits()
   name = identity(root, record["id"])
-  unit = scope_unit(name)
-  # A leftover scope from a harness that exited on its own is stopped before
-  # the tmux session is reserved, so a failure leaves no tmux session behind.
-  probe = subprocess.run(
-    ["systemctl", "--user", "show", "-p", "ActiveState", "--value", unit],
-    capture_output=True,
-    text=True,
-    timeout=10,
-  )
-  if not probe.returncode and probe.stdout.strip() == "active":
-    stop_scope(unit)
+  if system == "darwin":
+    wrapper = ["/usr/bin/env", "GMAP_SESSION=" + name]
+  else:
+    if shutil.which("systemd-run") is None:
+      raise ValueError("launch: systemd-run unavailable")
+    memory_max, memory_swap_max = scope_limits()
+    unit = scope_unit(name)
+    # A leftover scope from a harness that exited on its own is stopped before
+    # the tmux session is reserved, so a failure leaves no tmux session behind.
+    probe = subprocess.run(
+      ["systemctl", "--user", "show", "-p", "ActiveState", "--value", unit],
+      capture_output=True,
+      text=True,
+      timeout=10,
+    )
+    if not probe.returncode and probe.stdout.strip() == "active":
+      stop_scope(unit)
+    wrapper = [
+      "systemd-run",
+      "--user",
+      "--scope",
+      "--quiet",
+      "--unit=" + unit,
+      "-p",
+      "MemoryMax=" + memory_max,
+      "-p",
+      "MemorySwapMax=" + memory_swap_max,
+      "--",
+      "/usr/bin/env",
+      "SR2_SCOPE_UNIT=" + unit,
+    ]
   # Reserve before launching. Failure leaves evidence; never blindly retry.
   pane = tmux(
     "new-session",
@@ -616,18 +654,7 @@ def launch(root, record, folder, harness, agent=None):
     pane,
     "-c",
     str(cwd),
-    "systemd-run",
-    "--user",
-    "--scope",
-    "--quiet",
-    "--unit=" + unit,
-    "-p",
-    "MemoryMax=" + memory_max,
-    "-p",
-    "MemorySwapMax=" + memory_swap_max,
-    "--",
-    "/usr/bin/env",
-    "SR2_SCOPE_UNIT=" + unit,
+    *wrapper,
     native,
     *argv[1:],
   )

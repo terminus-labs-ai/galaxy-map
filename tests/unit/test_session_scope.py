@@ -62,6 +62,10 @@ FAKE_SYSTEMCTL = (
 class SessionScope(Fixture):
     def setUp(self):
         super().setUp()
+        prior = os.environ.get("GMAP_PLATFORM")
+        os.environ["GMAP_PLATFORM"] = "linux"
+        self.addCleanup(lambda: os.environ.pop("GMAP_PLATFORM", None) if prior is None
+                        else os.environ.__setitem__("GMAP_PLATFORM", prior))
         self._run = subprocess.run
         os.environ.pop("XDG_CONFIG_HOME", None)
         self.config_dir = Path(self.temp.name) / "config"
