@@ -97,6 +97,7 @@ keep running. Starts use the same operations as gmap start.
 
 Each fresh sidebar starts in active mode, showing only Alive, Exited and Unknown
 sessions. Press a to toggle all selected work; the header shows active or all.
+All mode omits closed work without a session.
 The choice is not persisted. An empty active list shows `No active work. a shows all`;
 n still opens the picker and launches work from that empty list.
 

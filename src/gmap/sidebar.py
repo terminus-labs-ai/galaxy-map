@@ -945,7 +945,8 @@ class Sidebar:
     self.rows = [
       row
       for row in self.all_rows
-      if not self.active or row["state"] in ("Alive", "Exited", sessions.UNKNOWN)
+      if row["state"] in ("Alive", "Exited", sessions.UNKNOWN)
+      or not (self.active or row["record"]["status"] == "closed")
     ]
     choices = [i for i, row in enumerate(self.rows) if row["record"]]
     kept = [

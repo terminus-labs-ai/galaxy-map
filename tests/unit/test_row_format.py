@@ -493,9 +493,11 @@ class WorkList(TestCase):
             self.record("galaxy-map-2", "Unknown new", "open", "project:galaxy-map", "2026-10-05T10:00:00Z",
                         state=sessions.UNKNOWN)]
         frame = self.render(records, keys=("q",))[0]
-        order = sorted((r["title"] for r in records), key=lambda title: find(frame, title))
+        # Closed work without a session is omitted even in all mode.
+        self.assertFalse(any("Closed newest" in line(frame, y) for y in range(len(frame))))
+        order = sorted((r["title"] for r in records[1:]), key=lambda title: find(frame, title))
         self.assertEqual(order, ["Unknown new", "Exited old", "Alive missing", "Progress tie", "Hooked tie",
-                                 "Blocked newer", "Deferred older", "Open missing", "Closed newest"])
+                                 "Blocked newer", "Deferred older", "Open missing"])
         self.assertEqual(self.bar.selected()["record"]["id"], "galaxy-map-2")
 
 

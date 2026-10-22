@@ -90,6 +90,19 @@ class ActiveFilter(Fixture):
         self.assertRegex(self.frame(restarted)[0], r"\bactive\b")
         self.assertEqual(self.writes(), [])
 
+    def test_all_mode_omits_closed_work_without_a_session(self):
+        self.records.append(dict(id="work-done", title="Done", status="closed",
+                                 labels=["project:a", "gmap:show"]))
+        self.save()
+        self.cli("start", "work-a", "--harness", "claude")
+        self.records[0]["status"] = "closed"
+        self.save()
+        bar = self.bar()
+        self.assertEqual(set(self.ids(bar)), {"work-a"})
+        drive(bar, "a")
+        self.assertEqual(set(self.ids(bar)), {"work-a", "work-b"})
+        self.assertEqual(self.writes(), [])
+
     def test_empty_active_message_and_toggle_preserve_authoritative_records(self):
         bar = self.bar()
         self.assertEqual(bar.rows, [])

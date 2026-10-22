@@ -140,7 +140,7 @@ class WorkListJourneys(Fixture):
                 return "Living" in self.screen() and "active" in self.screen().splitlines()[0]
         self.until(ready, "active work list")
         os.write(self.fd, b"a")
-        self.until(lambda: "Done" in self.screen() and "all" in self.screen().splitlines()[0],
+        self.until(lambda: "Bare" in self.screen() and "all" in self.screen().splitlines()[0],
                    "all work list for legacy J1")
         self.assertEqual(sessions.tmux("display-message", "-p", "-t", self.pane,
                                        "#{pane_width}"), "58")
@@ -174,10 +174,11 @@ class WorkListJourneys(Fixture):
             ("Third     ", "·", 8, "‖", 8, "defer", "Deferred"),
             ("unfiled   ", "·", 8, "-", 8, "orphan", "Unmapped"),
             ("Alpha     ", "·", 8, "○", None, "a-", "Bare"),
-            ("VeryLongT…", "·", 8, "✓", 8, "done", "Done"),
         ]
+        self.assertNotIn("Done", self.screen())  # closed work without a session
         rows = self.rows()
-        self.assertEqual(len(rows), len(expected))
+        self.assertEqual("".join(c[0] for c in rows[len(expected)]).strip(), "")
+        rows = rows[:len(expected)]
         for row, (topic, session, sc, bead, bc, short, title) in zip(rows, expected):
             text = "".join(c[0] for c in row)
             self.assertEqual(text[:10], topic)
