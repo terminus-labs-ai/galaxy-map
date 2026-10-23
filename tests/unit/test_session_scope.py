@@ -37,19 +37,38 @@ FAKE_SYSTEMCTL = (
     'with log.open("a") as f:\n'
     '    f.write(json.dumps(dict(prog="systemctl", argv=sys.argv[1:], env=dict(os.environ))) + "\\n")\n'
     'state_file = Path(os.environ["GMAP_STATE_FILE"])\n'
-    'active = set(state_file.read_text().split()) if state_file.exists() else set()\n'
+    # Entries are bare "unit" (active) or "unit:failed" (loaded+failed, the
+    # state an OOM-killed scope stays in until reset-failed unloads it).
+    'entries = state_file.read_text().split() if state_file.exists() else []\n'
+    'live = {e for e in entries if not e.endswith(":failed")}\n'
+    'def save(units):\n'
+    '    state_file.write_text(" ".join(units))\n'
     'if sys.argv[1:3] == ["--user", "stop"]:\n'
     "    unit = sys.argv[3]\n"
-    "    if unit in active:\n"
-    '        state_file.write_text(" ".join(u for u in active if u != unit))\n'
+    "    if unit + ':failed' in entries:\n"
+    "        # Real systemd: stop of a failed unit returns 0 but leaves it\n"
+    "        # loaded+failed; only reset-failed unloads it.\n"
+    "        pass\n"
+    "    elif unit in live:\n"
+    "        save([e for e in entries if e != unit])\n"
     '    elif os.environ.get("GMAP_SYSTEMCTL_STOP_FAILS") == "1":\n'
     '        print(f"Failed to stop {unit}.", file=sys.stderr)\n'
     "        sys.exit(1)\n"
     "    else:\n"
     '        print(f"Failed to stop {unit}. Unit not loaded.", file=sys.stderr)\n'
     "        sys.exit(1)\n"
+    'elif sys.argv[1:3] == ["--user", "reset-failed"]:\n'
+    "    unit = sys.argv[3]\n"
+    "    if unit + ':failed' in entries:\n"
+    "        save([e for e in entries if e != unit + ':failed'])\n"
+    '    elif os.environ.get("GMAP_SYSTEMCTL_RESET_FAILS") == "1":\n'
+    '        print(f"Failed to reset failed state of {unit}.", file=sys.stderr)\n'
+    "        sys.exit(1)\n"
+    "    # Anything else (unit not loaded) is a no-op, like real systemd.\n"
     'elif sys.argv[1:3] == ["--user", "show"] and sys.argv[-1].endswith(".scope"):\n'
-    '    state = "active" if sys.argv[-1] in active else "inactive"\n'
+    '    unit = sys.argv[-1]\n'
+    '    state = "failed" if unit + ":failed" in entries else (\n'
+    '        "active" if unit in live else "inactive")\n'
     '    if "--value" in sys.argv:\n'
     '        print(state)\n'
     '    else:\n'
@@ -263,6 +282,83 @@ class SessionScope(Fixture):
                         "the leftover scope must be stopped before the tmux session is reserved")
         self.assertNotIn(unit, self.state.read_text().split())
         self.wait_output(sessions.inspect(self.root, "work-a"), "NATIVE")
+
+    def test_failed_leftover_unit_is_stopped_and_reset_before_tmux_session(self):
+        # AC 5 (amended): an OOM-killed scope stays loaded+failed; launch must
+        # stop it (stop, then reset-failed) before creating the tmux session
+        # so the next systemd-run can reuse the unit name.
+        self.config_limits()
+        unit = self.unit()
+        self.state.write_text(unit + ":failed\n")
+        # The fake reports a failed unit as failed.
+        probe = subprocess.run(
+            ["systemctl", "--user", "show", "-p", "ActiveState", "--value", unit],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(probe.stdout.strip(), "failed")
+        with patch("subprocess.run", side_effect=self.spy):
+            self.start()
+        stop = [c for c in self.calls() if c.get("prog") == "systemctl"
+                and c["argv"] == ["--user", "stop", unit]]
+        self.assertEqual(len(stop), 1, "expected exactly one stop call")
+        reset = [c for c in self.calls() if c.get("prog") == "systemctl"
+                 and c["argv"] == ["--user", "reset-failed", unit]]
+        self.assertEqual(len(reset), 1, "expected exactly one reset-failed call")
+        calls = self.calls()
+        stop_pos, reset_pos = calls.index(stop[0]), calls.index(reset[0])
+        self.assertLess(stop_pos, reset_pos,
+                        "reset-failed must follow the stop (systemd requires this order)")
+        # Both must precede the new-session tmux command.
+        new_session_argv_idx = next(i for i, a in enumerate(self.tmux_argv) if "new-session" in a)
+        new_session_pos = self.tmux_order[new_session_argv_idx]
+        self.assertLess(reset_pos, new_session_pos,
+                        "the leftover failed scope must be cleaned before the tmux session is reserved")
+        # reset-failed unloaded the unit: nothing is left in the state file.
+        self.assertEqual(self.state.read_text().split(), [])
+        self.wait_output(sessions.inspect(self.root, "work-a"), "NATIVE")
+
+    def test_stop_scope_calls_reset_failed_after_stop(self):
+        # stop_scope runs reset-failed after a successful stop, so an active
+        # unit is stopped and then unloaded.
+        unit = self.unit()
+        self.state.write_text(unit + "\n")
+        sessions.stop_scope(unit)
+        calls = self.calls()
+        stop = [c for c in calls if c.get("prog") == "systemctl"
+                and c["argv"] == ["--user", "stop", unit]]
+        reset = [c for c in calls if c.get("prog") == "systemctl"
+                 and c["argv"] == ["--user", "reset-failed", unit]]
+        self.assertEqual(len(stop), 1, "expected exactly one stop call")
+        self.assertEqual(len(reset), 1, "expected exactly one reset-failed call")
+        self.assertLess(calls.index(stop[0]), calls.index(reset[0]),
+                        "reset-failed must follow the stop")
+        self.assertEqual(self.state.read_text().split(), [])
+
+    def test_stop_scope_reset_failed_tolerates_not_loaded(self):
+        # A not-loaded unit: the stop is tolerated ("Unit not loaded") and so
+        # is the reset-failed; no error raises. The fake exits 0 on reset-failed
+        # of a not-loaded unit, matching real systemd.
+        unit = self.unit()
+        self.assertFalse(self.state.exists() and unit in self.state.read_text().split())
+        sessions.stop_scope(unit)
+        calls = self.calls()
+        reset = [c for c in calls if c.get("prog") == "systemctl"
+                 and c["argv"] == ["--user", "reset-failed", unit]]
+        self.assertEqual(len(reset), 1, "reset-failed must still run for a not-loaded unit")
+        self.assertEqual(self.state.read_text().split() if self.state.exists() else [], [])
+
+    def test_stop_scope_reset_failed_other_failure_raises(self):
+        # A reset-failed failure that is not "not loaded"/"not-found" raises
+        # ValueError, the same pattern as the stop.
+        unit = self.unit()
+        self.state.write_text(unit + "\n")
+        os.environ["GMAP_SYSTEMCTL_RESET_FAILS"] = "1"
+        self.addCleanup(os.environ.pop, "GMAP_SYSTEMCTL_RESET_FAILS")
+        with self.assertRaises(ValueError) as caught:
+            sessions.stop_scope(unit)
+        self.assertIn("Failed to reset failed state", str(caught.exception))
+        # The stop itself still happened.
+        self.assertNotIn(unit, self.state.read_text().split())
 
     # AC 6 ----------------------------------------------------------------
     def run_close(self, index):

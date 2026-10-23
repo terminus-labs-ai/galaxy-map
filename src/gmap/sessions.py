@@ -164,7 +164,10 @@ def scope_limits():
 
 
 def stop_scope(unit):
-  """Stop the named user scope; a unit that is not loaded is a no-op."""
+  """Stop the named user scope and reset its failed state; a unit that is
+  not loaded is a no-op.  An OOM-killed scope stays loaded+failed after a
+  successful stop, which would make the next systemd-run with the same unit
+  name die on the name collision; reset-failed unloads it."""
   try:
     result = subprocess.run(
       ["systemctl", "--user", "stop", unit],
@@ -176,6 +179,19 @@ def stop_scope(unit):
   except (OSError, subprocess.SubprocessError) as exc:
     raise ValueError(f"systemctl: {exc}") from exc
   if result.returncode and "not loaded" not in result.stderr:
+    raise ValueError(f"systemctl: {result.stderr.strip()}")
+  try:
+    result = subprocess.run(
+      ["systemctl", "--user", "reset-failed", unit],
+      capture_output=True,
+      text=True,
+      check=False,
+      timeout=10,
+    )
+  except (OSError, subprocess.SubprocessError) as exc:
+    raise ValueError(f"systemctl: {exc}") from exc
+  if result.returncode and "not loaded" not in result.stderr \
+      and "not-found" not in result.stderr:
     raise ValueError(f"systemctl: {result.stderr.strip()}")
 
 
@@ -717,7 +733,7 @@ def launch(root, record, folder, harness, agent=None):
       text=True,
       timeout=10,
     )
-    if not probe.returncode and probe.stdout.strip() == "active":
+    if not probe.returncode and probe.stdout.strip() in ("active", "failed"):
       stop_scope(unit)
     wrapper = [
       "systemd-run",
