@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,7 +24,12 @@ class Fixture(TestCase):
                         TERM="xterm", GMAP_TMUX_SOCKET=str(Path(self.temp.name) / "tmux.sock"),
                         TMPDIR=self.temp.name)
         for key in tuple(self.env):
-            if key == "TMUX" or key.startswith("TMUX_"):
+            # The runner's own tmux and scope/session markers must not leak
+            # into pane environments: gmap sets them per launch, and the
+            # darwin launch test asserts their absence (a suite run from
+            # inside a gmap scope inherits SR2_SCOPE_UNIT otherwise).
+            if (key == "TMUX" or key.startswith("TMUX_")
+                    or key in ("SR2_SCOPE_UNIT", "GMAP_SESSION")):
                 self.env.pop(key)
         self.old_env = dict(os.environ)
         os.environ.clear()
@@ -39,6 +45,10 @@ class Fixture(TestCase):
         tempfile.tempdir = self.temp.name
         self.addCleanup(self.restore)
         self.addCleanup(self.restore_tempdir)
+        # Registered before the tmux kill-server so it runs after (LIFO):
+        # gmap-24, real launches make real transient scopes and the killed
+        # panes can leave them loaded in the developer's user manager.
+        self.addCleanup(self.reset_scopes)
         self.addCleanup(lambda: subprocess.run(sessions.command("kill-server"), capture_output=True))
         self.gmap = str(Path(__file__).resolve().parents[1] / ".venv/bin/gmap")
         self.records = [dict(id="work-a", title="Current A", status="open",
@@ -114,6 +124,50 @@ for line in sys.stdin:
 
     def restore_tempdir(self):
         tempfile.tempdir = self.old_tempdir
+
+    def scope_pattern(self):
+        """The systemctl glob for every unit this fixture's root can create.
+        sessions.identity ends each work identity with the root hash, so the
+        glob covers this root's scopes and no other (gmap-24).  The probe
+        work ID contributes nothing but the segment before the last dash."""
+        root_hash = sessions.identity(self.root, "gmap-24-probe").rsplit("-", 1)[1]
+        return "gmap-*-" + root_hash + ".scope"
+
+    def reset_scopes(self):
+        """Stop and unload every transient scope this test's root created
+        (gmap-24).  Real launches wrap the harness in systemd-run --scope; the
+        fixture's kill-server leaves the survivors loaded+failed in the real
+        user manager, where they accumulate across runs.  Best-effort: no
+        Linux, no systemctl or an unreachable user manager is a no-op."""
+        if sys.platform != "linux" or shutil.which("systemctl") is None:
+            return
+        def run(*args):
+            try:
+                return subprocess.run(["systemctl", "--user", *args],
+                                      capture_output=True, text=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                return subprocess.CompletedProcess(list(args), 1, "", "")
+        pattern = self.scope_pattern()
+        deadline = time.monotonic() + 5
+        seen = False
+        while True:
+            listed = run("list-units", "--all", "--no-legend", "--plain", pattern)
+            # Columns: UNIT LOAD ACTIVE SUB DESCRIPTION.  A unit still on
+            # system needs a stop job; failed or inactive ones only need the
+            # reset below, which unloads them.  No match at all skips even
+            # the reset, so the common no-launch test pays one systemctl call.
+            rows = [fields for line in listed.stdout.splitlines()
+                    for fields in [line.split()]
+                    if len(fields) > 2 and fields[0].endswith(".scope")]
+            seen = seen or bool(rows)
+            live = [fields[0] for fields in rows if fields[2] not in ("inactive", "failed")]
+            for unit in live:
+                run("stop", unit)
+            if not live or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        if seen:
+            run("reset-failed", pattern)
 
     def executable(self, name, body):
         import sys
