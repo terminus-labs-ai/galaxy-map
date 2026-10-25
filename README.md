@@ -230,6 +230,134 @@ intact. Reopening reuses a healthy sidebar, or creates a fresh sidebar window
 when the old sidebar is gone or dead, without replacing surviving windows.
 Multiple living sidebar windows or unverifiable state prevent recovery.
 
+## Harness configuration
+
+Galaxy Map's harnesses are configured in `~/.config/gmap/config.toml` (or
+`$XDG_CONFIG_HOME/gmap/config.toml`). Each machine lists exactly the harnesses
+it runs; adding a harness is a config edit, not a code change.
+
+### Upgrade step
+
+Configure your `[harness.*]` tables before pulling the update that introduces
+this feature. Without them, gmap offers no harness: the sidebar placeholder
+says `No harnesses configured: add [harness.<name>] to <config path>` and
+`gmap start` refuses every name.
+
+### Presets
+
+gmap ships three built-in presets: `claude`, `codex` and `spectre`. A bare
+table enables a preset with its default fields:
+
+~~~toml
+[harness.claude]
+[harness.codex]
+[harness.spectre]
+~~~
+
+This gives exactly the behavior of earlier versions: keys `c`, `x`, `s`;
+commands `claude`, `codex`, `sr2-spectre`; the built-in activity patterns.
+
+### Fields
+
+Each `[harness.<name>]` table may set these fields:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `key` | single printable character | new harnesses | The sidebar key that starts this harness. Preset defaults: `c` (claude), `x` (codex), `s` (spectre). |
+| `command` | non-empty list of strings | new harnesses | The argv to launch. Supports `{work_id}` and `{agent}` placeholders. Preset defaults: `["claude"]`, `["codex"]`, `["sr2-spectre", "--agent", "{agent}", "--session-id", "{work_id}"]`. |
+| `label` | non-empty string | no | Display name in the sidebar. Defaults to the harness name with its first letter capitalized. Preset defaults: `Claude`, `Codex`, `Spectre`. |
+| `agents` | `"sr2"` | no | Enables the agent chooser and `{agent}` substitution. Only value: `"sr2"` (discovers agents from `$SR2_HOME/agents`). Preset default: `None` except Spectre (`"sr2"`). |
+| `idle` | regex string | no | The waiting-for-input pattern. When it matches the screen or its bottom non-blank line, the session shows Idle. Without it, the session stays Running. |
+| `question` | regex string | no | Matches the input-prompt line for Question detection: the last output block above the matched line is checked for a short question ending in "?". |
+| `busy` | regex string | no | A busy-marker pattern. When it matches anywhere on screen, the session stays Running even if `idle` matches (a veto against false Idles). |
+
+A preset table merges field by field: each field it names replaces the
+preset's field, and every other field keeps the preset's value. A new name
+(like `devin`) requires at least `key` and `command`.
+
+### Example: Devin
+
+~~~toml
+[harness.devin]
+key = "d"
+command = ["devin"]
+idle = "^devin> $"
+~~~
+
+This gives Devin the key `d` and the command `devin`. The `idle` pattern
+matches when the screen's bottom line is the Devin prompt. Until you tune
+`idle` against your live panes, Devin rows always show Running (the default
+when no `idle` is set or the pattern never matches).
+
+### Key remapping
+
+The sidebar's single-character actions are remappable through a `[keys]` table
+in the same config file:
+
+| Action | Default key | Meaning |
+|---|---|---|
+| `down` | `j` | Move selection down |
+| `up` | `k` | Move selection up |
+| `refresh` | `r` | Refresh the tracker and manifests |
+| `new` | `n` | Open the picker |
+| `active` | `a` | Toggle active / all view |
+| `hide` | `h` | Hide the selected row |
+| `quit` | `q` | Quit the sidebar |
+| `help` | `?` | Toggle the keys panel |
+| `confirm` | `y` | Confirm the close prompt |
+| `create` | `+` | Create a new record |
+
+Arrows, Enter, Esc, Ctrl-d and the mouse are fixed and cannot be remapped.
+
+Example — free `h` for a harness:
+
+~~~toml
+[keys]
+hide = "H"
+
+[harness.hermes]
+key = "h"
+command = ["hermes"]
+~~~
+
+### Action-wins clash rule
+
+When a harness key equals an action key, the action wins and the harness is
+skipped at startup. The warning names the clash and how to fix it:
+
+    keys: quit = "c" takes harness claude's key; claude skipped. Change [keys].quit or [harness.claude].key
+
+If the action is at its default, the text says `the default for <action>`
+instead of `[keys].<action>`.
+
+### Warnings
+
+Every invalid entry is skipped with one warning printed to stderr and shown
+in the sidebar status line until the next refresh produces none. The rest of
+the registry still loads. An entry is invalid when:
+
+- its name does not match `^[a-z0-9][a-z0-9-]*$`;
+- it has an unknown field or a field of the wrong type;
+- `command` is not a non-empty list of strings;
+- `key` is not a single printable, non-space ASCII character;
+- `key` is bound to a sidebar action (the action wins);
+- `key` is already used by an earlier harness in registry order;
+- `idle`, `question` or `busy` does not compile as a Python regex;
+- `agents` is present with a value other than `"sr2"`;
+- `command` holds a `{...}` token other than `{work_id}` or `{agent}`, or
+  holds `{agent}` without `agents`.
+
+A config file that cannot be parsed as TOML is a hard error naming the file.
+
+### Notes
+
+- Registry order: configured presets in preset order (claude, codex, spectre),
+  then other harnesses sorted by name.
+- A harness removed from config while running: its session stays visible and
+  openable; only new launches are refused.
+- Devin's Idle detection (`idle = "^devin> $"`) is untuned against live panes.
+  Adjust the pattern to match your terminal's rendering of the Devin prompt.
+
 ## Validation
 
 ~~~bash

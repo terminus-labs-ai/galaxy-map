@@ -574,15 +574,37 @@ def _bottom_line(screen_text):
   return ""
 
 
-def classify_activity(harness, screen_text):
-  """FR 28-29: pure over the captured screen — "idle" when its bottom non-blank
-  line matches the harness's waiting-for-input signature, "question" when that
-  stopped screen's last output block is a short question, else "running".
-  A blank capture, an unmatched screen and an unknown harness all stay
-  "running": detection only adds an Idle glyph on positive evidence."""
-  signature = ACTIVITY_SIGNATURES.get(harness, {}).get("prompt")
+def classify_activity(harness, screen_text, registry=None):
+  """FR 28-29/17-18: pure over the captured screen — "idle" when its bottom
+  non-blank line matches the harness's waiting-for-input signature, "question"
+  when that stopped screen's last output block is a short question, else
+  "running".  A blank capture, an unmatched screen and an unknown harness all
+  stay "running": detection only adds an Idle glyph on positive evidence.
+
+  When `registry` (from `harnesses.load()`) is provided, the harness entry's
+  `idle`, `busy` and `question` fields drive detection (FR 17-18).  The `busy`
+  regex vetoes Idle when it matches anywhere on screen.  With no `idle`, the
+  harness stays Running.  Without a registry, the built-in ACTIVITY_SIGNATURES
+  are used (backward-compatible for direct callers and tests)."""
+  if registry is not None:
+    entry = registry.get(harness)
+    if entry is None:
+      return "running"
+    signature = entry.get("idle")
+    busy = entry.get("busy")
+    question_pat = entry.get("question")
+  else:
+    signature = ACTIVITY_SIGNATURES.get(harness, {}).get("prompt")
+    busy = None
+    question_pat = None
   if not signature or not (screen_text or "").strip():
     return "running"
+  if busy is not None:
+    try:
+      if busy.search(screen_text):
+        return "running"
+    except Exception:
+      pass
   try:
     if callable(signature):
       matched = bool(signature(screen_text))
@@ -594,14 +616,15 @@ def classify_activity(harness, screen_text):
     matched = False  # A signature that crashes on this text is the no-match default.
   if not matched:
     return "running"
-  return "question" if _asks_question(harness, screen_text) else "idle"
+  return "question" if _asks_question(harness, screen_text, question_pat) else "idle"
 
 
-def _asks_question(harness, screen_text):
+def _asks_question(harness, screen_text, question_pattern=None):
   """FR 29: the last output block above the input prompt is short, holds no
   code and ends in "?".  A missing prompt line or a block running off the top
-  of the screen (length unknown) is not a question."""
-  prompt = ACTIVITY_SIGNATURES.get(harness, {}).get("question")
+  of the screen (length unknown) is not a question.  When `question_pattern`
+  is provided (from the registry), it replaces the built-in signature."""
+  prompt = question_pattern if question_pattern is not None else ACTIVITY_SIGNATURES.get(harness, {}).get("question")
   lines = screen_text.splitlines()
   start = next(
     (i for i in range(len(lines) - 1, -1, -1) if prompt and prompt.search(lines[i])),
@@ -625,7 +648,7 @@ def _asks_question(harness, screen_text):
   )
 
 
-def _enrich(session):
+def _enrich(session, registry=None):
   """FR 26: an Alive session dict gains session["activity"] from exactly one
   visible-screen capture.  The capture goes through the module namespace, so
   a substituted gmap.sessions.visible_output seam (the frozen test seam) is
@@ -636,8 +659,21 @@ def _enrich(session):
     # FR 28: any capture failure classifies as Running, never Idle.
     session["activity"] = "running"
   else:
-    session["activity"] = classify_activity(session["harness"], screen)
+    session["activity"] = classify_activity(session["harness"], screen, registry)
   return session
+
+
+def _load_registry():
+  """Load the harness registry for activity classification.  Returns the
+  registry dict or None when the config cannot be read (activity detection
+  falls back to the built-in ACTIVITY_SIGNATURES).  Called once per refresh
+  by status/status_all (NFR Cost: at most one file read per refresh cycle)."""
+  from gmap import harnesses
+  try:
+    _, registry, _ = harnesses.load()
+  except (ValueError, OSError):
+    return None
+  return registry
 
 
 def status(root, work_id):
@@ -652,7 +688,7 @@ def status(root, work_id):
   if session is None:
     return None, NOT_STARTED, ""
   if session["state"] == "Alive":
-    _enrich(session)
+    _enrich(session, _load_registry())
   return session, session["state"], ""
 
 
@@ -676,12 +712,13 @@ def status_all(root, work_ids):
   # capture per distinct Alive owned pane per run (a pane matched by several
   # work IDs is captured once and its verdict shared); non-Alive and
   # foreign panes are never captured.
+  registry = _load_registry()
   verdicts = {}
   for view in results.values():
     if view[1] == "Alive":
       pane = view[0]["pane"]
       if pane not in verdicts:
-        verdicts[pane] = _enrich(view[0])["activity"]
+        verdicts[pane] = _enrich(view[0], registry)["activity"]
   for view in results.values():
     if view[1] == "Alive" and "activity" not in view[0]:
       view[0]["activity"] = verdicts[view[0]["pane"]]
