@@ -1,0 +1,10 @@
+# gmap-73 / FR 23: the suite's pinned config.  XDG_CONFIG_HOME points at the
+# parent of gmap/ so sessions.config_path() resolves here for every test.
+# The three bare preset tables and no [scope] table: today's code ignores
+# [harness.*], so behavior matches an unconfigured machine (the defaults),
+# and the suite never reads the real ~/.config/gmap/config.toml.
+[harness.claude]
+
+[harness.codex]
+
+[harness.spectre]

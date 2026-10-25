@@ -10,6 +10,26 @@ import time
 from unittest import TestCase
 from gmap import sessions
 
+# gmap-73 / FR 23: the suite pins its own gmap config.  XDG_CONFIG_HOME points
+# at this shared fixture directory (the config is identical for every test, so
+# it is not per-test), whose gmap/config.toml holds the three bare preset tables
+# and no [scope] table.  No test may read the developer's ~/.config/gmap.
+FIXTURE_CONFIG_HOME = Path(__file__).resolve().parent / "fixture_config"
+
+
+def pin_config_home():
+    """Point XDG_CONFIG_HOME at the fixture config (gmap-73 / FR 23) unless a
+    test has claimed the variable for itself.  Called at package import by
+    tests, tests.unit and tests.e2e -- whichever the layer command imports
+    first -- so every layer starts pinned.  Fixture.setUp calls it too, but
+    only after the fixture env is in place: at that point the variable either
+    holds the pin or was left by an earlier test's own-dir test (its value
+    leaks until that test's cleanup), and re-asserting the pin is what stops
+    the leak from poisoning later tests.  Tests that set their own dir do so
+    after Fixture.setUp (test_session_scope.py:92, test_platform_launch.py:48),
+    so the re-pin never sees their value and they keep it."""
+    os.environ["XDG_CONFIG_HOME"] = str(FIXTURE_CONFIG_HOME)
+
 
 class Fixture(TestCase):
     def setUp(self):
@@ -41,6 +61,17 @@ class Fixture(TestCase):
         self.agent_roster("miranda", "edi", "liara", "tali", "vexa")
         self.env["SR2_HOME"] = str(self.sr2_home)
         os.environ["SR2_HOME"] = str(self.sr2_home)
+        # gmap-73 / FR 23: re-pin the fixture config home.  An earlier test
+        # that set its own XDG_CONFIG_HOME can leak it (test_session_scope.py
+        # registers addCleanup(os.environ.pop, ...), whose value survives until
+        # that cleanup, and patch.dict leaves nothing behind at all); pinning
+        # here means a leaked or popped value never reaches a later test.  A
+        # test that wants its own dir sets it after Fixture.setUp, so it still
+        # wins (AC0-r4).  self.env and old_env follow so the child env and the
+        # restore match what the process now sees.
+        pin_config_home()
+        self.env["XDG_CONFIG_HOME"] = os.environ["XDG_CONFIG_HOME"]
+        self.old_env["XDG_CONFIG_HOME"] = os.environ["XDG_CONFIG_HOME"]
         self.old_tempdir = tempfile.tempdir
         tempfile.tempdir = self.temp.name
         self.addCleanup(self.restore)
