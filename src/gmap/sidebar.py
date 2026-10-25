@@ -1323,6 +1323,37 @@ class Sidebar:
     if y >= 1:
       self.select(self.top + y - 1)
 
+  def picker_click(self, y):
+    """Select and confirm the picker choice at screen row y."""
+    if self.picker is None or y < 1:
+      return
+    picker = self.picker
+    if picker["step"] not in ("topic", "record"):
+      return
+    if picker.get("loading") is not None:
+      return
+    height = getattr(self, "_screen", None)
+    if height is None:
+      return
+    height = height.getmaxyx()[0]
+    body = max(height - len(PICKER_HELP[picker["step"]]) - 3, 0)
+    top = max(0, picker["index"] - body + 1)
+    index = top + y - 1
+    choices = self.picker_choices()
+    if 0 <= index < len(choices):
+      picker["index"] = index
+      self.picker_key(10)
+
+  def agent_click(self, y):
+    """Select and confirm the agent at screen row y (row 0 title, row 1 record, row 2+ agents)."""
+    if self.agent_choice is None or y < 2:
+      return
+    agents = sessions.spectre_agents()
+    index = y - 2
+    if 0 <= index < len(agents):
+      self.agent_choice["index"] = index
+      self.agent_key(10)
+
   def wheel(self, delta):
     """Scroll the visible rows without moving the selection or the viewer."""
     self.follow = False
@@ -1477,6 +1508,7 @@ class Sidebar:
     return [head + title + '"?', "[y] close / other cancels"]
 
   def run(self, screen):
+    self._screen = screen
     # Mouse v1 getmouse() fails on wheel-down unless REPORT_MOUSE_POSITION is in the mask.
     curses.mousemask(curses.ALL_MOUSE_EVENTS if hasattr(curses, "BUTTON5_PRESSED")
                      else curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
@@ -1549,7 +1581,12 @@ class Sidebar:
             self.wheel(-1 if step == curses.KEY_UP else 1)
         elif state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
           self.keys = False
-          self.click(row_y)
+          if self.agent_choice is not None:
+            self.agent_click(row_y)
+          elif self.picker is not None:
+            self.picker_click(row_y)
+          else:
+            self.click(row_y)
         continue
       if self.agent_choice is not None and self.agent_key(code):
         continue

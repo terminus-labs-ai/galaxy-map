@@ -146,3 +146,23 @@ class SidebarKeys(Fixture):
             with self.subTest(footer=word):
                 x = footer.index(word)
                 self.assertEqual({attr for _, attr in screen.cells[screen.height - 1][x:x + len(word)]}, {0}, word)
+
+    def test_click_in_picker_selects_topic(self):
+        """Clicking a topic row in the picker selects it and advances to record step."""
+        frames = self.run_keys("n", curses.KEY_MOUSE, 27, "q", mouse_y=2)
+        self.assertIn("topic", frames[1][0])
+        self.assertIn("record", frames[2][0])
+        self.assertEqual(self.bar.picker["topic"]["label"], "project:b")
+
+    def test_click_in_picker_selects_record(self):
+        """Clicking a record row in the picker selects it and advances to harness step."""
+        frames = self.run_keys("n", 10, curses.KEY_MOUSE, "q", mouse_y=2)
+        self.assertIn("record", frames[2][0])
+        self.assertIn("harness", frames[3][0])
+        self.assertEqual(self.bar.picker["record"]["id"], "work-a")
+
+    def test_click_in_agent_chooser_selects_agent(self):
+        """Clicking an agent row in the Spectre chooser selects and launches it."""
+        frames = self.run_keys("s", curses.KEY_MOUSE, "q", mouse_y=2)
+        self.assertIsNone(self.bar.agent_choice)
+        self.assertIn("EDI", frames[1][2])
