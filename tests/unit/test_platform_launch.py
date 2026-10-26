@@ -46,6 +46,10 @@ class PlatformLaunch(Fixture):
         self.config_dir = Path(self.temp.name) / "config"
         os.environ.update(GMAP_FAKE_LOG=str(self.log), GMAP_HARNESS_ENV=str(self.harness_env),
                           XDG_CONFIG_HOME=str(self.config_dir))
+        # FR 1/23 (gmap-76): the registry has no implicit default, so this
+        # suite's own config lists the one harness it starts.
+        (self.config_dir / "gmap").mkdir(parents=True)
+        (self.config_dir / "gmap" / "config.toml").write_text("[harness.claude]\n")
         self.executable("claude", HARNESS)
         self.executable("ps", FAKE_LOGGER)
         self.executable("systemctl", FAKE_LOGGER)
@@ -128,13 +132,16 @@ class PlatformLaunch(Fixture):
         self.assertEqual(env.get("GMAP_SESSION"), self.name())
         self.assertNotIn("SR2_SCOPE_UNIT", env)
 
-    def test_darwin_launch_ignores_unparseable_scope_config(self):  # AC1-r3
+    def test_darwin_launch_rejects_unparseable_config(self):  # AC1-r3
+        # The config file now also holds the harness registry, so a file
+        # that cannot be parsed is a hard error naming it on every platform
+        # (configurable-harnesses FR 6), not a Linux-only scope concern.
         config = self.config_dir / "gmap" / "config.toml"
-        config.parent.mkdir(parents=True)
         config.write_text("[scope]\nmemory_max = [")
-        session = self.start()
-        self.wait_output(session, "NATIVE")
-        self.assertEqual(session["state"], "Alive")
+        with self.assertRaises(ValueError) as caught:
+            self.start()
+        self.assertEqual(str(caught.exception), f"harness config: cannot parse {config}")
+        self.assertEqual(self.panes_for(self.name()), [])
 
     def test_readme_states_scope_limits_are_linux_only(self):  # AC1-r4
         lines = README.read_text().splitlines()
