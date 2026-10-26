@@ -388,3 +388,35 @@ class CloseSessionJourneys(Fixture):
         self.assertEqual(self.panes(), before)
         self.assertIsNone(sessions.inspect(self.root, "work-a"))
         self.assert_tracker_untouched()
+
+    def test_j6_closed_record_close_with_viewer_gone_keeps_sidebar(self):
+        # The closed record's row leaves the view after the close, so the
+        # selection moves to work-b and the viewer is redrawn; a missing
+        # viewer pane is recreated instead of ending the sidebar.
+        target = self.start("work-a")
+        other = self.start("work-b")
+        self.records[0]["status"] = "closed"
+        self.save()
+        self.before_data = (self.root / "data.json").read_bytes()
+        self.open()
+        self.view(("Current A", "Current B"))
+        self.select("Current A")
+        viewers = [p for p in sessions.tmux("list-panes", "-t", "=" + self.frontend,
+                                            "-F", "#{pane_id}").split() if p != self.pane]
+        self.assertEqual(len(viewers), 1)
+        self.real("kill-pane", "-t", viewers[0])
+        self.keys("C-d")
+        self.prompt("work-a", "Current A")
+        self.keys("y")
+        self.until(lambda: not self.has_session(self.target), "selected session killed")
+        self.until(lambda: "Current B" in (self.selected() or ""), "selection moves to work-b")
+
+        def viewer_attached():
+            rows = sessions.tmux("list-panes", "-t", "=" + self.frontend, "-F",
+                                 "#{pane_id}\t#{pane_start_command}").splitlines()
+            return [r for r in rows if not r.startswith(self.pane + "\t")
+                    and r.endswith(f'attach-session -t "{other["name"]}"')]
+        self.until(viewer_attached, "a recreated viewer shows work-b")
+        self.assertTrue(self.has_session(self.frontend))
+        self.assert_killed_only(target)
+        self.assert_tracker_untouched()
