@@ -252,18 +252,20 @@ class SidebarRegistry(Fixture):
         self.assertEqual(self.harness("work-b"), "devin")
 
     def test_refresh_drops_a_removed_harness_and_clears_its_warning(self):  # AC7-r3
-        self.config(PRESETS + DEVIN + BAD)
-        bar = sidebar.Sidebar(self.root, self.viewer)
-        frames = self.press(bar, "a", "q")
-        self.assertEqual([frame[-3] for frame in frames], [BAD_WARNING, BAD_WARNING])
-        self.select(bar, "work-b")
-        self.config(PRESETS)
-        frames = self.press(bar, "r", "d", "q")
-        self.assertEqual([frame[-3] for frame in frames[1:]], ["", ""])
-        self.assertEqual(frames[1][-1], HELP)
-        self.assertEqual(self.launches, [])
-        self.assertIsNone(sessions.inspect(self.root, "work-b"))
-        self.assertEqual(bar.message, "")
+        for runner in (None, SynchronousRunner()):
+            with self.subTest(background=runner is not None):
+                self.config(PRESETS + DEVIN + BAD)
+                bar = sidebar.Sidebar(self.root, self.viewer, runner)
+                frames = self.press(bar, "a", "q")
+                self.assertEqual([frame[-3] for frame in frames], [BAD_WARNING, BAD_WARNING])
+                self.select(bar, "work-b")
+                self.config(PRESETS)
+                frames = self.press(bar, "r", "d", "q")
+                self.assertEqual([frame[-3] for frame in frames[1:]], ["", ""])
+                self.assertEqual(frames[1][-1], HELP)
+                self.assertEqual(self.launches, [])
+                self.assertIsNone(sessions.inspect(self.root, "work-b"))
+                self.assertEqual(bar.message, "")
 
     # AC12 ----------------------------------------------------------------
     def test_remapped_hide_answers_its_new_key_only(self):  # AC12-r1

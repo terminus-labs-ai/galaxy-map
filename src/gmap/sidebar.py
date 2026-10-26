@@ -643,8 +643,7 @@ class Sidebar:
     }
     for code, name in self.harness_keys.items():
       self.actions[code] = lambda name=name: self.start(name)
-    if self.harness_warnings:
-      self.message = "; ".join(self.harness_warnings)
+    self.message = "; ".join(self.harness_warnings)
 
   def refresh_now(self):
     try:
