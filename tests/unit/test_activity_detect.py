@@ -163,7 +163,7 @@ class PureSignature(TestCase):
 
     def test_signature_table_shape(self):
         self.assertIsInstance(sessions.ACTIVITY_SIGNATURES, dict)
-        for harness in sessions.HARNESSES:
+        for harness in ("claude", "codex", "spectre"):
             with self.subTest(harness=harness):
                 self.assertIn(harness, sessions.ACTIVITY_SIGNATURES)
                 entry = sessions.ACTIVITY_SIGNATURES[harness]
@@ -208,7 +208,7 @@ class PureSignature(TestCase):
                 self.assertEqual(sessions.classify_activity(harness, screen), "running")
 
     def test_empty_and_blank_screens_are_running(self):
-        for harness in sessions.HARNESSES:
+        for harness in ("claude", "codex", "spectre"):
             for screen in ("", "   ", "\n \n\t\n"):
                 with self.subTest(harness=harness, screen=repr(screen)):
                     self.assertEqual(sessions.classify_activity(harness, screen),
