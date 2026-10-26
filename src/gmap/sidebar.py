@@ -332,6 +332,11 @@ def detach_frontend(root):
     sessions.tmux("detach-client", "-t", clients[0])
 
 
+def split_viewer(pane, *command):
+  """Open the viewer beside the sidebar pane; return its pane ID."""
+  return sessions.tmux("split-window", "-h", "-d", "-t", pane, "-P", "-F", "#{pane_id}", *command)
+
+
 def nested(*args):
   """A native tmux client for the viewer pane, on the sidebar's own server."""
   socket = os.environ.get("TMUX", "").split(",")[0]
@@ -1118,8 +1123,26 @@ class Sidebar:
         [*PLACEHOLDER, self.placeholder],
       )
     if key != self.shown:
-      sessions.tmux("respawn-pane", "-k", "-t", self.viewer, *command)
+      try:
+        self.respawn_viewer(*command)
+      except ValueError as exc:
+        self.shown = None  # Unknown viewer content: the next show retries.
+        self.message = str(exc)
+        return
       self.shown = key
+
+  def respawn_viewer(self, *command):
+    """Run command in the viewer; a viewer pane that is gone is recreated
+    beside the sidebar rather than ending the sidebar."""
+    try:
+      sessions.tmux("respawn-pane", "-k", "-t", self.viewer, *command)
+      return
+    except ValueError:
+      pane = os.environ.get("TMUX_PANE")
+      if not pane or self.viewer in sessions.tmux("list-panes", "-t", pane, "-F", "#{pane_id}").split():
+        raise
+    self.viewer = split_viewer(pane, *command)
+    sessions.tmux("resize-pane", "-t", pane, "-x", str(WIDTH))
 
   def open(self):
     self.show()
@@ -1197,14 +1220,7 @@ class Sidebar:
         try:
           if self.shown == session["name"]:
             # Release the viewer first: its nested client exiting would destroy the pane.
-            sessions.tmux(
-              "respawn-pane",
-              "-k",
-              "-t",
-              self.viewer,
-              *PLACEHOLDER,
-              "Session closed. Select work in the sidebar.",
-            )
+            self.respawn_viewer(*PLACEHOLDER, "Session closed. Select work in the sidebar.")
             self.shown = None
           message = f"Closed session for {work_id}"
           message += sessions.cleanup(
@@ -1745,23 +1761,16 @@ def main():
           ):
             raise
           time.sleep(0.02)
-      viewer = sessions.tmux(
-        "split-window",
-        "-h",
-        "-d",
-        "-t",
-        pane,
-        "-P",
-        "-F",
-        "#{pane_id}",
-        *PLACEHOLDER,
-        "Select work in the sidebar. Ctrl-b ; returns to it.",
+      viewer = split_viewer(
+        pane, *PLACEHOLDER, "Select work in the sidebar. Ctrl-b ; returns to it."
       )
+      bar = None
       try:
         sessions.tmux("resize-pane", "-t", pane, "-x", str(WIDTH))
         runner = ThreadPoolExecutor(max_workers=1)
+        bar = Sidebar(root, viewer, runner)
         try:
-          curses.wrapper(Sidebar(root, viewer, runner).run)
+          curses.wrapper(bar.run)
         finally:
           # FR 24: terminate in-flight bd reads, then the worker ends at once.
           with tracker.stopped_reads():
@@ -1769,7 +1778,9 @@ def main():
       finally:
         # Quit closes the frontend only: the viewer client, not work sessions.
         subprocess.run(
-          sessions.command("kill-pane", "-t", viewer), capture_output=True, timeout=10
+          sessions.command("kill-pane", "-t", bar.viewer if bar else viewer),
+          capture_output=True,
+          timeout=10,
         )
   except ValueError as exc:
     print(mapping.text(f"gmap: {exc}"), file=sys.stderr)
