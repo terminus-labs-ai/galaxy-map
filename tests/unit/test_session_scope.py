@@ -91,6 +91,10 @@ class SessionScope(Fixture):
         self.config_dir = Path(self.temp.name) / "config"
         os.environ["XDG_CONFIG_HOME"] = str(self.config_dir)
         self.addCleanup(os.environ.pop, "XDG_CONFIG_HOME")
+        # FR 1/23 (gmap-76): the registry has no implicit default, so this
+        # suite's own config always lists the one harness it starts; config()
+        # keeps that table in front of each [scope] text it writes.
+        self.config("")
         self.log = Path(self.temp.name) / "fakes.log"
         self.state = Path(self.temp.name) / "state.txt"
         os.environ["GMAP_FAKE_LOG"] = str(self.log)
@@ -116,7 +120,7 @@ class SessionScope(Fixture):
 
     def config(self, text):
         (self.config_dir / "gmap").mkdir(parents=True, exist_ok=True)
-        (self.config_dir / "gmap" / "config.toml").write_text(text)
+        (self.config_dir / "gmap" / "config.toml").write_text("[harness.claude]\n" + text)
 
     def config_limits(self, memory_max="6G", memory_swap_max="0"):
         self.config(f'[scope]\nmemory_max = "{memory_max}"\n'
@@ -224,7 +228,7 @@ class SessionScope(Fixture):
         self.assertIn("MemorySwapMax=512M", runs[0]["argv"])
         self.assertIn("MemoryMax=10G", runs[1]["argv"])
         self.assertIn("MemorySwapMax=0", runs[1]["argv"])
-        (self.config_dir / "gmap" / "config.toml").unlink()
+        self.config("")  # No [scope] table: the limits default.
         self.wait_output(self.start(2), "NATIVE")
         runs = self.fake_calls("systemd-run")
         self.assertIn("MemoryMax=6G", runs[2]["argv"])
