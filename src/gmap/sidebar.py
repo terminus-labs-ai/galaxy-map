@@ -16,7 +16,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
-from gmap import mapping, sessions, tracker
+from gmap import harnesses, mapping, sessions, tracker
 
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
@@ -89,6 +89,86 @@ PLACEHOLDER = [
 _status = sessions.status  # Anchor: if gmap.sessions.status is substituted (the
 # frozen per-row seam), the agent track follows the substitute row by row
 # instead of the batched read.
+KEY_COLUMN = 20  # Keys overlay: the label column; each key column pads to it.
+
+
+# FR 14/22: the strings above are the bare-preset literals.  The sidebar shows
+# strings built from the effective action keys and the registry, in registry
+# order, rebuilt once per refresh (NFR Cost); with the three bare preset
+# tables and no [keys] table each equals its literal.
+def help_line(keys, registry):
+  parts = ["Enter open", f"{keys['new']} New"]
+  parts += [f"{entry['key']} {entry['label']}" for entry in registry.values()]
+  parts += [f"{keys['help']} Keys", f"{keys['quit']} Quit"]
+  return " ".join(parts)
+
+
+def picker_help(keys, registry):
+  move = f"{keys['down']}/{keys['up']}, arrows"
+  quit_ = f"{keys['quit']} Quit"
+  choices = [f"{entry['key']} {entry['label']}" for entry in registry.values()]
+  return {
+    "topic": [f"{move} move  Enter Choose  Esc Cancel  {quit_}"],
+    "record": [
+      "Other text filters ID/title; Backspace edits",
+      f"{move}  Enter Choose  {keys['create']} Create  Esc Back  {quit_}",
+    ],
+    "title": [
+      f"Type printable text (including {keys['quit']}); Backspace edits",
+      "Enter Create  Esc Back",
+    ],
+    "harness": ["  ".join([*choices, "Esc Back", quit_])],
+  }
+
+
+def agent_help(keys):
+  return [f"Up/Down Choose agent  Enter Launch  Esc Back  {keys['quit']} Quit"]
+
+
+def keys_lines(keys, registry):
+  """The Keys overlay.  dec-39: one `c / x / s  start Claude / Codex / Spectre`
+  line while it fits the sidebar, otherwise one line per harness, each cut to
+  the sidebar width; an empty registry has no start line."""
+  entries = list(registry.values())
+  start = []
+  if entries:
+    joined = (
+      f"{' / '.join(e['key'] for e in entries):<{KEY_COLUMN}}"
+      f"start {' / '.join(e['label'] for e in entries)}"
+    )
+    start = (
+      [joined]
+      if len(joined) <= WIDTH - 1
+      else [f"{e['key']:<{KEY_COLUMN}}start {e['label']}"[: WIDTH - 1] for e in entries]
+    )
+  return [
+    f"Keys ({keys['help']} or Esc closes)",
+    f"{keys['down']}/{keys['up']}, arrows, click  select work",
+    "Enter               focus its terminal",
+    "Ctrl-b ; or click   back to this sidebar",
+    "Ctrl-b Ctrl-b       send Ctrl-b to work terminal",
+    "Ctrl-b 0            recover sidebar window",
+    *start,
+    f"{keys['new']:<{KEY_COLUMN}}pick topic and work to start",
+    f"{keys['refresh']:<{KEY_COLUMN}}refresh",
+    f"{keys['active']:<{KEY_COLUMN}}show active / all",
+    f"{keys['hide']:<{KEY_COLUMN}}hide work unless Alive",
+    "Ctrl-d              close selected session",
+    f"{keys['quit']:<{KEY_COLUMN}}quit sidebar; work runs",
+    *KEYS[KEYS.index("") :],
+  ]
+
+
+def no_harnesses():
+  """FR 14: the empty-registry text of the placeholder and the harness step."""
+  return f"No harnesses configured: add [harness.<name>] to {sessions.config_path()}"
+
+
+def placeholder_text(registry):
+  if not registry:
+    return no_harnesses()
+  choices = ", ".join(f"{e['key']} {e['label']}" for e in registry.values())
+  return f"No managed terminal here. Sidebar: {choices}"
 
 
 def wheel_down():
@@ -369,8 +449,13 @@ def footer_segments(text):
     "Backspace",
     "Up/Down",
   }
+  # A one-character token or a `j/k,` pair is a key (a configured harness or
+  # a remapped action); labels are words.
   return [
-    (part, "green" if part in shortcuts else None)
+    (
+      part,
+      "green" if part in shortcuts or len(part) == 1 or re.fullmatch(r"\S/\S,", part) else None,
+    )
     for part in re.split(r"(\s+)", text)
     if part
   ]
@@ -519,10 +604,47 @@ class Sidebar:
     self.refresh()
 
   def refresh(self):
+    try:
+      self.load_harnesses()  # FR 1: the registry and key map, once per refresh.
+    except ValueError as exc:
+      self.error = str(exc)  # An unparseable config: keep the last rows and maps.
+      return
     if getattr(self, "runner", None) is not None:
       self.request_read()
       return
     self.refresh_now()
+
+  def load_harnesses(self):
+    """FR 14-16, 19-22: read the registry and the effective action keys and
+    rebuild every string and key map built from them (NFR Cost: never per
+    keypress).  Their warnings are the status message until a refresh
+    produces none."""
+    self.key_map, self.registry, self.harness_warnings = harnesses.load()
+    keys = self.key_map
+    self.help = help_line(keys, self.registry)
+    self.picker_help = picker_help(keys, self.registry)
+    self.agent_help = agent_help(keys)
+    self.key_lines = keys_lines(keys, self.registry)
+    self.placeholder = placeholder_text(self.registry)
+    self.harness_keys = {ord(e["key"]): name for name, e in self.registry.items()}
+    self.actions = {
+      ord(keys["down"]): lambda: self.move(1),
+      curses.KEY_DOWN: lambda: self.move(1),
+      ord(keys["up"]): lambda: self.move(-1),
+      curses.KEY_UP: lambda: self.move(-1),
+      10: self.open,
+      13: self.open,
+      curses.KEY_ENTER: self.open,
+      ord(keys["refresh"]): self.refresh,
+      ord(keys["new"]): self.open_picker,
+      ord(keys["active"]): self.toggle_active,
+      ord(keys["hide"]): self.hide,
+      4: self.ask_close,
+    }
+    for code, name in self.harness_keys.items():
+      self.actions[code] = lambda name=name: self.start(name)
+    if self.harness_warnings:
+      self.message = "; ".join(self.harness_warnings)
 
   def refresh_now(self):
     try:
@@ -532,6 +654,7 @@ class Sidebar:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return
     selected = self.selected()
+    warnings = [*getattr(self, "harness_warnings", ()), *warnings]
     self.error, self.message = "", "; ".join(warnings)
     self.all_rows = self.unhidden(work_rows(self.root, records, folders))
     self._synced = getattr(self, "_synced", 0) + 1
@@ -760,6 +883,7 @@ class Sidebar:
     selected = self.selected()
     if warnings is not None and synced[0] == self._synced:
       self.error = ""
+      warnings = [*getattr(self, "harness_warnings", ()), *warnings]
       if warnings:
         self.message = "; ".join(warnings)
       # FR 20/21: starting rows outlive every tracker read.
@@ -992,10 +1116,7 @@ class Sidebar:
     else:
       key, command = (
         None,
-        [
-          *PLACEHOLDER,
-          "No managed terminal here. Sidebar: c Claude, x Codex, s Spectre",
-        ],
+        [*PLACEHOLDER, self.placeholder],
       )
     if key != self.shown:
       sessions.tmux("respawn-pane", "-k", "-t", self.viewer, *command)
@@ -1018,8 +1139,8 @@ class Sidebar:
     if row.get("starting"):
       self.message = "Starting; wait for its launch"  # FR 20: no launch before its write.
       return
-    if harness == "spectre" and agent is None:
-      self.choose_agent(row["record"], "work")
+    if agent is None and self.registry.get(harness, {}).get("agents"):
+      self.choose_agent(row["record"], "work", harness)
       return
     try:
       row["session"] = sessions.launch(
@@ -1127,8 +1248,8 @@ class Sidebar:
 
   def pick_harness(self, harness, agent=None):
     record = self.picker["record"]
-    if harness == "spectre" and agent is None:
-      self.choose_agent(record, "harness")
+    if agent is None and self.registry.get(harness, {}).get("agents"):
+      self.choose_agent(record, "harness", harness)
       return
     if getattr(self, "runner", None) is not None:
       self.pick_harness_background(record, harness, agent)
@@ -1183,13 +1304,15 @@ class Sidebar:
         lambda exc: self.settle_select(row, exc), tracker.select, self.root, record["id"]
       )
 
-  def choose_agent(self, record, origin):
+  def choose_agent(self, record, origin, harness):
     # The chooser opens on the default agent: the preferred default when
     # discovered, else the first agent in sorted order; an empty roster
-    # selects nothing.
+    # selects nothing.  FR 15: it launches the registry entry that opened it.
     agents = sessions.spectre_agents()
     index = agents.index(sessions.default_agent(agents)) if agents else 0
-    self.agent_choice = dict(record=record, origin=origin, index=index)
+    self.agent_choice = dict(
+      record=record, origin=origin, index=index, harness=self.registry[harness]
+    )
     self.message = ""
 
   def agent_label(self, stem):
@@ -1198,7 +1321,7 @@ class Sidebar:
     return stem.upper() if len(stem) <= 3 else stem.title()
 
   def agent_key(self, key):
-    if self.agent_choice is None or key == ord("q"):
+    if self.agent_choice is None or key == ord(self.key_map["quit"]):
       return False
     choice = self.agent_choice
     if key == 27:
@@ -1221,15 +1344,16 @@ class Sidebar:
       agent = agents[choice["index"]]
       self.agent_choice = None
       if choice["origin"] == "harness":
-        self.pick_harness("spectre", agent)
+        self.pick_harness(choice["harness"]["name"], agent)
       else:
-        self.start("spectre", agent)
+        self.start(choice["harness"]["name"], agent)
     return True
 
   def picker_key(self, key):
     character = key if isinstance(key, str) else chr(key) if 0 <= key <= 255 else ""
     key = ord(key) if isinstance(key, str) else key
-    if self.picker is None or (key == ord("q") and self.picker["step"] != "title"):
+    keys = self.key_map
+    if self.picker is None or (key == ord(keys["quit"]) and self.picker["step"] != "title"):
       return False
     picker = self.picker
     if key == 27:
@@ -1272,16 +1396,16 @@ class Sidebar:
         picker["title"] = picker["title"][:-1]
       elif character.isprintable():
         picker["title"] += character
-    elif picker["step"] == "record" and key == ord("+"):
+    elif picker["step"] == "record" and key == ord(keys["create"]):
       picker.update(step="title", title="")
       self.message = ""
     elif picker["step"] == "harness":
-      harness = {ord("c"): "claude", ord("x"): "codex", ord("s"): "spectre"}.get(key)
+      harness = self.harness_keys.get(key)
       if harness:
         self.message = ""
         self.pick_harness(harness)
-    elif key in (ord("j"), curses.KEY_DOWN, ord("k"), curses.KEY_UP):
-      delta = 1 if key in (ord("j"), curses.KEY_DOWN) else -1
+    elif key in (ord(keys["down"]), curses.KEY_DOWN, ord(keys["up"]), curses.KEY_UP):
+      delta = 1 if key in (ord(keys["down"]), curses.KEY_DOWN) else -1
       picker["index"] = min(
         max(picker["index"] + delta, 0), max(len(self.picker_choices()) - 1, 0)
       )
@@ -1336,7 +1460,7 @@ class Sidebar:
     if height is None:
       return
     height = height.getmaxyx()[0]
-    body = max(height - len(PICKER_HELP[picker["step"]]) - 3, 0)
+    body = max(height - len(self.picker_help[picker["step"]]) - 3, 0)
     top = max(0, picker["index"] - body + 1)
     index = top + y - 1
     choices = self.picker_choices()
@@ -1368,11 +1492,11 @@ class Sidebar:
       if getattr(self, "saving", False)
       else self.close_prompt(palette.width)
       if self.confirm
-      else AGENT_HELP
+      else self.agent_help
       if self.agent_choice
-      else PICKER_HELP[self.picker["step"]]
+      else self.picker_help[self.picker["step"]]
       if self.picker
-      else [HELP]
+      else [self.help]
     )
     # Reserve the title, message/error lines and every footer line.
     body = max(height - len(footer) - 3, 0)
@@ -1392,7 +1516,7 @@ class Sidebar:
       put(0, "Galaxy Map: " + ("active" if self.active else "all"), curses.A_BOLD)
     if self.agent_choice:
       choice = self.agent_choice
-      put(0, "Spectre: Choose agent", curses.A_BOLD)
+      put(0, f"{choice['harness']['label']}: Choose agent", curses.A_BOLD)
       record = choice["record"]
       put(1, f"{record['id']} {record['title']}")
       agents = sessions.spectre_agents()
@@ -1412,6 +1536,9 @@ class Sidebar:
         put(1, "Title: " + picker["title"])
       elif picker["step"] == "harness":
         put(1, f"{picker['record']['id']} {picker['record']['title']}")
+        if not self.registry:  # FR 14: the placeholder text names the fix.
+          for y, line in enumerate(textwrap.wrap(self.placeholder, max(width - 1, 1)), 2):
+            put(y, line)
       elif picker.get("loading") is not None:
         put(1, "loading…")
       else:
@@ -1433,7 +1560,7 @@ class Sidebar:
             "No mapped topics" if picker["step"] == "topic" else "No matching records",
           )
     elif self.keys:
-      for y, line in enumerate(KEYS[:body], first):
+      for y, line in enumerate(self.key_lines[:body], first):
         palette.draw(screen, y, keys_segments(line))
     drawn = (
       []
@@ -1517,23 +1644,6 @@ class Sidebar:
       curses.curs_set(0)
     except curses.error:
       pass
-    actions = {
-      ord("j"): lambda: self.move(1),
-      curses.KEY_DOWN: lambda: self.move(1),
-      ord("k"): lambda: self.move(-1),
-      curses.KEY_UP: lambda: self.move(-1),
-      10: self.open,
-      13: self.open,
-      curses.KEY_ENTER: self.open,
-      ord("c"): lambda: self.start("claude"),
-      ord("x"): lambda: self.start("codex"),
-      ord("s"): lambda: self.start("spectre"),
-      ord("r"): self.refresh,
-      ord("n"): self.open_picker,
-      ord("a"): self.toggle_active,
-      ord("h"): self.hide,
-      4: self.ask_close,
-    }
     while True:
       self.collect()
       if getattr(self, "saving", False) and not self._writes and self.quit():
@@ -1555,10 +1665,14 @@ class Sidebar:
       if code == curses.ERR or getattr(self, "saving", False):
         # Timeout tick, or keys ignored while saving (FR 24): re-run the loop.
         continue
+      # FR 19: the maps the last refresh built (getattr keeps hand-built
+      # sidebars working).
+      keys = getattr(self, "key_map", harnesses.ACTIONS)
+      actions = getattr(self, "actions", {})
       if self.confirm is not None and code != curses.KEY_RESIZE:
         # Any key other than y, including q, Esc and mouse, only cancels;
         # a resize keeps the prompt and falls through to resize handling.
-        if code == ord("y"):
+        if code == ord(keys["confirm"]):
           self.close()
         else:
           self.confirm = None
@@ -1593,18 +1707,19 @@ class Sidebar:
       if self.picker_key(key):
         continue
       key = code
-      if key == ord("q"):
+      if key == ord(keys["quit"]):
         if getattr(self, "_writes", None):
           self.saving = True  # FR 24: exit once queued writes complete.
         elif self.quit():
           return
         continue
-      if key == ord("?"):
+      if key == ord(keys["help"]):
         self.toggle_keys()
       elif key == 27:
         self.keys = False
       elif key in actions:
-        self.message = ""
+        # FR 16/21: registry and key warnings stay until a refresh has none.
+        self.message = "; ".join(getattr(self, "harness_warnings", ()))
         self.keys = False
         actions[key]()
       elif key == curses.KEY_RESIZE and os.environ.get("TMUX_PANE"):
