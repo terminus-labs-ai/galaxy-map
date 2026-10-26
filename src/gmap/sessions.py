@@ -19,8 +19,12 @@ from urllib.parse import quote
 
 from gmap.mapping import workspace
 
-HARNESSES = ("claude", "codex", "spectre")
 NOT_STARTED, UNKNOWN = "Not started", "Unknown"
+# FR 9: --agent on a harness without a roster, or an agent its roster does
+# not hold.  The "agent must be supported" prefix is kept.
+AGENT_MESSAGE = (
+  "launch: agent must be supported and used with a harness that has an agent roster"
+)
 # The squadron roster is data in the sr2-spectre home, not a gmap constant:
 # every <agents dir>/*.yaml whose config carries an agent name is an agent.
 # base.yaml is the shared squadron config: the one file there with no agent
@@ -85,23 +89,25 @@ def default_agent(agents):
 
 
 def native_command(harness, record, agent=None):
-  """Build the native harness argv for this work record."""
-  if harness != "spectre":
+  """Build the native harness argv for this work record through the registry
+  (FR 9-10): the harness must be configured, and a harness with a roster keeps
+  today's discovery, default-agent and rejection rules."""
+  from gmap import harnesses
+
+  _, registry, _ = harnesses.load()
+  entry = registry.get(harness)
+  if entry is None:
+    raise ValueError(f"launch: unknown harness {harness}")
+  if entry["agents"] is None:
     if agent is not None:
-      raise ValueError("launch: agent must be supported and used with Spectre")
-    return [harness]
+      raise ValueError(AGENT_MESSAGE)
+    return harnesses.argv(entry, record)
   agents = spectre_agents()
   if agent is None:
     agent = default_agent(agents)
   elif agent not in agents:
-    raise ValueError("launch: agent must be supported and used with Spectre")
-  return [
-    "sr2-spectre",
-    "--agent",
-    agent,
-    "--session-id",
-    record["id"],
-  ]
+    raise ValueError(AGENT_MESSAGE)
+  return harnesses.argv(entry, record, agent)
 
 
 def identity(root, work_id):
@@ -407,12 +413,16 @@ def _state(dead, pid, ready):
 
 
 def _session(pane, row, root, work_id):
-  """Build the session dict from a verified list-panes row, or raise ValueError."""
+  """Build the session dict from a verified list-panes row, or raise ValueError.
+  FR 12: any harness tag that matches the name rule verifies, in the registry
+  or not, so a session whose harness was removed from the config stays owned."""
+  from gmap import harnesses
+
   tags = dict(zip(("root", "work", "harness", "workspace", "ready"), row[2:7]))
   if (
     tags["root"] != json.dumps(str(root))
     or (work_id is not None and tags["work"] != json.dumps(work_id))
-    or tags["harness"] not in HARNESSES
+    or not harnesses.NAME_RULE.match(tags["harness"])
   ):
     raise ValueError("tmux: foreign or unverifiable session; launch disabled")
   try:
@@ -746,7 +756,7 @@ def launch(root, record, folder, harness, agent=None):
   if system not in ("linux", "darwin"):
     raise ValueError(f"launch: unsupported platform {system}")
   cwd = workspace(root, folder["path"])
-  native = shutil.which(argv[0]) if harness in HARNESSES else None
+  native = shutil.which(argv[0])  # FR 8: PATH is checked only at launch.
   if not native:
     raise ValueError("launch: native harness unavailable")
   name = identity(root, record["id"])

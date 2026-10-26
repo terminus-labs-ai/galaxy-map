@@ -59,7 +59,7 @@ class QuestionClassification(TestCase):
                 self.assertEqual(verdict, expected)
 
     def test_signature_table_has_a_question_entry_per_harness(self):
-        for harness in sessions.HARNESSES:
+        for harness in ("claude", "codex", "spectre"):
             with self.subTest(harness=harness):
                 self.assertTrue(sessions.ACTIVITY_SIGNATURES[harness].get("question"))
 

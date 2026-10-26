@@ -11,17 +11,16 @@ def main():
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("list")
     commands.add_parser("select").add_argument("work_id")
-    # Agent names are discovered per invocation, so any value is accepted
-    # here; sessions.native_command rejects one the roster does not hold.
+    # Harness and agent names are read per invocation (the registry and the
+    # roster), so any value is accepted here; sessions.native_command rejects
+    # an unknown harness or an agent the roster does not hold (FR 9).
     for name in ("start", "open", "status"):
         command = commands.add_parser(name)
         command.add_argument("work_id")
         if name == "start":
-            command.add_argument("--harness", choices=sessions.HARNESSES, required=True)
+            command.add_argument("--harness", metavar="NAME", required=True)
             command.add_argument("--agent", metavar="NAME")
     args = parser.parse_args()
-    if args.command == "start" and args.agent is not None and args.harness != "spectre":
-        parser.error("--agent requires --harness spectre")
     try:
         root = Path.cwd().resolve()
         if args.command == "select":
