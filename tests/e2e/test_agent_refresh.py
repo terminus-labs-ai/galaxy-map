@@ -169,17 +169,25 @@ class AgentRefreshJourneys(Fixture):
         screen = sessions.tmux("capture-pane", "-p", "-t", panes[0])
         return screen.lstrip("\n")
 
-    def frame(self, heading, present=(), absent=()):
+    def frame(self, heading, present=(), absent=(), mode=None):
         def ready():
             text = self.screen()
-            return text if (text.startswith(heading) and all(s in text for s in present)
-                            and all(s not in text for s in absent)) else None
-        return self.until(ready, f"{heading}: present={present}, absent={absent}")
+            if not text.startswith(heading):
+                return None
+            # The mode lives in the header line; wait for the redraw that
+            # applies it rather than asserting after the frame is captured.
+            if mode is not None and mode not in text.splitlines()[0]:
+                return None
+            if not all(s in text for s in present):
+                return None
+            if any(s in text for s in absent):
+                return None
+            return text
+        return self.until(ready,
+                          f"{heading} mode={mode}: present={present}, absent={absent}")
 
     def view(self, present=(), absent=(), mode="active"):
-        text = self.frame("Galaxy Map", present, absent)  # header carries mode
-        self.assertIn(mode, text.splitlines()[0])
-        return text
+        return self.frame("Galaxy Map", present, absent, mode=mode)
 
     def rows(self):
         """({work: (line index, text)}, draw order) for the two journey rows."""
