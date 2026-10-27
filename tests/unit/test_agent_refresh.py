@@ -201,11 +201,16 @@ class AgentRefresh(Fixture):
     # -- U6: configured reconciliation, manual r and after-launch -----------
     def test_reconciliation_reflects_an_external_kill_within_30s(self):
         session = self.alive("work-a")
-        bar = sidebar.Sidebar(self.root, self.viewer)
-        self.assertEqual(self.state_of(bar, "work-a"), "Alive")
-        sessions.tmux("send-keys", "-t", session["pane"], "quit", "Enter")
-        self.wait_exited("work-a")
+        # The fake clock is entered before construction so the reconcile
+        # schedule is anchored to the clock the test advances, not to real
+        # wall time between construction and the fake clock.  The clock
+        # starts at the current real monotonic time, so the kill below
+        # still happens "now" for the fake clock too.
         with self.clock() as now:
+            bar = sidebar.Sidebar(self.root, self.viewer)
+            self.assertEqual(self.state_of(bar, "work-a"), "Alive")
+            sessions.tmux("send-keys", "-t", session["pane"], "quit", "Enter")
+            self.wait_exited("work-a")  # polls the real tmux state; real time passes, the fake does not
             now.advance(bar.reconcile_seconds - 1)
             drive(bar, ("z",))
             self.assertNotEqual(self.state_of(bar, "work-a"), "Exited",
@@ -398,10 +403,15 @@ class AgentRefresh(Fixture):
     # -- Held-read failure: keep the rows, keep the error, no re-read --------
     def _held_failure(self, open_keys, close_keys):
         self.alive("work-a")
-        bar = sidebar.Sidebar(self.root, self.viewer)
-        self.assertEqual(self.state_of(bar, "work-a"), "Alive")
-        self.kill("work-a")
+        # Enter the fake clock before construction so the reconcile deadline
+        # is anchored to the clock this test advances, not to real time.
+        # The clock starts at the current real monotonic time, and the kill
+        # below polls with real sleeps only, so the fake clock simply stays
+        # at construction time while the session dies.
         with self.clock() as now:
+            bar = sidebar.Sidebar(self.root, self.viewer)
+            self.assertEqual(self.state_of(bar, "work-a"), "Alive")
+            self.kill("work-a")
             drive(bar, open_keys)
             now.advance(bar.reconcile_seconds - 1)
             # The configured schedule is anchored at construction, so no
