@@ -138,6 +138,24 @@ def tmux(*args):
     raise ValueError(f"tmux: {exc}") from exc
 
 
+def systemctl(*args):
+  """Run one user-systemd systemctl call; the shared timeout/ValueError
+  wrapping sessions.tmux uses, so a missing or hanging systemctl surfaces
+  as ValueError at every caller.  Non-zero returncode never raises here:
+  each caller keeps its own returncode rules (the launch leftover probe
+  treats any failure as not a leftover)."""
+  try:
+    return subprocess.run(
+      ["systemctl", "--user", *args],
+      capture_output=True,
+      text=True,
+      check=False,
+      timeout=10,
+    )
+  except (OSError, subprocess.SubprocessError) as exc:
+    raise ValueError(f"systemctl: {exc}") from exc
+
+
 def scope_unit(name):
   return re.sub(r"[^A-Za-z0-9:_.-]", "_", name) + ".scope"
 
@@ -174,28 +192,10 @@ def stop_scope(unit):
   not loaded is a no-op.  An OOM-killed scope stays loaded+failed after a
   successful stop, which would make the next systemd-run with the same unit
   name die on the name collision; reset-failed unloads it."""
-  try:
-    result = subprocess.run(
-      ["systemctl", "--user", "stop", unit],
-      capture_output=True,
-      text=True,
-      check=False,
-      timeout=10,
-    )
-  except (OSError, subprocess.SubprocessError) as exc:
-    raise ValueError(f"systemctl: {exc}") from exc
+  result = systemctl("stop", unit)
   if result.returncode and "not loaded" not in result.stderr:
     raise ValueError(f"systemctl: {result.stderr.strip()}")
-  try:
-    result = subprocess.run(
-      ["systemctl", "--user", "reset-failed", unit],
-      capture_output=True,
-      text=True,
-      check=False,
-      timeout=10,
-    )
-  except (OSError, subprocess.SubprocessError) as exc:
-    raise ValueError(f"systemctl: {exc}") from exc
+  result = systemctl("reset-failed", unit)
   if result.returncode and "not loaded" not in result.stderr \
       and "not-found" not in result.stderr:
     raise ValueError(f"systemctl: {result.stderr.strip()}")
@@ -774,11 +774,8 @@ def launch(root, record, folder, harness, agent=None):
     unit = scope_unit(name)
     # A leftover scope from a harness that exited on its own is stopped before
     # the tmux session is reserved, so a failure leaves no tmux session behind.
-    probe = subprocess.run(
-      ["systemctl", "--user", "show", "-p", "ActiveState", "--value", unit],
-      capture_output=True,
-      text=True,
-      timeout=10,
+    probe = systemctl(
+      "show", "-p", "ActiveState", "--value", unit
     )
     if not probe.returncode and probe.stdout.strip() in ("active", "failed"):
       stop_scope(unit)

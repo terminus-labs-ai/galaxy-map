@@ -452,3 +452,123 @@ class SessionScope(Fixture):
         self.assertIn("Closed session for work-a", bar.message)
         self.assertIn("scope stop failed", bar.message)
         self.assertIsNone(sessions.inspect(self.root, "work-a"))
+
+    # gmap-4: the launch leftover-scope probe must share stop_scope's
+    # systemctl timeout/ValueError wrapping, so a missing or hanging
+    # systemctl surfaces as ValueError, never a raw OSError or
+    # subprocess.TimeoutExpired (Sidebar.start catches only ValueError).
+    # AC 1 ----------------------------------------------------------------
+    def test_systemctl_helper_observes_argv_kwargs_and_wraps_failures(self):
+        # The one shared helper runs ["systemctl", "--user", *args] with
+        # capture_output=True, text=True, check=False, timeout=10, and turns
+        # OSError / any subprocess.SubprocessError into a ValueError whose
+        # message begins "systemctl:", chained from the cause.
+        captured = []
+        real_run = self._run
+
+        def fake_run(command, **kwargs):
+            captured.append(([str(part) for part in command], kwargs))
+            return real_run(command, **kwargs)
+
+        with patch("subprocess.run", side_effect=fake_run):
+            result = sessions.systemctl("show", "-p", "ActiveState", "--value", "u.scope")
+        # Pinned kwargs: check=False (non-zero returncode never raises here),
+        # timeout=10 (the shared timeout).
+        self.assertEqual(captured, [(
+            ["systemctl", "--user", "show", "-p", "ActiveState", "--value", "u.scope"],
+            dict(capture_output=True, text=True, check=False, timeout=10),
+        )])
+        # The fake exits 1 on an unknown subcommand (argv[1:3] is neither
+        # stop, reset-failed nor a *.scope show), proving check=False: the
+        # call returns the non-zero CompletedProcess instead of raising.
+        result = sessions.systemctl("--version")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsInstance(result.stdout, str)
+        self.assertIsInstance(result.stderr, str)
+        # OSError (systemctl missing) -> ValueError "systemctl: ...", chained.
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = str(self.bin / "no-systemctl-here")
+        self.addCleanup(lambda: os.environ.__setitem__("PATH", old_path))
+        with self.assertRaises(ValueError) as caught:
+            sessions.systemctl("show", "-p", "ActiveState", "--value", "u.scope")
+        self.assertTrue(str(caught.exception).startswith("systemctl:"),
+                        f"missing helper prefix in {str(caught.exception)!r}")
+        self.assertIsInstance(caught.exception.__cause__, OSError)
+        # Any subprocess.SubprocessError (here: the timeout) -> same wrap.
+        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("systemctl", 10)):
+            with self.assertRaises(ValueError) as caught:
+                sessions.systemctl("stop", "u.scope")
+        self.assertTrue(str(caught.exception).startswith("systemctl:"),
+                        f"missing helper prefix in {str(caught.exception)!r}")
+        self.assertIsInstance(caught.exception.__cause__, subprocess.TimeoutExpired)
+
+    # AC 2 ----------------------------------------------------------------
+    def test_launch_probe_systemctl_absent_raises_value_error_no_session(self):
+        # The leftover probe goes through the shared helper: with systemctl
+        # absent from PATH (systemd-run present), launch raises ValueError
+        # whose message begins "systemctl:" and creates no tmux session.
+        self.config_limits()
+        # PATH becomes ONLY the fixture bin dir plus one dir holding a tmux
+        # symlink: the fake systemctl is removed from the bin dir, so no
+        # directory on the new PATH holds any systemctl (verified below),
+        # while fake systemd-run/claude and tmux still resolve.
+        (self.bin / "systemctl").unlink()
+        only_tmux = Path(self.temp.name) / "only-tmux"
+        only_tmux.mkdir()
+        (only_tmux / "tmux").symlink_to(shutil.which("tmux"))
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = str(self.bin) + ":" + str(only_tmux)
+        self.addCleanup(lambda: os.environ.__setitem__("PATH", old_path))
+        self.assertIsNone(shutil.which("systemctl"),
+                          "the rebuilt PATH must hold no systemctl at all")
+        before = self.session_names()
+        with self.assertRaises(ValueError) as caught:
+            self.start()
+        self.assertTrue(str(caught.exception).startswith("systemctl:"),
+                        f"missing helper prefix in {str(caught.exception)!r}")
+        self.assertEqual(self.session_names(), before)
+        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+
+    def test_launch_probe_systemctl_hanging_raises_value_error_no_session(self):
+        # A systemctl that hangs past the helper's 10 s timeout surfaces as
+        # ValueError ("systemctl: ..."), not subprocess.TimeoutExpired, and
+        # creates no tmux session. Costs ~10 s of real time by design.
+        self.config_limits()
+        self.executable("systemctl", "import time\ntime.sleep(120)\n")
+        before = self.session_names()
+        with self.assertRaises(ValueError) as caught:
+            self.start()
+        self.assertTrue(str(caught.exception).startswith("systemctl:"),
+                        f"missing helper prefix in {str(caught.exception)!r}")
+        self.assertIsInstance(caught.exception.__cause__, subprocess.TimeoutExpired)
+        self.assertEqual(self.session_names(), before)
+        self.assertIsNone(sessions.inspect(self.root, "work-a"))
+
+    # AC 3 ----------------------------------------------------------------
+    def test_stop_scope_calls_go_through_the_shared_helper(self):
+        # stop_scope's two calls run the same helper: the argv is
+        # ["systemctl", "--user", <subcommand>, unit] with the helper's
+        # kwargs (check=False, timeout=10), so the wrapping is shared, not
+        # duplicated. The pre-existing stop_scope behavior tests pin the
+        # rest (ordering, not-loaded rules).
+        unit = self.unit()
+        self.state.write_text(unit + "\n")
+        captured = []
+        real_run = self._run
+
+        def fake_run(command, **kwargs):
+            argv = [str(part) for part in command]
+            captured.append((argv, kwargs))
+            return real_run(command, **kwargs)
+
+        with patch("subprocess.run", side_effect=fake_run):
+            sessions.stop_scope(unit)
+        helpers = [entry for entry in captured
+                   if entry[0][:3] == ["systemctl", "--user", "stop"] or
+                   entry[0][:3] == ["systemctl", "--user", "reset-failed"]]
+        self.assertEqual(helpers, [
+            (["systemctl", "--user", "stop", unit],
+             dict(capture_output=True, text=True, check=False, timeout=10)),
+            (["systemctl", "--user", "reset-failed", unit],
+             dict(capture_output=True, text=True, check=False, timeout=10)),
+        ])
