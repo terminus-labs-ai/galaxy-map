@@ -1738,7 +1738,10 @@ class Sidebar:
         self.keys = False
         actions[key]()
       elif key == curses.KEY_RESIZE and os.environ.get("TMUX_PANE"):
-        sessions.tmux("resize-pane", "-t", os.environ["TMUX_PANE"], "-x", str(WIDTH))
+        try:  # gmap-47: a failed resize keeps the loop; the next resize retries.
+          sessions.tmux("resize-pane", "-t", os.environ["TMUX_PANE"], "-x", str(WIDTH))
+        except ValueError as exc:
+          self.message = str(exc)
 
 
 def main():
@@ -1777,11 +1780,17 @@ def main():
             runner.shutdown(cancel_futures=True)
       finally:
         # Quit closes the frontend only: the viewer client, not work sessions.
-        subprocess.run(
-          sessions.command("kill-pane", "-t", bar.viewer if bar else viewer),
-          capture_output=True,
-          timeout=10,
-        )
+        try:  # gmap-47: a slow or failed kill-pane must not end main() loudly.
+          subprocess.run(
+            sessions.command("kill-pane", "-t", bar.viewer if bar else viewer),
+            capture_output=True,
+            timeout=10,
+          )
+        except (OSError, subprocess.SubprocessError):
+          print(
+            "gmap: viewer cleanup failed; the viewer pane may remain",
+            file=sys.stderr,
+          )
   except ValueError as exc:
     print(mapping.text(f"gmap: {exc}"), file=sys.stderr)
     return 1
