@@ -51,6 +51,16 @@ class AgentRefresh(Fixture):
                                     "#{pane_id}", "sleep", "60")
 
     # -- substituted boundaries ---------------------------------------------
+    @staticmethod
+    @contextlib.contextmanager
+    def patched_clock(fake):
+        """Patch the fake clock in for `fake`.  Keep this scope free of any
+        wait that polls on time.monotonic with a deadline (wait_exited): the
+        frozen clock would make its bound pass instantly, or spin forever if
+        it were held open across the poll."""
+        with patch("time.monotonic", new=fake), patch("time.time", new=fake):
+            yield fake
+
     @contextmanager
     def clock(self):
         fake = FakeClock()
@@ -201,16 +211,18 @@ class AgentRefresh(Fixture):
     # -- U6: configured reconciliation, manual r and after-launch -----------
     def test_reconciliation_reflects_an_external_kill_within_30s(self):
         session = self.alive("work-a")
-        # The fake clock is entered before construction so the reconcile
-        # schedule is anchored to the clock the test advances, not to real
-        # wall time between construction and the fake clock.  The clock
-        # starts at the current real monotonic time, so the kill below
-        # still happens "now" for the fake clock too.
-        with self.clock() as now:
+        # The fake clock is created before the real-time waits and patched in
+        # around construction, so the reconcile deadline is seeded from this
+        # frozen time point while send-keys and wait_exited below poll the
+        # real tmux state against the real monotonic clock.
+        now = FakeClock()
+        bar = None
+        with self.patched_clock(now):
             bar = sidebar.Sidebar(self.root, self.viewer)
             self.assertEqual(self.state_of(bar, "work-a"), "Alive")
-            sessions.tmux("send-keys", "-t", session["pane"], "quit", "Enter")
-            self.wait_exited("work-a")  # polls the real tmux state; real time passes, the fake does not
+        sessions.tmux("send-keys", "-t", session["pane"], "quit", "Enter")
+        self.wait_exited("work-a")
+        with self.patched_clock(now):
             now.advance(bar.reconcile_seconds - 1)
             drive(bar, ("z",))
             self.assertNotEqual(self.state_of(bar, "work-a"), "Exited",
@@ -403,15 +415,17 @@ class AgentRefresh(Fixture):
     # -- Held-read failure: keep the rows, keep the error, no re-read --------
     def _held_failure(self, open_keys, close_keys):
         self.alive("work-a")
-        # Enter the fake clock before construction so the reconcile deadline
-        # is anchored to the clock this test advances, not to real time.
-        # The clock starts at the current real monotonic time, and the kill
-        # below polls with real sleeps only, so the fake clock simply stays
-        # at construction time while the session dies.
-        with self.clock() as now:
+        # The fake clock is created before the real-time waits and patched in
+        # around construction, so the reconcile deadline is seeded from this
+        # frozen time point while the kill below polls the real tmux state
+        # against the real monotonic clock.
+        now = FakeClock()
+        bar = None
+        with self.patched_clock(now):
             bar = sidebar.Sidebar(self.root, self.viewer)
             self.assertEqual(self.state_of(bar, "work-a"), "Alive")
-            self.kill("work-a")
+        self.kill("work-a")
+        with self.patched_clock(now):
             drive(bar, open_keys)
             now.advance(bar.reconcile_seconds - 1)
             # The configured schedule is anchored at construction, so no
