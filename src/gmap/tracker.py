@@ -108,8 +108,9 @@ def validate(records):
 
 
 def candidates(root, label):
-    """Read active records of a topic, newest updated first."""
+    """Read active non-decision records of a topic, newest updated first."""
     return validate(read(root, "list", "--flat", "--limit", "0", "--label", label,
+                         "--exclude-type", "decision",
                          "--status", "open,in_progress,blocked,deferred", "--sort", "updated"))
 
 
@@ -137,7 +138,8 @@ def create(root, title, label):
 
 
 def selected(root):
-    records = read(root, "list", "--all", "--flat", "--limit", "0", "--label", "gmap:show")
+    records = read(root, "list", "--all", "--flat", "--limit", "0", "--label", "gmap:show",
+                   "--exclude-type", "decision")
     wisps = read(root, "mol", "wisp", "list", "--all")
     if not isinstance(wisps, dict) or not isinstance(wisps.get("wisps"), list):
         raise ValueError("tracker: invalid live wisp response")

@@ -134,6 +134,9 @@ else:
         label = sys.argv[sys.argv.index("--label") + 1]
         records = [r for r in records if label in r.get("labels", [])
                    or any(key not in r for key in ("id", "title", "status"))]
+    if "--exclude-type" in sys.argv:
+        excluded = sys.argv[sys.argv.index("--exclude-type") + 1].split(",")
+        records = [r for r in records if r.get("issue_type") not in excluded]
     if "--status" in sys.argv:
         statuses = sys.argv[sys.argv.index("--status") + 1].split(",")
         records = [r for r in records if r["status"] in statuses]

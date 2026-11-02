@@ -43,18 +43,22 @@ class Picker(Fixture):
         for status in ("open", "in_progress", "blocked", "closed"):
             self.records.append(dict(id=status, title=status, status=status,
                                      labels=["project:a"], updated_at="2026-10-09"))
+        self.records.append(dict(id="dec", title="dec", status="open", issue_type="decision",
+                                 labels=["project:a"], updated_at="2026-10-10"))
         self.save()
         with patch.dict(os.environ, {"BEADS_DB": "/foreign", "BD_TEST": "foreign"}):
             found = tracker.candidates(self.root, "project:a")
         self.assertEqual(found[0]["updated_at"], "2026-10-09")
         self.assertEqual({r["status"] for r in found}, {"open", "in_progress", "blocked", "deferred"})
         self.assertNotIn("work-b", {r["id"] for r in found})
+        self.assertNotIn("dec", {r["id"] for r in found})
         call = self.calls()[-1]
         self.assertIn("--readonly", call)
         self.assertIn("--sandbox", call)
         self.assertEqual(call[call.index("--db") + 1], str(self.root / ".beads"))
         self.assertEqual(call[call.index("list"):], ["list", "--flat", "--limit", "0", "--label",
-                                                   "project:a", "--status",
+                                                   "project:a", "--exclude-type", "decision",
+                                                   "--status",
                                                    "open,in_progress,blocked,deferred", "--sort", "updated"])
         self.records.append(dict(id="bad", title=7, status="open", labels=["project:a"]))
         self.save()

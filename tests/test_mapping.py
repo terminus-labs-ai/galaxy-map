@@ -51,3 +51,11 @@ class Mapping(Fixture):
         self.save()
         with self.assertRaisesRegex(ValueError, "malformed"):
             tracker.selected(self.root)
+
+    def test_selected_omits_decision_records(self):
+        self.records.append(dict(id="dec", title="dec", status="open", issue_type="decision",
+                                 labels=["project:a", "gmap:show"]))
+        self.save()
+        found = {r["id"] for r in tracker.selected(self.root)}
+        self.assertNotIn("dec", found)
+        self.assertIn(self.records[0]["id"], found)
