@@ -101,6 +101,13 @@ for line in sys.stdin:
         return [json.loads(line) for line in (self.root / "reads.log").read_text().splitlines()]
 
     def test_empty_topic_creation_guidance_launch_and_quit_keeps_native_running(self):
+        # gmap-92 (FR 28): claude without injection, so its launch argv stays bare.
+        config = os.path.join(self.temp.name, "config")
+        os.makedirs(os.path.join(config, "gmap"))
+        with open(os.path.join(config, "gmap", "config.toml"), "w") as file:
+            file.write('[harness.claude]\ninject = "none"\n[harness.codex]\n[harness.spectre]\n')
+        os.environ["XDG_CONFIG_HOME"] = self.env["XDG_CONFIG_HOME"] = config
+        sessions.tmux("set-environment", "-g", "XDG_CONFIG_HOME", config)  # The sidebar's env.
         pid, fd = self.frontend_pty()
         work = self.state("Galaxy Map")
         self.footer_has(work, r"enter\s*open", r"n\s*new", r"c\s*claude", r"q\s*quit")

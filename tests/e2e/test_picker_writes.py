@@ -315,6 +315,13 @@ class PickerWriteJourneys(Fixture):
 
     def test_j12_starting_row_launches_after_the_add_label_write_and_a_failed_write_launches_nothing(self):
         """J12: B6 and B6a."""
+        # gmap-92 (FR 28): claude without injection, so its launch argv stays bare.
+        config = Path(self.temp.name) / "config"
+        (config / "gmap").mkdir(parents=True)
+        (config / "gmap" / "config.toml").write_text(
+            '[harness.claude]\ninject = "none"\n[harness.codex]\n[harness.spectre]\n')
+        os.environ["XDG_CONFIG_HOME"] = self.env["XDG_CONFIG_HOME"] = str(config)
+        sessions.tmux("set-environment", "-g", "XDG_CONFIG_HOME", str(config))  # The sidebar's env.
         self.ready()
         self.to_harness()
         self.choose("Hidden idea")
