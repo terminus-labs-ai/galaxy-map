@@ -244,7 +244,7 @@ class SidebarTerminal(Fixture):
 
         def windows(target):
             return sessions.tmux("list-windows", "-t", target, "-F",
-                                 "#{window_id} #{window_name}").splitlines()
+                                 "#{window_id}").splitlines()
         before = windows("=" + self.frontend)
         bindings = sessions.tmux("list-keys")
         self.assertEqual(len(before), 2)
