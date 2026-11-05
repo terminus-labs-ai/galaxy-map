@@ -49,7 +49,7 @@ class InstalledCLI(Fixture):
     def test_two_native_terminals_detach_reopen_exit(self):
         self.assertIn("work-a (Current A)", self.cli("list"))
         for work, harness in (("work-a", "claude"), ("work-b", "codex")):
-            self.assertIn("Alive", self.cli("start", work, "--harness", harness))
+            self.assertIn("Alive", self.cli("start", work, "--harness", harness, "--no-warmup"))
         first = sessions.inspect(self.root, "work-a")
         second = sessions.inspect(self.root, "work-b")
         for session, folder in ((first, "a"), (second, "b")):

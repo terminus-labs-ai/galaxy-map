@@ -71,10 +71,11 @@ class PlatformLaunch(Fixture):
         self.argv.append([str(part) for part in command])
         return self._run(*args, **kwargs)
 
-    def start(self, index=0):
+    def start(self, index=0, warmup=True):
         folder = dict(path=self.root / "a", name="a", label="project:a")
         with patch("subprocess.run", side_effect=self.spy):
-            return sessions.start(self.root, self.records[index], folder, "claude")
+            return sessions.start(self.root, self.records[index], folder, "claude",
+                                  warmup=warmup)
 
     def name(self, work_id="work-a"):
         return sessions.identity(self.root, work_id)
@@ -96,7 +97,7 @@ class PlatformLaunch(Fixture):
     # AC1 -----------------------------------------------------------------
     def test_darwin_launch_tags_session_and_respawns_through_env(self):  # AC1-r1
         self.assertIsNone(shutil.which("systemd-run"))
-        session = self.start()
+        session = self.start(warmup=False)
         self.wait_output(session, "NATIVE")
         name = self.name()
         self.assertEqual(session["state"], "Alive")
