@@ -33,7 +33,10 @@ NAME_RULE = re.compile("^[a-z0-9][a-z0-9-]*$")
 
 # FR 5: the fields a `[harness.<name>]` table may name.  There is no `enabled`
 # field: leaving a harness out of the config is how a machine goes without it.
-FIELDS = ("label", "key", "command", "agents", "idle", "question", "busy")
+FIELDS = ("label", "key", "command", "agents", "idle", "question", "busy", "inject")
+
+# FR 28: how a fresh start hands the harness its warmup briefing.
+INJECT = ("argv", "paste", "none")
 
 # FR 2: today's three harnesses.  A preset is used only when the config has a
 # table of that name, and a bare table then gives exactly today's behavior.
@@ -46,18 +49,21 @@ PRESETS = {
     "key": "c",
     "command": ("claude",),
     "agents": None,
+    "inject": "argv",
   },
   "codex": {
     "label": "Codex",
     "key": "x",
     "command": ("codex",),
     "agents": None,
+    "inject": "none",
   },
   "spectre": {
     "label": "Spectre",
     "key": "s",
     "command": ("sr2-spectre", "--agent", "{agent}", "--session-id", "{work_id}"),
     "agents": "sr2",
+    "inject": "none",
   },
 }
 
@@ -188,6 +194,7 @@ def _entry(name, table, keys, registry, warnings):
       "idle": None,
       "question": None,
       "busy": None,
+      "inject": "none",  # FR 28: a new harness gets no briefing by default.
     }
   else:
     entry = dict(preset)
@@ -219,6 +226,11 @@ def _entry(name, table, keys, registry, warnings):
   # same table, so this check follows the whole merge.
   if "{agent}" in entry["command"] and not entry["agents"]:
     warnings.append(f"harness: {name}: command uses {{agent}} without agents")
+    return preset
+  # FR 28: paste waits for the idle condition (FR 17), so it needs one, from
+  # the preset signatures or the config.
+  if entry["inject"] == "paste" and entry["idle"] is None:
+    warnings.append(f'harness: {name}: inject "paste" requires an idle pattern')
     return preset
   clash = _key_clash(entry["key"], keys)
   if clash:
@@ -284,6 +296,10 @@ def _field(field, value):
   if field == "agents":
     if value != "sr2":
       return None, 'agents must be "sr2"'
+    return value, ""
+  if field == "inject":
+    if value not in INJECT:
+      return None, 'inject must be "argv", "paste" or "none"'
     return value, ""
   # idle, question, busy
   if not isinstance(value, str):

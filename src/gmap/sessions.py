@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
+from gmap import mapping
 from gmap.mapping import workspace
 
 NOT_STARTED, UNKNOWN = "Not started", "Unknown"
@@ -88,10 +89,11 @@ def default_agent(agents):
   return preferred if preferred in agents else agents[0]
 
 
-def native_command(harness, record, agent=None):
+def native_command(harness, record, agent=None, brief=None):
   """Build the native harness argv for this work record through the registry
   (FR 9-10): the harness must be configured, and a harness with a roster keeps
-  today's discovery, default-agent and rejection rules."""
+  today's discovery, default-agent and rejection rules.  A `brief` is appended
+  as the single final argv element (FR 29)."""
   from gmap import harnesses
 
   _, registry, _ = harnesses.load()
@@ -101,13 +103,39 @@ def native_command(harness, record, agent=None):
   if entry["agents"] is None:
     if agent is not None:
       raise ValueError(AGENT_MESSAGE)
-    return harnesses.argv(entry, record)
-  agents = spectre_agents()
-  if agent is None:
-    agent = default_agent(agents)
-  elif agent not in agents:
-    raise ValueError(AGENT_MESSAGE)
-  return harnesses.argv(entry, record, agent)
+    words = harnesses.argv(entry, record)
+  else:
+    agents = spectre_agents()
+    if agent is None:
+      agent = default_agent(agents)
+    elif agent not in agents:
+      raise ValueError(AGENT_MESSAGE)
+    words = harnesses.argv(entry, record, agent)
+  if brief is not None:
+    words.append(brief)
+  return words
+
+
+def briefing(harness, record):
+  """FR 28-29, 32: the rendered warmup briefing for a fresh start of an
+  `inject = "argv"` harness, else None.  Render warnings go to stderr; any
+  failure building the briefing gives None with one warning, so the launch
+  proceeds bare.  `paste` is not wired yet: it launches without injection."""
+  from gmap import harnesses, warmup
+
+  try:
+    _, registry, _ = harnesses.load()
+    entry = registry.get(harness)
+    if entry is None or entry["inject"] != "argv":
+      return None
+    settings, warnings = warmup.load()
+    brief, rendered = warmup.render(record, settings)
+  except Exception as exc:
+    print(mapping.text(f"warmup: {exc}; launched without briefing"), file=sys.stderr)
+    return None
+  for warning in warnings + rendered:
+    print(mapping.text(warning), file=sys.stderr)
+  return brief
 
 
 def identity(root, work_id):
@@ -747,13 +775,15 @@ def status_all(root, work_ids):
   return results
 
 
-def start(root, record, folder, harness, agent=None):
+def start(root, record, folder, harness, agent=None, warmup=True):
   with controller(root):
-    return launch(root, record, folder, harness, agent)
+    return launch(root, record, folder, harness, agent, warmup)
 
 
-def launch(root, record, folder, harness, agent=None):
-  """Start or reuse the owned terminal; the caller holds controller(root)."""
+def launch(root, record, folder, harness, agent=None, warmup=True):
+  """Start or reuse the owned terminal; the caller holds controller(root).
+  Only a fresh start with `warmup` on carries the briefing (FR 28); a reused
+  session is returned untouched."""
   argv = native_command(harness, record, agent)
   existing = inspect(root, record["id"])
   if existing:
@@ -771,6 +801,9 @@ def launch(root, record, folder, harness, agent=None):
   native = shutil.which(argv[0])  # FR 8: PATH is checked only at launch.
   if not native:
     raise ValueError("launch: native harness unavailable")
+  brief = briefing(harness, record) if warmup else None
+  if brief:
+    argv = native_command(harness, record, agent, brief)
   name = identity(root, record["id"])
   if system == "darwin":
     # Processes still marked for this identity are swept before the tmux

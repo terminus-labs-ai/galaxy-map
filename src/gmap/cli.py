@@ -22,6 +22,8 @@ def main():
         if name == "start":
             command.add_argument("--harness", metavar="NAME", required=True)
             command.add_argument("--agent", metavar="NAME")
+            # FR 31: warmup is on by default; this launches a fresh session bare.
+            command.add_argument("--no-warmup", action="store_true")
     commands.add_parser("hook").add_argument("event", nargs="?", default="")
     commands.add_parser("hooks")
     args = parser.parse_args()
@@ -66,7 +68,8 @@ def main():
             raise ValueError("selection: work ID is not selected in this root")
         folder, reason = mapping.mapped(record, folders)
         if args.command == "start":
-            session = sessions.start(root, record, folder, args.harness, args.agent)
+            session = sessions.start(root, record, folder, args.harness, args.agent,
+                                     warmup=not args.no_warmup)
             print(mapping.text(f"{session['state']}; open with: gmap open {record['id']}"))
         elif args.command == "open":
             sessions.open_terminal(sessions.inspect(root, record["id"]))
