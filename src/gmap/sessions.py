@@ -366,9 +366,10 @@ def list_panes():
 
 def read_panes():
   """One batched list-panes read over every session: pane ID, session name,
-  the ownership tags, pane state and the session's live-pane count, so a
-  batched verification needs only this single call (FR 13).  A failure
-  returns (rows, error) instead of dying mid-report: an unreachable server
+  the ownership tags, pane state, the session's live-pane count and the
+  hook-reported activity, so a batched verification needs only this single
+  call (FR 13; hook activity FR 6).  A failure returns (rows, error)
+  instead of dying mid-report: an unreachable server
   ("no server running") carries its message up as the distinct failure the
   callers report once per read, a missing socket directory is the plain
   empty read, and any other failure carries its raw message for the caller
@@ -380,7 +381,8 @@ def read_panes():
       "-F",
       (
         "#{pane_id}\t#{session_name}\t#{@gmap-root}\t#{@gmap-work}\t"
-        "#{@gmap-harness}\t#{@gmap-workspace}\t#{@gmap-ready}\t#{pane_dead}\t#{pane_pid}\t#{session_id}"
+        "#{@gmap-harness}\t#{@gmap-workspace}\t#{@gmap-ready}\t#{pane_dead}\t#{pane_pid}\t#{session_id}\t"
+        "#{@gmap-activity}"
       ),
     ),
     capture_output=True,
@@ -438,6 +440,7 @@ def _session(pane, row, root, work_id):
     pid=row[8],
     workspace=folder,
     harness=tags["harness"],
+    hook=row[10],
   )
 
 
@@ -447,7 +450,7 @@ def _matches(rows, root, work_id):
   return [
     row
     for row in rows
-    if len(row) == 10
+    if len(row) == 11
     and (row[1] == name or row[2:4] == [json.dumps(str(root)), json.dumps(work_id)])
   ]
 
@@ -698,7 +701,11 @@ def status(root, work_id):
   if session is None:
     return None, NOT_STARTED, ""
   if session["state"] == "Alive":
-    _enrich(session, _load_registry())
+    # FR 5: a valid hook value wins and the pane is not captured.
+    if session["hook"] in ("running", "idle", "question"):
+      session["activity"] = session["hook"]
+    else:
+      _enrich(session, _load_registry())
   return session, session["state"], ""
 
 
@@ -721,13 +728,18 @@ def status_all(root, work_ids):
   # FR 26: activity comes after the ownership pass, one visible-screen
   # capture per distinct Alive owned pane per run (a pane matched by several
   # work IDs is captured once and its verdict shared); non-Alive and
-  # foreign panes are never captured.
+  # foreign panes are never captured.  FR 5: a valid hook value replaces the
+  # capture for its pane.
   registry = _load_registry()
   verdicts = {}
   for view in results.values():
     if view[1] == "Alive":
       pane = view[0]["pane"]
-      if pane not in verdicts:
+      if pane in verdicts:
+        continue
+      if view[0]["hook"] in ("running", "idle", "question"):
+        verdicts[pane] = view[0]["activity"] = view[0]["hook"]
+      else:
         verdicts[pane] = _enrich(view[0], registry)["activity"]
   for view in results.values():
     if view[1] == "Alive" and "activity" not in view[0]:

@@ -1,0 +1,68 @@
+"""Harness lifecycle hooks: one event becomes one @gmap-activity pane option.
+
+`gmap hook <Event>` runs inside a Claude or Devin hook, so it never prints,
+never fails and reads nothing but its stdin and the calling pane's tags
+(FR 1-3)."""
+
+import json
+import subprocess
+
+from gmap import sessions
+
+# FR 1: the events whose value does not depend on the stdin payload.
+EVENTS = {
+  "SessionStart": "idle",
+  "UserPromptSubmit": "running",
+  "PostToolUse": "running",
+  "PostToolUseFailure": "running",
+  "PermissionRequest": "question",
+}
+ASK_TOOLS = ("AskUserQuestion", "ask_user_question")
+AGENT_TASK_TYPES = ("subagent", "workflow", "teammate")
+
+
+def value(event, payload):
+  """FR 1: the activity value for one event and its stdin payload, or None
+  when nothing should be written.  Pure."""
+  if event == "PreToolUse":
+    return "question" if payload.get("tool_name") in ASK_TOOLS else None
+  if event == "Stop":
+    tasks = payload.get("background_tasks")
+    if isinstance(tasks, list) and any(
+      isinstance(task, dict) and task.get("type") in AGENT_TASK_TYPES for task in tasks
+    ):
+      return "running"
+    return "idle"
+  return EVENTS.get(event)
+
+
+def emit(event, stdin_text, environ):
+  """FR 1-3: parse stdin_text (non-object or invalid -> {}), compute value(),
+  and write @gmap-activity on environ["TMUX_PANE"] when that pane carries a
+  non-empty @gmap-work tag.  Swallows every error; never prints."""
+  try:
+    try:
+      payload = json.loads(stdin_text)
+    except Exception:
+      payload = {}
+    if not isinstance(payload, dict):
+      payload = {}
+    activity = value(event, payload)
+    pane = environ.get("TMUX_PANE")
+    if activity is None or not pane:
+      return
+    tag = subprocess.run(
+      sessions.command("show-options", "-pqv", "-t", pane, "@gmap-work"),
+      capture_output=True,
+      text=True,
+      timeout=10,
+    )
+    if tag.returncode or not tag.stdout.strip():
+      return
+    subprocess.run(
+      sessions.command("set-option", "-p", "-t", pane, "@gmap-activity", activity),
+      capture_output=True,
+      timeout=10,
+    )
+  except Exception:
+    pass

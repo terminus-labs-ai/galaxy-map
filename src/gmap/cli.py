@@ -1,9 +1,10 @@
 """Selected work and explicit native terminal commands."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import sys
-from gmap import mapping, sessions, sidebar, tracker
+from gmap import hook, mapping, sessions, sidebar, tracker
 
 
 def main():
@@ -20,7 +21,16 @@ def main():
         if name == "start":
             command.add_argument("--harness", metavar="NAME", required=True)
             command.add_argument("--agent", metavar="NAME")
+    commands.add_parser("hook").add_argument("event", nargs="?", default="")
     args = parser.parse_args()
+    if args.command == "hook":
+        # FR 3: before any tracker, mapping or config read; silent, exit 0.
+        try:
+            stdin_text = sys.stdin.read()
+        except Exception:
+            stdin_text = ""
+        hook.emit(args.event, stdin_text, os.environ)
+        return 0
     try:
         root = Path.cwd().resolve()
         if args.command == "select":
