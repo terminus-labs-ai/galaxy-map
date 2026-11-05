@@ -70,7 +70,13 @@ def main():
         if args.command == "start":
             session = sessions.start(root, record, folder, args.harness, args.agent,
                                      warmup=not args.no_warmup)
-            print(mapping.text(f"{session['state']}; open with: gmap open {record['id']}"))
+            paste = session.pop("paste", None)
+            print(mapping.text(f"{session['state']}; open with: gmap open {record['id']}"),
+                  flush=True)
+            if paste:
+                # FR 30: gmap start waits out the paste budget before exiting.
+                for warning in sessions.paste_briefing(session["name"], **paste):
+                    print(mapping.text(warning), file=sys.stderr)
         elif args.command == "open":
             sessions.open_terminal(sessions.inspect(root, record["id"]))
         else:

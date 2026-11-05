@@ -117,16 +117,16 @@ def native_command(harness, record, agent=None, brief=None):
 
 
 def briefing(harness, record):
-  """FR 28-29, 32: the rendered warmup briefing for a fresh start of an
-  `inject = "argv"` harness, else None.  Render warnings go to stderr; any
-  failure building the briefing gives None with one warning, so the launch
-  proceeds bare.  `paste` is not wired yet: it launches without injection."""
+  """FR 28-30, 32: (registry entry, rendered warmup briefing, paste_wait) for
+  a fresh start of a harness that injects (`argv` or `paste`), else None.
+  Render warnings go to stderr; any failure building the briefing gives None
+  with one warning, so the launch proceeds bare."""
   from gmap import harnesses, warmup
 
   try:
     _, registry, _ = harnesses.load()
     entry = registry.get(harness)
-    if entry is None or entry["inject"] != "argv":
+    if entry is None or entry["inject"] not in ("argv", "paste"):
       return None
     settings, warnings = warmup.load()
     brief, rendered = warmup.render(record, settings)
@@ -135,7 +135,42 @@ def briefing(harness, record):
     return None
   for warning in warnings + rendered:
     print(mapping.text(warning), file=sys.stderr)
-  return brief
+  return entry, brief, settings["paste_wait"]
+
+
+def paste_briefing(session, text, harness, paste_wait):
+  """FR 30: poll the session's pane once per second until the harness's idle
+  condition (FR 17) holds, then paste `text` through a tmux buffer and press
+  Enter.  Returns the warnings: empty on a paste, when a client attaches to
+  the pane first (cancelled silently) or when the pane is dead (the launch
+  failed); one timeout warning once `paste_wait` seconds pass without idle;
+  one FR 32 warning when a tmux call fails (the session keeps running)."""
+  registry = {harness["name"]: harness}
+  deadline = time.monotonic() + paste_wait
+  try:
+    while True:
+      # session_attached counts the clients on the session (tmux 3.6 leaves
+      # window_attached empty even with a client attached).
+      dead, attached = tmux(
+        "display-message", "-p", "-t", session, "#{pane_dead}:#{session_attached}"
+      ).split(":")
+      if dead == "1" or attached not in ("", "0"):
+        return []
+      screen = tmux("capture-pane", "-p", "-t", session)
+      if classify_activity(harness["name"], screen, registry) != "running":
+        buffer = "gmap-warmup-" + session
+        tmux("load-buffer", "-b", buffer, "-", input=text)
+        tmux("paste-buffer", "-p", "-d", "-b", buffer, "-t", session)
+        tmux("send-keys", "-t", session, "Enter")
+        return []
+      if time.monotonic() >= deadline:
+        return [
+          f"warmup: {harness['name']} did not reach idle within {paste_wait}s;"
+          " briefing not injected"
+        ]
+      time.sleep(1)
+  except ValueError as exc:
+    return [f"warmup: {exc}; launched without briefing"]
 
 
 def identity(root, work_id):
@@ -157,10 +192,11 @@ def command(*args):
   return ["tmux", *(["-S", socket] if socket else []), *args]
 
 
-def tmux(*args):
+def tmux(*args, input=None):
   try:
     return subprocess.run(
-      command(*args), capture_output=True, text=True, check=True, timeout=10
+      command(*args), input=input, capture_output=True, text=True, check=True,
+      timeout=10,
     ).stdout.strip()
   except (OSError, subprocess.SubprocessError) as exc:
     raise ValueError(f"tmux: {exc}") from exc
@@ -783,7 +819,9 @@ def start(root, record, folder, harness, agent=None, warmup=True):
 def launch(root, record, folder, harness, agent=None, warmup=True):
   """Start or reuse the owned terminal; the caller holds controller(root).
   Only a fresh start with `warmup` on carries the briefing (FR 28); a reused
-  session is returned untouched."""
+  session is returned untouched.  For `inject = "paste"` the returned session
+  holds the pending paste under "paste": paste_briefing's keyword arguments
+  (FR 30), which the caller runs once the controller lock is released."""
   argv = native_command(harness, record, agent)
   existing = inspect(root, record["id"])
   if existing:
@@ -801,9 +839,9 @@ def launch(root, record, folder, harness, agent=None, warmup=True):
   native = shutil.which(argv[0])  # FR 8: PATH is checked only at launch.
   if not native:
     raise ValueError("launch: native harness unavailable")
-  brief = briefing(harness, record) if warmup else None
-  if brief:
-    argv = native_command(harness, record, agent, brief)
+  pending = briefing(harness, record) if warmup else None
+  if pending and pending[1] and pending[0]["inject"] == "argv":
+    argv = native_command(harness, record, agent, pending[1])
   name = identity(root, record["id"])
   if system == "darwin":
     # Processes still marked for this identity are swept before the tmux
@@ -873,7 +911,10 @@ def launch(root, record, folder, harness, agent=None, warmup=True):
     *argv[1:],
   )
   tmux("set-option", "-p", "-t", pane, "@gmap-ready", "yes")
-  return inspect(root, record["id"])
+  session = inspect(root, record["id"])
+  if session and pending and pending[1] and pending[0]["inject"] == "paste":
+    session["paste"] = dict(text=pending[1], harness=pending[0], paste_wait=pending[2])
+  return session
 
 
 def open_terminal(session):
