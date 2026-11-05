@@ -46,7 +46,7 @@ BEAD_ICONS = {
   "pinned": ("▪", None),
   "hooked": ("◇", curses.COLOR_CYAN),
 }
-HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
+HELP = "Enter open n New c Claude x Codex s Spectre W Warmup: ON ? Keys q Quit"
 PICKER_HELP = {
   "topic": ["j/k, arrows move  Enter Choose  Esc Cancel  q Quit"],
   "record": [
@@ -67,6 +67,7 @@ KEYS = [
   "Ctrl-b Ctrl-b       send Ctrl-b to work terminal",
   "Ctrl-b 0            recover sidebar window",
   "c / x / s           start Claude / Codex / Spectre",
+  "W                   Warmup: ON",
   "n                   pick topic and work to start",
   "r                   refresh",
   "a                   show active / all",
@@ -96,9 +97,15 @@ KEY_COLUMN = 20  # Keys overlay: the label column; each key column pads to it.
 # strings built from the effective action keys and the registry, in registry
 # order, rebuilt once per refresh (NFR Cost); with the three bare preset
 # tables and no [keys] table each equals its literal.
-def help_line(keys, registry):
+def warmup_text(warmup):
+  """FR 31: the toggle's label in the help line and the Keys overlay."""
+  return "Warmup: ON" if warmup else "Warmup: OFF"
+
+
+def help_line(keys, registry, warmup=True):
   parts = ["Enter open", f"{keys['new']} New"]
   parts += [f"{entry['key']} {entry['label']}" for entry in registry.values()]
+  parts += [f"{keys['warmup']} {warmup_text(warmup)}"]
   parts += [f"{keys['help']} Keys", f"{keys['quit']} Quit"]
   return " ".join(parts)
 
@@ -125,10 +132,11 @@ def agent_help(keys):
   return [f"Up/Down Choose agent  Enter Launch  Esc Back  {keys['quit']} Quit"]
 
 
-def keys_lines(keys, registry):
+def keys_lines(keys, registry, warmup=True):
   """The Keys overlay.  dec-39: one `c / x / s  start Claude / Codex / Spectre`
   line while it fits the sidebar, otherwise one line per harness, each cut to
-  the sidebar width; an empty registry has no start line."""
+  the sidebar width; an empty registry has no start line.  FR 31: the warmup
+  toggle follows the start lines, as in the help line."""
   entries = list(registry.values())
   start = []
   if entries:
@@ -149,6 +157,7 @@ def keys_lines(keys, registry):
     "Ctrl-b Ctrl-b       send Ctrl-b to work terminal",
     "Ctrl-b 0            recover sidebar window",
     *start,
+    f"{keys['warmup']:<{KEY_COLUMN}}{warmup_text(warmup)}",
     f"{keys['new']:<{KEY_COLUMN}}pick topic and work to start",
     f"{keys['refresh']:<{KEY_COLUMN}}refresh",
     f"{keys['active']:<{KEY_COLUMN}}show active / all",
@@ -601,6 +610,9 @@ class Sidebar:
     self.picker = None
     self.agent_choice = None
     self.confirm = None
+    self.warmup = True  # FR 31: per sidebar run, kept across refreshes.
+    self._pastes = []  # FR 30: pending pastes of this run's starts, polled by run().
+    self._tokens = set()  # FR 26: unknown-token warnings already shown this run.
     self.reconcile_seconds = reconcile_seconds()
     self._reconcile = time.monotonic() + self.reconcile_seconds
     self._held_rows = (
@@ -626,10 +638,11 @@ class Sidebar:
     produces none."""
     self.key_map, self.registry, self.harness_warnings = harnesses.load()
     keys = self.key_map
-    self.help = help_line(keys, self.registry)
+    warmup = getattr(self, "warmup", True)
+    self.help = help_line(keys, self.registry, warmup)
     self.picker_help = picker_help(keys, self.registry)
     self.agent_help = agent_help(keys)
-    self.key_lines = keys_lines(keys, self.registry)
+    self.key_lines = keys_lines(keys, self.registry, warmup)
     self.placeholder = placeholder_text(self.registry)
     self.harness_keys = {ord(e["key"]): name for name, e in self.registry.items()}
     self.actions = {
@@ -644,6 +657,7 @@ class Sidebar:
       ord(keys["new"]): self.open_picker,
       ord(keys["active"]): self.toggle_active,
       ord(keys["hide"]): self.hide,
+      ord(keys["warmup"]): self.toggle_warmup,
       4: self.ask_close,
     }
     for code, name in self.harness_keys.items():
@@ -833,7 +847,8 @@ class Sidebar:
     """FR 20: the launch by the record's full ID runs in the background."""
     harness, agent = row["starting"]["launch"]
     job = self.runner.submit(
-      sessions.launch, self.root, dict(row["record"]), row["folder"], harness, agent
+      sessions.launch_quiet, self.root, dict(row["record"]), row["folder"], harness, agent,
+      getattr(self, "warmup", True),
     )
     self._launches.append((job, row))
 
@@ -846,7 +861,7 @@ class Sidebar:
       exc = job.exception()
       if exc is None:
         self._launched += 1
-        row["session"], row["starting"]["launched"] = job.result(), self._launched
+        row["session"], row["starting"]["launched"] = self.briefed(*job.result()), self._launched
         self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
       elif isinstance(exc, (OSError, ValueError, subprocess.SubprocessError)):
         self.drop_start(row)
@@ -854,6 +869,43 @@ class Sidebar:
         self.request_read()
       else:
         raise exc
+
+  def briefed(self, session, warnings):
+    """FR 30-32: a sidebar start's session.  Its briefing warnings become the
+    status, and a fresh paste start's pending paste joins the polls run()
+    makes; the session is returned without it."""
+    paste = session.pop("paste", None) if session else None
+    if paste:
+      self._pastes.append(
+        dict(paste, session=session["name"], deadline=time.monotonic() + paste["paste_wait"], due=0)
+      )
+    self.warn(warnings)
+    return session
+
+  def warn(self, warnings):
+    """Show warmup warnings in the status after what it already holds; FR 26:
+    an unknown-token warning shows once per sidebar run."""
+    shown = [w for w in warnings if w not in self._tokens]
+    self._tokens.update(w for w in warnings if w.startswith("warmup: unknown token "))
+    if shown:
+      self.message = "; ".join(filter(None, [self.message, *shown]))
+
+  def poll_pastes(self):
+    """FR 30: the loop owns its starts' pastes, polling each pane once per
+    second until it pastes, is cancelled or times out.  The viewer showing
+    the pane is this sidebar's own client, so one attached client is allowed;
+    open() cancels the paste of the pane it focuses."""
+    now = time.monotonic()
+    for paste in [p for p in getattr(self, "_pastes", ()) if p["due"] <= now]:
+      warnings = sessions.paste_poll(
+        paste["session"], paste["text"], paste["harness"], paste["paste_wait"],
+        paste["deadline"], clients=1,
+      )
+      if warnings is None:
+        paste["due"] = now + 1
+        continue
+      self._pastes.remove(paste)
+      self.warn(warnings)
 
   def drop_start(self, row):
     self.all_rows = [r for r in self.all_rows if r is not row]
@@ -1148,6 +1200,8 @@ class Sidebar:
     self.show()
     if self.shown:
       sessions.tmux("select-pane", "-t", self.viewer)
+      # FR 30: opening the pane before its paste cancels the paste silently.
+      self._pastes = [p for p in getattr(self, "_pastes", ()) if p["session"] != self.shown]
     else:
       self.message = "No managed terminal to open"
 
@@ -1165,9 +1219,9 @@ class Sidebar:
       self.choose_agent(row["record"], "work", harness)
       return
     try:
-      row["session"] = sessions.launch(
-        self.root, row["record"], row["folder"], harness, agent
-      )
+      row["session"] = self.briefed(*sessions.launch_quiet(
+        self.root, row["record"], row["folder"], harness, agent, self.warmup
+      ))
       row["state"] = row["session"]["state"]
       self.filter_rows(row)
       if self.runner is not None:
@@ -1458,6 +1512,12 @@ class Sidebar:
     """Show or hide the keys panel in place of the rows."""
     self.keys = not self.keys
 
+  def toggle_warmup(self):
+    """FR 31: flip this run's warmup; the help line and Keys overlay follow."""
+    self.warmup = not self.warmup
+    self.help = help_line(self.key_map, self.registry, self.warmup)
+    self.key_lines = keys_lines(self.key_map, self.registry, self.warmup)
+
   def click(self, y):
     if y >= 1:
       self.select(self.top + y - 1)
@@ -1664,6 +1724,7 @@ class Sidebar:
       if getattr(self, "saving", False) and not self._writes and self.quit():
         return
       self.reconcile_due()
+      self.poll_pastes()
       # FR 15: every loop iteration draws the full frame; the terminal's
       # own cell diffing keeps unchanged content visually stable.
       self.draw(screen)

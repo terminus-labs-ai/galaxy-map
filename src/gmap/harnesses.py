@@ -25,6 +25,7 @@ ACTIONS = {
   "help": "?",
   "confirm": "y",
   "create": "+",
+  "warmup": "W",  # FR 31: the sidebar's warmup toggle.
 }
 
 # FR 5: a harness name, and FR 12's session-tag rule, is lowercase ASCII

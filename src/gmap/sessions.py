@@ -1,5 +1,6 @@
 """Exact tmux ownership, serialized native starts and native attachment."""
 
+import contextvars
 import fcntl
 import hashlib
 import json
@@ -116,11 +117,25 @@ def native_command(harness, record, agent=None, brief=None):
   return words
 
 
+# FR 30, 32: where launch() puts its briefing warnings.  Unset, they go to
+# stderr (gmap start); launch_quiet() collects them for the sidebar status.
+_WARNINGS = contextvars.ContextVar("gmap_warmup_warnings", default=None)
+
+
+def _warn(warning):
+  sink = _WARNINGS.get()
+  if sink is None:
+    print(mapping.text(warning), file=sys.stderr)
+  else:
+    sink.append(warning)
+
+
 def briefing(harness, record):
   """FR 28-30, 32: (registry entry, rendered warmup briefing, paste_wait) for
   a fresh start of a harness that injects (`argv` or `paste`), else None.
-  Render warnings go to stderr; any failure building the briefing gives None
-  with one warning, so the launch proceeds bare."""
+  Render warnings go to stderr, or to launch_quiet()'s list; any failure
+  building the briefing gives None with one warning, so the launch proceeds
+  bare."""
   from gmap import harnesses, warmup
 
   try:
@@ -131,46 +146,71 @@ def briefing(harness, record):
     settings, warnings = warmup.load()
     brief, rendered = warmup.render(record, settings)
   except Exception as exc:
-    print(mapping.text(f"warmup: {exc}; launched without briefing"), file=sys.stderr)
+    _warn(f"warmup: {exc}; launched without briefing")
     return None
   for warning in warnings + rendered:
-    print(mapping.text(warning), file=sys.stderr)
+    _warn(warning)
   return entry, brief, settings["paste_wait"]
 
 
-def paste_briefing(session, text, harness, paste_wait):
-  """FR 30: poll the session's pane once per second until the harness's idle
-  condition (FR 17) holds, then paste `text` through a tmux buffer and press
-  Enter.  Returns the warnings: empty on a paste, when a client attaches to
-  the pane first (cancelled silently) or when the pane is dead (the launch
-  failed); one timeout warning once `paste_wait` seconds pass without idle;
-  one FR 32 warning when a tmux call fails (the session keeps running)."""
-  registry = {harness["name"]: harness}
-  deadline = time.monotonic() + paste_wait
+def launch_quiet(root, record, folder, harness, agent=None, warmup=True):
+  """The sidebar's start (FR 30-32): (launch()'s session, its briefing
+  warnings), the warnings collected for the sidebar status instead of
+  printed on its terminal.  The caller holds controller(root)."""
+  warnings = []
+  token = _WARNINGS.set(warnings)
   try:
-    while True:
-      # session_attached counts the clients on the session (tmux 3.6 leaves
-      # window_attached empty even with a client attached).
-      dead, attached = tmux(
-        "display-message", "-p", "-t", session, "#{pane_dead}:#{session_attached}"
-      ).split(":")
-      if dead == "1" or attached not in ("", "0"):
-        return []
-      screen = tmux("capture-pane", "-p", "-t", session)
-      if classify_activity(harness["name"], screen, registry) != "running":
-        buffer = "gmap-warmup-" + session
-        tmux("load-buffer", "-b", buffer, "-", input=text)
-        tmux("paste-buffer", "-p", "-d", "-b", buffer, "-t", session)
-        tmux("send-keys", "-t", session, "Enter")
-        return []
-      if time.monotonic() >= deadline:
-        return [
-          f"warmup: {harness['name']} did not reach idle within {paste_wait}s;"
-          " briefing not injected"
-        ]
-      time.sleep(1)
+    if warmup:
+      # The default stays implicit, so a substituted launch sees today's call.
+      return launch(root, record, folder, harness, agent), warnings
+    return launch(root, record, folder, harness, agent, warmup=False), warnings
+  finally:
+    _WARNINGS.reset(token)
+
+
+def paste_poll(session, text, harness, paste_wait, deadline, clients=0):
+  """One FR 30 poll of the session's pane: when the harness's idle condition
+  (FR 17) holds, paste `text` through a tmux buffer and press Enter.  Returns
+  None while the pane is not idle and `deadline` (time.monotonic()) has not
+  passed, else the warnings: empty on a paste, when more than `clients`
+  clients are attached (the user opened the pane: cancelled silently) or when
+  the pane is dead (the launch failed); one timeout warning past the
+  deadline; one FR 32 warning when a tmux call fails (the session keeps
+  running)."""
+  try:
+    # session_attached counts the clients on the session (tmux 3.6 leaves
+    # window_attached empty even with a client attached).
+    dead, attached = tmux(
+      "display-message", "-p", "-t", session, "#{pane_dead}:#{session_attached}"
+    ).split(":")
+    if dead == "1" or int(attached or "0") > clients:
+      return []
+    screen = tmux("capture-pane", "-p", "-t", session)
+    if classify_activity(harness["name"], screen, {harness["name"]: harness}) != "running":
+      buffer = "gmap-warmup-" + session
+      tmux("load-buffer", "-b", buffer, "-", input=text)
+      tmux("paste-buffer", "-p", "-d", "-b", buffer, "-t", session)
+      tmux("send-keys", "-t", session, "Enter")
+      return []
   except ValueError as exc:
     return [f"warmup: {exc}; launched without briefing"]
+  if time.monotonic() >= deadline:
+    return [
+      f"warmup: {harness['name']} did not reach idle within {paste_wait}s;"
+      " briefing not injected"
+    ]
+  return None
+
+
+def paste_briefing(session, text, harness, paste_wait):
+  """FR 30: poll the session's pane once per second (paste_poll) until it
+  pastes, is cancelled or `paste_wait` seconds pass; returns the warnings."""
+  deadline = time.monotonic() + paste_wait
+  while True:
+    warnings = paste_poll(session, text, harness, paste_wait, deadline)
+    if warnings is not None:
+      return warnings
+    time.sleep(1)
 
 
 def identity(root, work_id):
