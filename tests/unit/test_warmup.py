@@ -101,7 +101,7 @@ class Tokens(unittest.TestCase):
 
 
 class RenderRules(unittest.TestCase):
-  """AC13-r2, AC13-r4: FR 27 render rules and the cap."""
+  """AC13-r2, AC13-r4, AC13-r6, AC13-r7: FR 27 render rules and the cap."""
 
   def test_record_without_notes_or_labels_drops_their_lines(self):
     """AC13-r2: no Latest notes: and no Labels: line, blank lines collapsed
@@ -123,12 +123,75 @@ class RenderRules(unittest.TestCase):
     text, _ = warmup.render(full_record(), {"prompt": prompt})
     self.assertEqual(text, "Fix the thing\n\ngmap-1")
 
-  def test_bare_label_lines_drop_but_labelled_lines_stay(self):
-    """FR 27: a line matching ^[A-Z][A-Za-z ]*:$ after substitution (trailing
-    whitespace ignored) is dropped; a label with a value on its line stays."""
-    prompt = "Owner: {bead_assignee}\nTags: {bead_labels}\nNext steps:\nkeep"
+  def test_label_with_tokens_drops_only_when_all_render_empty(self):
+    """FR 27: a template label line holding only tokens goes when every one
+    renders empty; one non-empty token, or other text, keeps it."""
+    prompt = ("Owner: {bead_assignee}\nTags: {bead_labels}\n"
+              "Both: {bead_labels} {bead_assignee}\nSee: {bead_notes} later")
     text, _ = warmup.render(dict(id="gmap-1", assignee="liara"), {"prompt": prompt})
-    self.assertEqual(text, "Owner: liara\nkeep")
+    self.assertEqual(text, "Owner: liara\nBoth:  liara\nSee:  later")
+
+  def test_bare_label_judged_on_the_next_template_line(self):
+    """FR 27: a bare template label (trailing whitespace ignored) goes only
+    when the next template line holds a token and all its tokens render
+    empty; no token, a non-empty token or an unknown token keeps it."""
+    prompt = ("Gone: \n{bead_notes}{bead_labels}\n"
+              "Next steps:\nkeep\n"
+              "Mixed:\n{bead_notes}{bead_assignee}\n"
+              "Odd:\n{bead_notes}{bead_foo}")
+    text, warnings = warmup.render(dict(id="gmap-1", assignee="liara"), {"prompt": prompt})
+    self.assertEqual(text, "Next steps:\nkeep\nMixed:\nliara\nOdd:\n{bead_foo}")
+    self.assertEqual(warnings, ["warmup: unknown token {bead_foo} left as-is"])
+
+  def test_default_template_keeps_all_headers_with_values(self):
+    """AC13-r6: with labels, description and notes, Labels: a, b stays, Body:
+    is directly followed by the description's first line and Latest notes:
+    by the notes' first line."""
+    record = dict(full_record(), description="First line.\nSecond line.",
+                  notes="Note one.\nNote two.")
+    text, warnings = warmup.render(record, {"prompt": DEFAULT})
+    self.assertEqual(
+      text,
+      "New gmap session for gmap-1 — status: in_progress, assignee: liara.\n"
+      "Fix the thing\n"
+      "Labels: a, b\n"
+      "Body:\nFirst line.\nSecond line.\n"
+      "Latest notes:\nNote one.\nNote two.\n"
+      "\n" + CLOSING,
+    )
+    self.assertEqual(warnings, [])
+
+  def test_record_text_is_never_filtered(self):
+    """AC13-r7: a description Steps: line and a notes Notes: line before a
+    blank line appear verbatim."""
+    record = dict(full_record(), description="Steps:\n1. one",
+                  notes="Notes:\n\nmore")
+    text, _ = warmup.render(record, {"prompt": DEFAULT})
+    self.assertEqual(
+      text,
+      "New gmap session for gmap-1 — status: in_progress, assignee: liara.\n"
+      "Fix the thing\n"
+      "Labels: a, b\n"
+      "Body:\nSteps:\n1. one\n"
+      "Latest notes:\nNotes:\n\nmore\n"
+      "\n" + CLOSING,
+    )
+
+  def test_empty_description_drops_body_header(self):
+    """FR 27: on the default template an empty description removes Body:
+    while Labels: and Latest notes: with values stay; the empty body line
+    itself is not a label line, so it remains as one blank line."""
+    record = dict(full_record(), description="")
+    text, _ = warmup.render(record, {"prompt": DEFAULT})
+    self.assertEqual(
+      text,
+      "New gmap session for gmap-1 — status: in_progress, assignee: liara.\n"
+      "Fix the thing\n"
+      "Labels: a, b\n"
+      "\n"
+      "Latest notes:\nHalfway there.\n"
+      "\n" + CLOSING,
+    )
 
   def test_long_body_is_cut_to_the_cap_with_the_marker(self):
     """AC13-r4: default template over a 3000-character body: at most 2000
@@ -178,7 +241,7 @@ class ConfigCase(unittest.TestCase):
 
 
 class WarmupConfig(ConfigCase):
-  """AC13-r5: FR 24 [warmup] fields, fallbacks and warnings."""
+  """AC13-r5, AC13-r8: FR 24 [warmup] fields, fallbacks and warnings."""
 
   def test_default_prompt_is_the_fr25_template(self):
     self.assertEqual(warmup.DEFAULT_PROMPT, DEFAULT)
@@ -210,6 +273,27 @@ class WarmupConfig(ConfigCase):
     self.config("[warmup]\npaste_wait = 0\n")
     settings, warnings = warmup.load()
     self.assertEqual(warnings, ["warmup: paste_wait: 0 below 1; using 30"])
+    self.assertEqual(settings, {"prompt": DEFAULT, "paste_wait": 30})
+
+  def test_string_paste_wait_warns_and_falls_back_to_30(self):
+    """AC13-r8: paste_wait = "10" is not an integer."""
+    self.config('[warmup]\npaste_wait = "10"\n')
+    settings, warnings = warmup.load()
+    self.assertEqual(warnings, ["warmup: paste_wait: expected an integer; using 30"])
+    self.assertEqual(settings, {"prompt": DEFAULT, "paste_wait": 30})
+
+  def test_boolean_paste_wait_warns_and_falls_back_to_30(self):
+    """AC13-r8: paste_wait = true is not an integer, though Python's bool is."""
+    self.config("[warmup]\npaste_wait = true\n")
+    settings, warnings = warmup.load()
+    self.assertEqual(warnings, ["warmup: paste_wait: expected an integer; using 30"])
+    self.assertEqual(settings, {"prompt": DEFAULT, "paste_wait": 30})
+
+  def test_non_table_warmup_warns_and_every_default_applies(self):
+    """AC13-r8: warmup = 5 is not a table."""
+    self.config("warmup = 5\n")
+    settings, warnings = warmup.load()
+    self.assertEqual(warnings, ["warmup: table: expected a [warmup] table"])
     self.assertEqual(settings, {"prompt": DEFAULT, "paste_wait": 30})
 
   def test_config_is_read_fresh_each_load(self):

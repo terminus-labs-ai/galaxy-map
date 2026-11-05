@@ -43,7 +43,8 @@ TOKENS = {
 LIMIT = 2000
 
 _TOKEN = re.compile(r"\{[^{}]*\}")
-_BARE_LABEL = re.compile(r"^[A-Z][A-Za-z ]*:$")
+# FR 27: a template line's leading label; a bare label is this and nothing else.
+_LABEL = re.compile(r"^[A-Z][A-Za-z ]*:")
 
 
 def load():
@@ -113,21 +114,44 @@ def render(record, settings):
       warnings.append(warning)
     return token
 
-  text = _tidy(_TOKEN.sub(substitute, settings["prompt"]))
+  def empty(line):
+    """True when the line holds a token and every token on it renders empty;
+    an unknown token renders as itself, so it is never empty."""
+    tokens = _TOKEN.findall(line)
+    return bool(tokens) and all(values.get(token) == "" for token in tokens)
+
+  template = settings["prompt"].splitlines()
+  kept = []
+  for index, line in enumerate(template):
+    if _dropped(line, template[index + 1] if index + 1 < len(template) else "", empty):
+      continue
+    kept.append(_TOKEN.sub(substitute, line))
+  text = _tidy("\n".join(kept))
   if len(text) > LIMIT:
     marker = f"\n[truncated — run `bd show {values['{bead_id}']}` for the full record]"
     text = text[:LIMIT - len(marker)].rstrip() + marker
   return text, warnings
 
 
+def _dropped(line, following, empty):
+  """FR 27, judged on template lines only: a bare label goes when the next
+  template line holds tokens that all render empty; a label followed only by
+  tokens and whitespace goes when its own tokens all render empty.  Trailing
+  whitespace after a bare label is ignored."""
+  label = _LABEL.match(line)
+  if not label:
+    return False
+  rest = line[label.end():]
+  if not rest.strip():
+    return empty(following)
+  return not _TOKEN.sub("", rest).strip() and empty(rest)
+
+
 def _tidy(text):
-  """FR 27: drop lines that reduce to a bare label, collapse consecutive blank
-  lines to one and trim the result.  A line is matched without its trailing
-  whitespace, so `Labels: ` over empty labels counts as the bare `Labels:`."""
+  """FR 27: collapse consecutive blank (or whitespace-only) lines to one and
+  trim the result.  No line of the substituted text is otherwise dropped."""
   lines = []
   for line in text.splitlines():
-    if _BARE_LABEL.match(line.rstrip()):
-      continue
     if not line.strip():
       if lines and lines[-1] == "":
         continue
