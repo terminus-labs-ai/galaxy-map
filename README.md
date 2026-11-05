@@ -358,6 +358,43 @@ A config file that cannot be parsed as TOML is a hard error naming the file.
 - Devin's Idle detection (`idle = "^devin> $"`) is untuned against live panes.
   Adjust the pattern to match your terminal's rendering of the Devin prompt.
 
+## Activity hooks
+
+Claude Code and Devin can report a session's activity (Running, Idle, Question) through their own lifecycle hooks instead of gmap reading the screen. Each hook runs `gmap hook <Event>`, which sets the `@gmap-activity` option on the calling pane when that pane is a gmap-owned session, prints nothing and exits 0. It never answers a prompt, approves a permission or blocks a tool. gmap never edits a harness's config file: you merge the hooks block yourself.
+
+### Install
+
+The file to edit is `~/.claude/settings.json`. Devin reads user-level hooks from the same file, so one block covers both harnesses.
+
+1. Print the block:
+
+   ~~~bash
+   gmap hooks
+   ~~~
+
+   It prints a JSON object `{"hooks": {...}}` with entries for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `PreToolUse` (matcher `AskUserQuestion|ask_user_question`) and `Stop`. Every command holds the absolute, shell-quoted path of the gmap you ran; run `gmap hooks` again after moving your gmap install. It writes no file and works from any directory.
+
+2. Merge its output into `~/.claude/settings.json`, keeping any hooks you already have. If the file has no `"hooks"` key, add gmap's `"hooks"` object as it is. If it has one, add each gmap event entry to that event's list, next to your existing entries for that event; do not replace the lists.
+
+3. Verify: start a new Claude or Devin session from gmap, send it a prompt, then read the option on its pane (the pane ID is in `tmux list-panes -a -F '#{pane_id} #{session_name}'`):
+
+   ~~~bash
+   tmux show-options -pv -t <pane> @gmap-activity
+   ~~~
+
+   It prints `running`, `idle` or `question`. `invalid option: @gmap-activity` means no hook has written to that pane: the session predates the install, or the hooks did not run.
+
+### Behavior and limits
+
+- Sessions started before installation keep screen-text detection until they are restarted: a harness reads its hooks when the session starts.
+- Codex and spctr are unaffected: they keep screen-text detection.
+- Esc: Claude runs no hook when you interrupt a turn with Esc, so the row stays Running (`▶`) until you send the next prompt.
+- A Claude row stays Running after its turn ends while background subagents are still working.
+
+### Removal
+
+Delete the gmap entries (the commands ending in `hook <Event>`) from `~/.claude/settings.json`, and the `"hooks"` key if nothing else is left in it. New sessions return to screen-text detection. A session that was already running keeps the last value its hooks wrote until it restarts, or until you clear it with `tmux set-option -p -u -t <pane> @gmap-activity`.
+
 ## Validation
 
 ~~~bash
