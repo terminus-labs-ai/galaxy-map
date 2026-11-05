@@ -41,6 +41,7 @@ gmap start <work-id> --harness claude
 gmap start <other-work-id> --harness codex
 gmap start <spectre-work-id> --harness spectre
 gmap start <other-spectre-work-id> --harness spectre --agent <discovered-name>
+gmap start <work-id> --harness claude --no-warmup
 gmap open <work-id>
 gmap status <work-id>
 ~~~
@@ -53,6 +54,8 @@ that file is present, otherwise the first agent in sorted order; it never
 launches a name the directory does not hold. With no agent files, gmap prints
 `spectre: no agents in <dir>` and launches nothing. Its session ID is the work
 ID. Agent choice never changes tracker fields.
+
+A fresh start hands the harness a warmup briefing about its bead when the harness's `inject` field asks for one (on for the Claude preset); `--no-warmup` launches bare. See [Warmup briefing](#warmup-briefing).
 
 Open attaches the real native tmux terminal. Supply task context and answer setup
 prompts there. Detach with native tmux Ctrl-b then d and open another record.
@@ -129,6 +132,7 @@ and icon legend.
 | Enter | Focus the native terminal |
 | c / x / s | Start Claude / Codex, or choose a Spectre agent |
 | n | Pick a topic and work record, then a harness |
+| W | Toggle the warmup briefing for this sidebar run (the title shows `W Warmup: ON` or `OFF`) |
 | r | Refresh the tracker and manifests |
 | a | Toggle active sessions / all selected work |
 | h | Hide the selected row unless its session is Alive |
@@ -270,6 +274,7 @@ Each `[harness.<name>]` table may set these fields:
 | `idle` | regex string | no | The waiting-for-input pattern. When it matches the screen or its bottom non-blank line, the session shows Idle. Without it, the session stays Running. |
 | `question` | regex string | no | Matches the input-prompt line for Question detection: the last output block above the matched line is checked for a short question ending in "?". |
 | `busy` | regex string | no | A busy-marker pattern. When it matches anywhere on screen, the session stays Running even if `idle` matches (a veto against false Idles). |
+| `inject` | `"argv"`, `"paste"` or `"none"` | no | How a fresh start hands over the [warmup briefing](#warmup-briefing). Preset defaults: `"argv"` (claude), `"none"` (codex, spectre). A new harness defaults to `"none"`. `"paste"` needs an idle pattern (the preset's or `idle`). |
 
 A preset table merges field by field: each field it names replaces the
 preset's field, and every other field keeps the preset's value. A new name
@@ -306,6 +311,7 @@ in the same config file:
 | `help` | `?` | Toggle the keys panel |
 | `confirm` | `y` | Confirm the close prompt |
 | `create` | `+` | Create a new record |
+| `warmup` | `W` | Toggle the warmup briefing for this sidebar run |
 
 Arrows, Enter, Esc, Ctrl-d and the mouse are fixed and cannot be remapped.
 
@@ -345,7 +351,9 @@ the registry still loads. An entry is invalid when:
 - `idle`, `question` or `busy` does not compile as a Python regex;
 - `agents` is present with a value other than `"sr2"`;
 - `command` holds a `{...}` token other than `{work_id}` or `{agent}`, or
-  holds `{agent}` without `agents`.
+  holds `{agent}` without `agents`;
+- `inject` is not `"argv"`, `"paste"` or `"none"` (`harness: <name>: inject must be "argv", "paste" or "none"`);
+- `inject = "paste"` has no idle pattern (`harness: <name>: inject "paste" requires an idle pattern`).
 
 A config file that cannot be parsed as TOML is a hard error naming the file.
 
@@ -357,6 +365,98 @@ A config file that cannot be parsed as TOML is a hard error naming the file.
   openable; only new launches are refused.
 - Devin's Idle detection (`idle = "^devin> $"`) is untuned against live panes.
   Adjust the pattern to match your terminal's rendering of the Devin prompt.
+
+## Warmup briefing
+
+A fresh start can hand the harness a short briefing about its bead, so the agent begins with the record's context. The `[warmup]` table in the same config file shapes the briefing; each harness's `inject` field decides how it is delivered. The table is read fresh on each CLI invocation and on each sidebar refresh.
+
+### The `[warmup]` table
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `prompt` | string | the default template below | The briefing template. |
+| `paste_wait` | integer seconds | `30` | How long an `inject = "paste"` start waits for the harness to go idle. |
+
+~~~toml
+[warmup]
+prompt = "Pick up {bead_id}: {bead_title}\n{bead_body}"
+paste_wait = 45
+~~~
+
+No other field exists. Bad values warn and fall back, they never stop a launch:
+
+- an unknown field: `warmup: unknown field <name>`, ignored;
+- a `prompt` that is not a string: `warmup: prompt: expected a string; using default`;
+- a `paste_wait` that is not an integer (booleans included): `warmup: paste_wait: expected an integer; using 30`;
+- a `paste_wait` below 1: `warmup: paste_wait: <value> below 1; using 30`;
+- a `warmup` value that is not a table: `warmup: table: expected a [warmup] table`, and every default applies.
+
+### Default template
+
+~~~text
+New gmap session for {bead_id} — status: {bead_status}, assignee: {bead_assignee}.
+{bead_title}
+Labels: {bead_labels}
+Body:
+{bead_body}
+Latest notes:
+{bead_notes}
+
+State may be stale — run `bd show {bead_id}` to verify, read the area's source NOW.md, and confirm your plan before acting.
+~~~
+
+### Tokens
+
+Tokens take their values from the bd record gmap already loads (the `bd list --all --json` row); no extra bd call is made.
+
+| Token | Record field | Rendering |
+|---|---|---|
+| `{bead_id}` | `id` | raw |
+| `{bead_title}` | `title` | raw |
+| `{bead_status}` | `status` | raw |
+| `{bead_assignee}` | `assignee` | raw; empty when absent |
+| `{bead_labels}` | `labels` | comma-joined; empty when none |
+| `{bead_body}` | `description` | raw |
+| `{bead_notes}` | `notes` | raw; empty when absent |
+
+A missing or empty field renders as the empty string. An unknown `{...}` token stays verbatim in the briefing, with one warning `warmup: unknown token {bead_foo} left as-is` (once per sidebar run).
+
+### Render rules
+
+1. Label lines are judged on the template, never on the substituted record text, which is inserted as-is and never filtered.
+2. A template line that is a bare label (matching `^[A-Z][A-Za-z ]*:$`, such as `Body:`) is dropped when the next template line holds at least one token and every token on it renders empty.
+3. A template line that starts with such a label and otherwise holds only tokens and whitespace (`Labels: {bead_labels}`) is dropped when every one of its tokens renders empty. On the default template, a record without labels loses `Labels:`, one without a description loses `Body:`, and one without notes loses `Latest notes:`; with values present all three stay.
+4. After substitution, consecutive blank lines collapse to one and leading and trailing whitespace is trimmed.
+5. The briefing is capped at 2000 characters. A longer result is cut so that the text plus the trailing marker ``[truncated — run `bd show <bead_id>` for the full record]`` (on its own line) is at most 2000 characters.
+
+### Delivery: `inject`
+
+| Value | Delivery | Preset default |
+|---|---|---|
+| `"argv"` | The briefing is appended to the launch argv as one final element. For Claude this is its interactive positional prompt, so the session starts working on it at once. | claude |
+| `"paste"` | After the pane starts, gmap polls it once per second. When the harness's idle pattern holds, gmap pastes the briefing into the pane (a tmux buffer and `paste-buffer -p`) and presses Enter. | — |
+| `"none"` | No briefing. | codex, spectre, and every new harness |
+
+For `"paste"`:
+
+- If the harness does not reach idle within `paste_wait` seconds, one warning says `warmup: <harness> did not reach idle within <n>s; briefing not injected`, and the session keeps running.
+- Opening or attaching to the pane before the paste cancels it silently. In the sidebar, pressing Enter to focus the pane cancels it; the sidebar's own right pane showing the session does not.
+- A launch that fails pastes nothing.
+- `gmap start` waits out the budget before it exits. In the sidebar, the refresh loop does the polling, so the sidebar stays responsive.
+
+### Turning it off
+
+- CLI: warmup is on by default. `gmap start <work-id> --harness <name> --no-warmup` launches bare. The CLI has no other toggle.
+- Sidebar: press `W` (the `warmup` action, remappable under `[keys]`) to flip warmup for the current sidebar run. The title line ends with ` · W Warmup: ON` or ` · W Warmup: OFF`, and the keys panel (`?`) shows a `W` line reading `Warmup: ON` or `Warmup: OFF`, each with the effective key. The help line is unchanged. The state survives `r` and resets to ON each time the sidebar starts; it is never saved.
+
+### Silent no-ops
+
+- Only a fresh start gets a briefing. A start that reuses an existing session gets none, and no notice says so.
+- With the sidebar toggle OFF or with `--no-warmup`, the launch is bare, silently.
+
+### Failures
+
+Building the briefing never blocks a launch. Any error while building it launches the harness bare with one warning, `warmup: <reason>; launched without briefing`. `gmap start` prints warmup warnings on stderr; the sidebar shows them in its status line.
 
 ## Activity hooks
 
