@@ -1,8 +1,9 @@
 """gmap-94 journeys J-toggle and J-sidebar-inject (AC16) through the real
 sidebar entry point: default `gmap` in a PTY, keys typed into the frontend.
 
-J-toggle: the help line reads `W Warmup: ON` at startup, `W` flips it, the
-state survives `r` and the next sidebar process starts ON again (FR 31).
+J-toggle: the title line ends with `· W Warmup: ON` at startup while the help
+line stays today's, `W` flips it, the state survives `r` and the next sidebar
+process starts ON again (FR 31).
 J-sidebar-inject: a fresh `c` start while OFF launches today's argv and while
 ON appends the briefing (FR 28, FR 29); a fresh start of an `inject = "paste"`
 harness gets the briefing typed into its pane by the sidebar loop, and a
@@ -48,9 +49,10 @@ READ_STDIN = (
 IDLE_CLI = ("import os, time\nprint(\"booting\", flush=True)\ntime.sleep(2)\n"
             'print("ready> ", end="", flush=True)\n' + READ_STDIN)
 NEVER_IDLE_CLI = 'import os\nprint("working", flush=True)\n' + READ_STDIN
-# The help line as the 58-column sidebar shows it: cut at 57 cells.
-HELP_ON = "Enter open n New c Claude x Codex s Spectre W Warmup: ON"
-HELP_OFF = "Enter open n New c Claude x Codex s Spectre W Warmup: OFF"
+# FR 14/22: today's help line, whatever the toggle says.
+HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
+TITLE_ON = "Galaxy Map: all · W Warmup: ON"
+TITLE_OFF = "Galaxy Map: all · W Warmup: OFF"
 BRIEF_A = (
     "New gmap session for work-a — status: open, assignee: liara.\n"
     "Current A\n"
@@ -148,6 +150,10 @@ class SidebarWarmup(Fixture):
     def footer(self):
         return self.screen().splitlines()[-1]
 
+    def title(self):
+        """The title line without the busy spinner at its right end (FR 23)."""
+        return self.screen().splitlines()[0].rstrip().rstrip(sidebar.SPINNER).rstrip()
+
     def wait_exit(self, pid):
         def reaped():
             child, status = os.waitpid(pid, os.WNOHANG)
@@ -171,24 +177,29 @@ class SidebarWarmup(Fixture):
     def test_toggle_flips_survives_refresh_and_resets_next_run(self):  # AC16-r1, r2, r3
         pid, fd = self.frontend_pty()
         self.started(fd)
-        self.assertEqual(self.footer(), HELP_ON)
+        self.until(lambda: self.title() == TITLE_ON, "warmup ON at startup")
+        self.assertEqual(self.footer(), HELP)
         os.write(fd, b"W")
-        self.until(lambda: self.footer() == HELP_OFF, "W turns warmup OFF")
+        self.until(lambda: self.title() == TITLE_OFF, "W turns warmup OFF")
+        self.assertEqual(self.footer(), HELP)
         self.records.append(dict(id="work-d", title="Current D", status="open",
                                  labels=["gmap:show", "project:a"]))
         self.save()
         os.write(fd, b"r")
         self.until(lambda: "work-d" in self.screen(), "refresh applied")
-        self.assertEqual(self.footer(), HELP_OFF)
+        self.assertEqual(self.title(), TITLE_OFF)
         os.write(fd, b"W")
-        self.until(lambda: self.footer() == HELP_ON, "W turns warmup back ON")
+        self.until(lambda: self.title() == TITLE_ON, "W turns warmup back ON")
         os.write(fd, b"W")
-        self.until(lambda: self.footer() == HELP_OFF, "OFF before quitting")
+        self.until(lambda: self.title() == TITLE_OFF, "OFF before quitting")
         os.write(fd, b"q")
         self.assertEqual(self.wait_exit(pid), 0)
         pid, fd = self.frontend_pty()
         self.until(lambda: "Galaxy Map" in self.screen(), "second sidebar ready")
-        self.assertEqual(self.footer(), HELP_ON)
+        os.write(fd, b"a")
+        self.until(lambda: "Galaxy Map: all" in self.screen(), "second sidebar on all")
+        self.assertEqual(self.title(), TITLE_ON)
+        self.assertEqual(self.footer(), HELP)
         os.write(fd, b"q")
         self.assertEqual(self.wait_exit(pid), 0)
 
@@ -203,7 +214,7 @@ class SidebarWarmup(Fixture):
         self.wait_output(session, "NATIVE")
         self.assertEqual(json.loads(self.argv_log.read_text()), ["--model", "opus", BRIEF_A])
         os.write(fd, b"W")
-        self.until(lambda: "W Warmup: OFF" in self.footer(), "warmup OFF")
+        self.until(lambda: self.title() == TITLE_OFF, "warmup OFF")
         os.write(fd, b"j")  # Alive work-a now sorts first; work-b is below it.
         self.until(lambda: "work-b" in self.screen().splitlines()[2], "work-b second")
         os.write(fd, b"c")

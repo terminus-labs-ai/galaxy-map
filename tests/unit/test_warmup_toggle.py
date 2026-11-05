@@ -1,11 +1,13 @@
 """gmap-94 (AC16): the sidebar's warmup toggle and its start path.
 
 The `warmup` action (default W) flips the briefing for the current sidebar
-run; the help line and the Keys overlay show `<key> Warmup: ON|OFF` with the
-effective key (FR 31).  A sidebar start honors `inject` like `gmap start`:
-argv appends the briefing, paste is polled by the sidebar loop (FR 28-30), and
-its warmup warnings land in the sidebar status, never on its stderr (FR 30,
-FR 32).  Reused sessions and starts while OFF are bare and silent (FR 28).
+run; the title line ends with ` · <key> Warmup: ON|OFF` and the Keys overlay
+shows `<key> Warmup: ON|OFF`, each with the effective key, while the main
+help line stays today's literal (FR 31).  A sidebar start honors `inject`
+like `gmap start`: argv appends the briefing, paste is polled by the sidebar
+loop (FR 28-30), and its warmup warnings land in the sidebar status, never on
+its stderr (FR 30, FR 32).  Reused sessions and starts while OFF are bare
+and silent (FR 28).
 
 Boundaries substituted: the tracker (fixture `bd`), the native harnesses
 (fixture CLIs on PATH that log their argv or the bytes they read), tmux (a
@@ -59,8 +61,10 @@ IDLE_CLI = ("import os, time\nprint(\"booting\", flush=True)\ntime.sleep(1)\n"
             'print("ready> ", end="", flush=True)\n' + READ_STDIN)
 NEVER_IDLE_CLI = 'import os\nprint("working", flush=True)\n' + READ_STDIN
 
-HELP_ON = "Enter open n New c Claude x Codex s Spectre W Warmup: ON ? Keys q Quit"
-HELP_OFF = "Enter open n New c Claude x Codex s Spectre W Warmup: OFF ? Keys q Quit"
+# FR 14/22: today's help line, unchanged by the toggle.
+HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
+TITLE_ON = "Galaxy Map: active · W Warmup: ON"
+TITLE_OFF = "Galaxy Map: active · W Warmup: OFF"
 START_LINE = "c / x / s           start Claude / Codex / Spectre"
 # FR 25-27: the default template over fixture records work-a and work-c (no
 # description, no notes, so Body: and Latest notes: drop and blanks collapse).
@@ -139,6 +143,11 @@ class WarmupToggle(Fixture):
         self.stderr = stderr.getvalue()
         return screen.frames
 
+    def title(self, frame):
+        """The title line without the busy spinner a background read draws at
+        the header's right end (FR 23)."""
+        return frame[0].rstrip(sidebar.SPINNER).rstrip()
+
     def overlay(self, frame):
         body = frame[1:-3]
         while body and not body[-1].strip():
@@ -166,22 +175,24 @@ class WarmupToggle(Fixture):
         return self.stdin_log.read_bytes() if self.stdin_log.exists() else b""
 
     # FR 31: the toggle ------------------------------------------------------
-    def test_help_line_starts_on_and_w_flips_it_across_a_refresh(self):  # AC16-r1, r2
+    def test_title_starts_on_and_w_flips_it_across_a_refresh(self):  # AC16-r1, r2
         for runner in (None, SynchronousRunner()):
             with self.subTest(background=runner is not None):
                 bar = sidebar.Sidebar(self.root, self.viewer, runner)
                 frames = self.press(bar, "W", "r", "W", "q")
-                self.assertEqual([frame[-1] for frame in frames],
-                                 [HELP_ON, HELP_OFF, HELP_OFF, HELP_ON])
+                self.assertEqual([self.title(frame) for frame in frames],
+                                 [TITLE_ON, TITLE_OFF, TITLE_OFF, TITLE_ON])
+                self.assertEqual([frame[-1] for frame in frames], [HELP] * 4)
                 self.assertTrue(bar.warmup)
 
     def test_a_new_sidebar_run_starts_on(self):  # AC16-r3 (in-process half)
         first = sidebar.Sidebar(self.root, self.viewer)
-        self.press(first, "W", "q")
+        frames = self.press(first, "W", "q")
+        self.assertEqual(self.title(frames[-1]), TITLE_OFF)
         self.assertFalse(first.warmup)
         second = sidebar.Sidebar(self.root, self.viewer)
         frames = self.press(second, "q")
-        self.assertEqual(frames[0][-1], HELP_ON)
+        self.assertEqual((self.title(frames[0]), frames[0][-1]), (TITLE_ON, HELP))
         self.assertTrue(second.warmup)
 
     def test_keys_overlay_shows_the_state_after_the_start_line(self):  # AC16 overlay
@@ -196,13 +207,13 @@ class WarmupToggle(Fixture):
     def test_remapped_toggle_shows_and_answers_its_effective_key(self):  # AC16 effective key
         self.config(PRESETS + '[keys]\nwarmup = "V"\n')
         bar = sidebar.Sidebar(self.root, self.viewer)
-        frames = self.press(bar, "W", "?", "V", "?", "q")
-        self.assertEqual(frames[1][-1],
-                         "Enter open n New c Claude x Codex s Spectre V Warmup: ON ? Keys q Quit")
+        # An action key closes the overlay, so V is pressed with it closed.
+        frames = self.press(bar, "W", "?", ESC, "V", "?", "q")
+        self.assertEqual(self.title(frames[1]), "Galaxy Map: active · V Warmup: ON")  # W: no-op.
         self.assertIn("V                   Warmup: ON", self.overlay(frames[2]))
-        self.assertEqual(frames[3][-1],
-                         "Enter open n New c Claude x Codex s Spectre V Warmup: OFF ? Keys q Quit")
-        self.assertIn("V                   Warmup: OFF", self.overlay(frames[4]))
+        self.assertEqual(self.title(frames[4]), "Galaxy Map: active · V Warmup: OFF")
+        self.assertIn("V                   Warmup: OFF", self.overlay(frames[5]))
+        self.assertEqual([frame[-1] for frame in frames], [HELP] * 6)
         self.assertFalse(bar.warmup)
 
     def test_a_harness_on_the_toggle_key_is_skipped_with_the_clash_warning(self):  # FR 21
@@ -233,10 +244,10 @@ class WarmupToggle(Fixture):
         # Topic a, its first candidate work-c (no gmap:show: the write runs first).
         self.press(bar, "W", "n", ENTER, ENTER, "c", "q")
         self.assertEqual(self.argv("work-c"), ["--model", "opus"])
-        sessions.tmux("kill-session", "-t", sessions.inspect(self.root, "work-c")["name"])
-        self.press(bar, "W", "n", ENTER, ENTER, "c", "q")
-        self.assertEqual(self.argv("work-c"), ["--model", "opus", BRIEF_C])
-        self.assertEqual(self.stderr, "")
+        # Topic a again, its second candidate work-a (gmap:show: launched at once).
+        self.press(bar, "W", "n", ENTER, curses.KEY_DOWN, ENTER, "c", "q")
+        self.assertEqual(self.argv("work-a"), ["--model", "opus", BRIEF_A])
+        self.assertEqual((self.stderr, bar.message), ("", ""))
 
     def test_reused_session_gets_no_briefing_and_no_warning(self):  # FR 28
         self.config(CLAUDE)
