@@ -5,6 +5,7 @@ never fails and reads nothing but its stdin and the calling pane's tags
 (FR 1-3)."""
 
 import json
+import shlex
 import subprocess
 
 from gmap import sessions
@@ -66,3 +67,15 @@ def emit(event, stdin_text, environ):
     )
   except Exception:
     pass
+
+
+def block(executable):
+  """FR 4: the {"hooks": {...}} object with shlex-quoted `<executable> hook <Event>`
+  commands and the PreToolUse matcher."""
+  hooks = {}
+  for event in (*EVENTS, "PreToolUse", "Stop"):  # FR 1 table order.
+    entry = {"hooks": [{"type": "command", "command": f"{shlex.quote(executable)} hook {event}"}]}
+    if event == "PreToolUse":
+      entry = {"matcher": "|".join(ASK_TOOLS), **entry}
+    hooks[event] = [entry]
+  return {"hooks": hooks}

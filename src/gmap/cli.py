@@ -1,5 +1,6 @@
 """Selected work and explicit native terminal commands."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -22,6 +23,7 @@ def main():
             command.add_argument("--harness", metavar="NAME", required=True)
             command.add_argument("--agent", metavar="NAME")
     commands.add_parser("hook").add_argument("event", nargs="?", default="")
+    commands.add_parser("hooks")
     args = parser.parse_args()
     if args.command == "hook":
         # FR 3: before any tracker, mapping or config read; silent, exit 0.
@@ -30,6 +32,10 @@ def main():
         except Exception:
             stdin_text = ""
         hook.emit(args.event, stdin_text, os.environ)
+        return 0
+    if args.command == "hooks":
+        # FR 4: the install block; no tracker root, no file written.
+        print(json.dumps(hook.block(os.path.abspath(sys.argv[0])), indent=2))
         return 0
     try:
         root = Path.cwd().resolve()
