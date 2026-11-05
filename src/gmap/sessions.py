@@ -1,6 +1,5 @@
 """Exact tmux ownership, serialized native starts and native attachment."""
 
-import contextvars
 import fcntl
 import hashlib
 import json
@@ -117,27 +116,22 @@ def native_command(harness, record, agent=None, brief=None):
   return words
 
 
-# FR 30, 32: where launch() puts its briefing warnings.  Unset, they go to
-# stderr (gmap start); launch_quiet() collects them for the sidebar status.
-_WARNINGS = contextvars.ContextVar("gmap_warmup_warnings", default=None)
+# FR 30, 32: the sidebar sets this for its run, so launch() hands a fresh
+# start's briefing warnings back on the session under "warnings" for the
+# sidebar status; off (gmap start), they are printed on stderr.
+QUIET = False
 
 
-def _warn(warning):
-  sink = _WARNINGS.get()
-  if sink is None:
-    print(mapping.text(warning), file=sys.stderr)
-  else:
-    sink.append(warning)
-
-
-def briefing(harness, record):
+def briefing(harness, record, warn=None):
   """FR 28-30, 32: (registry entry, rendered warmup briefing, paste_wait) for
   a fresh start of a harness that injects (`argv` or `paste`), else None.
-  Render warnings go to stderr, or to launch_quiet()'s list; any failure
-  building the briefing gives None with one warning, so the launch proceeds
-  bare."""
+  Render warnings go to `warn`, by default stderr; any failure building the
+  briefing gives None with one warning, so the launch proceeds bare."""
   from gmap import harnesses, warmup
 
+  if warn is None:
+    def warn(warning):
+      print(mapping.text(warning), file=sys.stderr)
   try:
     _, registry, _ = harnesses.load()
     entry = registry.get(harness)
@@ -146,26 +140,11 @@ def briefing(harness, record):
     settings, warnings = warmup.load()
     brief, rendered = warmup.render(record, settings)
   except Exception as exc:
-    _warn(f"warmup: {exc}; launched without briefing")
+    warn(f"warmup: {exc}; launched without briefing")
     return None
   for warning in warnings + rendered:
-    _warn(warning)
+    warn(warning)
   return entry, brief, settings["paste_wait"]
-
-
-def launch_quiet(root, record, folder, harness, agent=None, warmup=True):
-  """The sidebar's start (FR 30-32): (launch()'s session, its briefing
-  warnings), the warnings collected for the sidebar status instead of
-  printed on its terminal.  The caller holds controller(root)."""
-  warnings = []
-  token = _WARNINGS.set(warnings)
-  try:
-    if warmup:
-      # The default stays implicit, so a substituted launch sees today's call.
-      return launch(root, record, folder, harness, agent), warnings
-    return launch(root, record, folder, harness, agent, warmup=False), warnings
-  finally:
-    _WARNINGS.reset(token)
 
 
 def paste_poll(session, text, harness, paste_wait, deadline, clients=0):
@@ -861,7 +840,8 @@ def launch(root, record, folder, harness, agent=None, warmup=True):
   Only a fresh start with `warmup` on carries the briefing (FR 28); a reused
   session is returned untouched.  For `inject = "paste"` the returned session
   holds the pending paste under "paste": paste_briefing's keyword arguments
-  (FR 30), which the caller runs once the controller lock is released."""
+  (FR 30), which the caller runs once the controller lock is released.  With
+  QUIET set, the briefing warnings ride under "warnings" (FR 30, 32)."""
   argv = native_command(harness, record, agent)
   existing = inspect(root, record["id"])
   if existing:
@@ -879,7 +859,8 @@ def launch(root, record, folder, harness, agent=None, warmup=True):
   native = shutil.which(argv[0])  # FR 8: PATH is checked only at launch.
   if not native:
     raise ValueError("launch: native harness unavailable")
-  pending = briefing(harness, record) if warmup else None
+  warnings = []
+  pending = briefing(harness, record, warnings.append if QUIET else None) if warmup else None
   if pending and pending[1] and pending[0]["inject"] == "argv":
     argv = native_command(harness, record, agent, pending[1])
   name = identity(root, record["id"])
@@ -954,6 +935,8 @@ def launch(root, record, folder, harness, agent=None, warmup=True):
   session = inspect(root, record["id"])
   if session and pending and pending[1] and pending[0]["inject"] == "paste":
     session["paste"] = dict(text=pending[1], harness=pending[0], paste_wait=pending[2])
+  if session and warnings:
+    session["warnings"] = warnings
   return session
 
 

@@ -46,7 +46,7 @@ BEAD_ICONS = {
   "pinned": ("▪", None),
   "hooked": ("◇", curses.COLOR_CYAN),
 }
-HELP = "Enter open n New c Claude x Codex s Spectre W Warmup: ON ? Keys q Quit"
+HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
 PICKER_HELP = {
   "topic": ["j/k, arrows move  Enter Choose  Esc Cancel  q Quit"],
   "record": [
@@ -98,14 +98,13 @@ KEY_COLUMN = 20  # Keys overlay: the label column; each key column pads to it.
 # order, rebuilt once per refresh (NFR Cost); with the three bare preset
 # tables and no [keys] table each equals its literal.
 def warmup_text(warmup):
-  """FR 31: the toggle's label in the help line and the Keys overlay."""
+  """FR 31: the toggle's label in the title line and the Keys overlay."""
   return "Warmup: ON" if warmup else "Warmup: OFF"
 
 
-def help_line(keys, registry, warmup=True):
+def help_line(keys, registry):
   parts = ["Enter open", f"{keys['new']} New"]
   parts += [f"{entry['key']} {entry['label']}" for entry in registry.values()]
-  parts += [f"{keys['warmup']} {warmup_text(warmup)}"]
   parts += [f"{keys['help']} Keys", f"{keys['quit']} Quit"]
   return " ".join(parts)
 
@@ -136,7 +135,7 @@ def keys_lines(keys, registry, warmup=True):
   """The Keys overlay.  dec-39: one `c / x / s  start Claude / Codex / Spectre`
   line while it fits the sidebar, otherwise one line per harness, each cut to
   the sidebar width; an empty registry has no start line.  FR 31: the warmup
-  toggle follows the start lines, as in the help line."""
+  toggle's line follows the start lines."""
   entries = list(registry.values())
   start = []
   if entries:
@@ -638,11 +637,10 @@ class Sidebar:
     produces none."""
     self.key_map, self.registry, self.harness_warnings = harnesses.load()
     keys = self.key_map
-    warmup = getattr(self, "warmup", True)
-    self.help = help_line(keys, self.registry, warmup)
+    self.help = help_line(keys, self.registry)
     self.picker_help = picker_help(keys, self.registry)
     self.agent_help = agent_help(keys)
-    self.key_lines = keys_lines(keys, self.registry, warmup)
+    self.key_lines = keys_lines(keys, self.registry, getattr(self, "warmup", True))
     self.placeholder = placeholder_text(self.registry)
     self.harness_keys = {ord(e["key"]): name for name, e in self.registry.items()}
     self.actions = {
@@ -847,10 +845,15 @@ class Sidebar:
     """FR 20: the launch by the record's full ID runs in the background."""
     harness, agent = row["starting"]["launch"]
     job = self.runner.submit(
-      sessions.launch_quiet, self.root, dict(row["record"]), row["folder"], harness, agent,
-      getattr(self, "warmup", True),
+      sessions.launch, self.root, dict(row["record"]), row["folder"], harness, agent,
+      **self.warmup_off(),
     )
     self._launches.append((job, row))
+
+  def warmup_off(self):
+    """FR 31: launch()'s keyword for a start while the toggle is OFF; ON
+    passes nothing, so the call is today's."""
+    return {} if getattr(self, "warmup", True) else {"warmup": False}
 
   def collect_launches(self):
     """FR 20/22: a launched starting row waits for a tmux read requested after
@@ -861,7 +864,7 @@ class Sidebar:
       exc = job.exception()
       if exc is None:
         self._launched += 1
-        row["session"], row["starting"]["launched"] = self.briefed(*job.result()), self._launched
+        row["session"], row["starting"]["launched"] = self.briefed(job.result()), self._launched
         self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
       elif isinstance(exc, (OSError, ValueError, subprocess.SubprocessError)):
         self.drop_start(row)
@@ -870,21 +873,23 @@ class Sidebar:
       else:
         raise exc
 
-  def briefed(self, session, warnings):
+  def briefed(self, session):
     """FR 30-32: a sidebar start's session.  Its briefing warnings become the
     status, and a fresh paste start's pending paste joins the polls run()
-    makes; the session is returned without it."""
+    makes; the session is returned without either."""
     paste = session.pop("paste", None) if session else None
     if paste:
       self._pastes.append(
         dict(paste, session=session["name"], deadline=time.monotonic() + paste["paste_wait"], due=0)
       )
-    self.warn(warnings)
+    self.warn(session.pop("warnings", []) if session else [])
     return session
 
   def warn(self, warnings):
     """Show warmup warnings in the status after what it already holds; FR 26:
     an unknown-token warning shows once per sidebar run."""
+    if not warnings:
+      return
     shown = [w for w in warnings if w not in self._tokens]
     self._tokens.update(w for w in warnings if w.startswith("warmup: unknown token "))
     if shown:
@@ -1219,8 +1224,8 @@ class Sidebar:
       self.choose_agent(row["record"], "work", harness)
       return
     try:
-      row["session"] = self.briefed(*sessions.launch_quiet(
-        self.root, row["record"], row["folder"], harness, agent, self.warmup
+      row["session"] = self.briefed(sessions.launch(
+        self.root, row["record"], row["folder"], harness, agent, **self.warmup_off()
       ))
       row["state"] = row["session"]["state"]
       self.filter_rows(row)
@@ -1513,9 +1518,8 @@ class Sidebar:
     self.keys = not self.keys
 
   def toggle_warmup(self):
-    """FR 31: flip this run's warmup; the help line and Keys overlay follow."""
+    """FR 31: flip this run's warmup; the title line and Keys overlay follow."""
     self.warmup = not self.warmup
-    self.help = help_line(self.key_map, self.registry, self.warmup)
     self.key_lines = keys_lines(self.key_map, self.registry, self.warmup)
 
   def click(self, y):
@@ -1588,7 +1592,10 @@ class Sidebar:
         pass
 
     if not (self.agent_choice or self.picker):
-      put(0, "Galaxy Map: " + ("active" if self.active else "all"), curses.A_BOLD)
+      # FR 31: the title ends with the warmup toggle's effective key and state.
+      toggle = getattr(self, "key_map", harnesses.ACTIONS)["warmup"]
+      put(0, "Galaxy Map: " + ("active" if self.active else "all")
+          + f" · {toggle} {warmup_text(getattr(self, 'warmup', True))}", curses.A_BOLD)
     if self.agent_choice:
       choice = self.agent_choice
       put(0, f"{choice['harness']['label']}: Choose agent", curses.A_BOLD)
@@ -1710,6 +1717,15 @@ class Sidebar:
     return [head + title + '"?', "[y] close / other cancels"]
 
   def run(self, screen):
+    """FR 30, 32: while the sidebar runs, its starts hand their briefing
+    warnings back for the status (sessions.QUIET), never to its terminal."""
+    quiet, sessions.QUIET = sessions.QUIET, True
+    try:
+      self.loop(screen)
+    finally:
+      sessions.QUIET = quiet
+
+  def loop(self, screen):
     self._screen = screen
     # Mouse v1 getmouse() fails on wheel-down unless REPORT_MOUSE_POSITION is in the mask.
     curses.mousemask(curses.ALL_MOUSE_EVENTS if hasattr(curses, "BUTTON5_PRESSED")
