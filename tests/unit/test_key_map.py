@@ -23,7 +23,7 @@ DEFAULTS = {
   "help": "?",
   "confirm": "y",
   "create": "+",
-  "warmup": "W",
+  "warmup": "w",
 }
 
 

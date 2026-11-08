@@ -47,7 +47,7 @@ KEYS = [
     "Ctrl-b Ctrl-b       send Ctrl-b to work terminal",
     "Ctrl-b 0            recover sidebar window",
     "c / x / s           start Claude / Codex / Spectre",
-    "W                   Warmup: ON",
+    "w                   Warmup: ON",
     "n                   pick topic and work to start",
     "r                   refresh",
     "a                   show active / all",

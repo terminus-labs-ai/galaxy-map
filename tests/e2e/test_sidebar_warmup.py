@@ -1,7 +1,7 @@
 """gmap-94 journeys J-toggle and J-sidebar-inject (AC16) through the real
 sidebar entry point: default `gmap` in a PTY, keys typed into the frontend.
 
-J-toggle: the title line ends with `· W Warmup: ON` at startup while the help
+J-toggle: the title line ends with `· w Warmup: ON` at startup while the help
 line stays today's, `W` flips it, the state survives `r` and the next sidebar
 process starts ON again (FR 31).
 J-sidebar-inject: a fresh `c` start while OFF launches today's argv and while
@@ -51,8 +51,8 @@ IDLE_CLI = ("import os, time\nprint(\"booting\", flush=True)\ntime.sleep(2)\n"
 NEVER_IDLE_CLI = 'import os\nprint("working", flush=True)\n' + READ_STDIN
 # FR 14/22: today's help line, whatever the toggle says.
 HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
-TITLE_ON = "Galaxy Map: all · W Warmup: ON"
-TITLE_OFF = "Galaxy Map: all · W Warmup: OFF"
+TITLE_ON = "Galaxy Map: all · w Warmup: ON"
+TITLE_OFF = "Galaxy Map: all · w Warmup: OFF"
 BRIEF_A = (
     "New gmap session for work-a — status: open, assignee: liara.\n"
     "Current A\n"
@@ -179,8 +179,8 @@ class SidebarWarmup(Fixture):
         self.started(fd)
         self.until(lambda: self.title() == TITLE_ON, "warmup ON at startup")
         self.assertEqual(self.footer(), HELP)
-        os.write(fd, b"W")
-        self.until(lambda: self.title() == TITLE_OFF, "W turns warmup OFF")
+        os.write(fd, b"w")
+        self.until(lambda: self.title() == TITLE_OFF, "w turns warmup OFF")
         self.assertEqual(self.footer(), HELP)
         self.records.append(dict(id="work-d", title="Current D", status="open",
                                  labels=["gmap:show", "project:a"]))
@@ -188,9 +188,9 @@ class SidebarWarmup(Fixture):
         os.write(fd, b"r")
         self.until(lambda: "work-d" in self.screen(), "refresh applied")
         self.assertEqual(self.title(), TITLE_OFF)
-        os.write(fd, b"W")
-        self.until(lambda: self.title() == TITLE_ON, "W turns warmup back ON")
-        os.write(fd, b"W")
+        os.write(fd, b"w")
+        self.until(lambda: self.title() == TITLE_ON, "w turns warmup back ON")
+        os.write(fd, b"w")
         self.until(lambda: self.title() == TITLE_OFF, "OFF before quitting")
         os.write(fd, b"q")
         self.assertEqual(self.wait_exit(pid), 0)
@@ -213,7 +213,7 @@ class SidebarWarmup(Fixture):
         session = self.until(lambda: self.alive("work-a"), "work-a start")
         self.wait_output(session, "NATIVE")
         self.assertEqual(json.loads(self.argv_log.read_text()), ["--model", "opus", BRIEF_A])
-        os.write(fd, b"W")
+        os.write(fd, b"w")
         self.until(lambda: self.title() == TITLE_OFF, "warmup OFF")
         os.write(fd, b"j")  # Alive work-a now sorts first; work-b is below it.
         self.until(lambda: "work-b" in self.screen().splitlines()[2], "work-b second")

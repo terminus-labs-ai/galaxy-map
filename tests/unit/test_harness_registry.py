@@ -71,7 +71,7 @@ class RegistryContents(ConfigCase):
       keys,
       {"down": "j", "up": "k", "refresh": "r", "new": "n", "active": "a",
        "hide": "h", "quit": "q", "help": "?", "confirm": "y", "create": "+",
-       "warmup": "W"},
+       "warmup": "w"},
     )
     self.assertEqual((registry, warnings), ({}, []))
 

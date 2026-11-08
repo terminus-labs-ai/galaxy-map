@@ -1,6 +1,6 @@
 """gmap-94 (AC16): the sidebar's warmup toggle and its start path.
 
-The `warmup` action (default W) flips the briefing for the current sidebar
+The `warmup` action (default w) flips the briefing for the current sidebar
 run; the title line ends with ` · <key> Warmup: ON|OFF` and the Keys overlay
 shows `<key> Warmup: ON|OFF`, each with the effective key, while the main
 help line stays today's literal (FR 31).  A sidebar start honors `inject`
@@ -63,8 +63,8 @@ NEVER_IDLE_CLI = 'import os\nprint("working", flush=True)\n' + READ_STDIN
 
 # FR 14/22: today's help line, unchanged by the toggle.
 HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
-TITLE_ON = "Galaxy Map: active · W Warmup: ON"
-TITLE_OFF = "Galaxy Map: active · W Warmup: OFF"
+TITLE_ON = "Galaxy Map: active · w Warmup: ON"
+TITLE_OFF = "Galaxy Map: active · w Warmup: OFF"
 START_LINE = "c / x / s           start Claude / Codex / Spectre"
 # FR 25-27: the default template over fixture records work-a and work-c (no
 # description, no notes, so Body: and Latest notes: drop and blanks collapse).
@@ -179,7 +179,7 @@ class WarmupToggle(Fixture):
         for runner in (None, SynchronousRunner()):
             with self.subTest(background=runner is not None):
                 bar = sidebar.Sidebar(self.root, self.viewer, runner)
-                frames = self.press(bar, "W", "r", "W", "q")
+                frames = self.press(bar, "w", "r", "w", "q")
                 self.assertEqual([self.title(frame) for frame in frames],
                                  [TITLE_ON, TITLE_OFF, TITLE_OFF, TITLE_ON])
                 self.assertEqual([frame[-1] for frame in frames], [HELP] * 4)
@@ -187,7 +187,7 @@ class WarmupToggle(Fixture):
 
     def test_a_new_sidebar_run_starts_on(self):  # AC16-r3 (in-process half)
         first = sidebar.Sidebar(self.root, self.viewer)
-        frames = self.press(first, "W", "q")
+        frames = self.press(first, "w", "q")
         self.assertEqual(self.title(frames[-1]), TITLE_OFF)
         self.assertFalse(first.warmup)
         second = sidebar.Sidebar(self.root, self.viewer)
@@ -197,18 +197,18 @@ class WarmupToggle(Fixture):
 
     def test_keys_overlay_shows_the_state_after_the_start_line(self):  # AC16 overlay
         bar = sidebar.Sidebar(self.root, self.viewer)
-        frames = self.press(bar, "?", "W", "?", "q")
+        frames = self.press(bar, "?", "w", "?", "q")
         on, off = self.overlay(frames[1]), self.overlay(frames[3])
         at = on.index(START_LINE)
-        self.assertEqual(on[at + 1], "W                   Warmup: ON")
-        self.assertEqual(off[at + 1], "W                   Warmup: OFF")
+        self.assertEqual(on[at + 1], "w                   Warmup: ON")
+        self.assertEqual(off[at + 1], "w                   Warmup: OFF")
         self.assertEqual(off[:at + 1] + off[at + 2:], on[:at + 1] + on[at + 2:])
 
     def test_remapped_toggle_shows_and_answers_its_effective_key(self):  # AC16 effective key
         self.config(PRESETS + '[keys]\nwarmup = "V"\n')
         bar = sidebar.Sidebar(self.root, self.viewer)
         # An action key closes the overlay, so V is pressed with it closed.
-        frames = self.press(bar, "W", "?", ESC, "V", "?", "q")
+        frames = self.press(bar, "w", "?", ESC, "V", "?", "q")
         self.assertEqual(self.title(frames[1]), "Galaxy Map: active · V Warmup: ON")  # W: no-op.
         self.assertIn("V                   Warmup: ON", self.overlay(frames[2]))
         self.assertEqual(self.title(frames[4]), "Galaxy Map: active · V Warmup: OFF")
@@ -217,10 +217,10 @@ class WarmupToggle(Fixture):
         self.assertFalse(bar.warmup)
 
     def test_a_harness_on_the_toggle_key_is_skipped_with_the_clash_warning(self):  # FR 21
-        self.config(PRESETS + '[harness.wren]\nkey = "W"\ncommand = ["wren"]\n')
+        self.config(PRESETS + '[harness.wren]\nkey = "w"\ncommand = ["wren"]\n')
         bar = sidebar.Sidebar(self.root, self.viewer)
         frames = self.press(bar, "q")
-        self.assertEqual(frames[0][-3], 'keys: warmup = "W" takes harness wren\'s key; wren skipped. '
+        self.assertEqual(frames[0][-3], 'keys: warmup = "w" takes harness wren\'s key; wren skipped. '
                                         "Change the default for warmup or [harness.wren].key")
         self.assertNotIn("wren", bar.registry)
 
@@ -229,7 +229,7 @@ class WarmupToggle(Fixture):
         self.config(CLAUDE)
         self.executable("claude", ARGV_RECORDER)
         bar = self.bar(select="work-b")
-        self.press(bar, "W", "c", "q")
+        self.press(bar, "w", "c", "q")
         self.assertEqual(self.argv("work-b"), ["--model", "opus"])
         self.assertEqual(self.stderr, "")
         bar = self.bar(select="work-a")
@@ -242,10 +242,10 @@ class WarmupToggle(Fixture):
         self.executable("claude", ARGV_RECORDER)
         bar = self.bar(SynchronousRunner())
         # Topic a, its first candidate work-c (no gmap:show: the write runs first).
-        self.press(bar, "W", "n", ENTER, ENTER, "c", "q")
+        self.press(bar, "w", "n", ENTER, ENTER, "c", "q")
         self.assertEqual(self.argv("work-c"), ["--model", "opus"])
         # Topic a again, its second candidate work-a (gmap:show: launched at once).
-        self.press(bar, "W", "n", ENTER, curses.KEY_DOWN, ENTER, "c", "q")
+        self.press(bar, "w", "n", ENTER, curses.KEY_DOWN, ENTER, "c", "q")
         self.assertEqual(self.argv("work-a"), ["--model", "opus", BRIEF_A])
         self.assertEqual((self.stderr, bar.message), ("", ""))
 
@@ -253,10 +253,10 @@ class WarmupToggle(Fixture):
         self.config(CLAUDE)
         self.executable("claude", ARGV_RECORDER)
         bar = self.bar()
-        self.press(bar, "W", "c", "q")
+        self.press(bar, "w", "c", "q")
         first = sessions.inspect(self.root, "work-a")
         self.config(CLAUDE + '[warmup]\nprompt = "Brief {bead_id} {bead_foo}"\n')
-        self.press(bar, "r", "W", "c", "q")
+        self.press(bar, "r", "w", "c", "q")
         self.assertTrue(bar.warmup)
         self.assertEqual(sessions.inspect(self.root, "work-a"), first)
         self.assertEqual(self.argv("work-a"), ["--model", "opus"])
