@@ -132,7 +132,7 @@ and icon legend.
 | Enter | Focus the native terminal |
 | c / x / s | Start Claude / Codex, or choose a Spectre agent |
 | n | Pick a topic and work record, then a harness |
-| W | Toggle the warmup briefing for this sidebar run (the title shows `W Warmup: ON` or `OFF`) |
+| w | Toggle the warmup briefing for this sidebar run (the title shows `w Warmup: ON` or `OFF`) |
 | r | Refresh the tracker and manifests |
 | a | Toggle active sessions / all selected work |
 | h | Hide the selected row unless its session is Alive |
@@ -311,7 +311,7 @@ in the same config file:
 | `help` | `?` | Toggle the keys panel |
 | `confirm` | `y` | Confirm the close prompt |
 | `create` | `+` | Create a new record |
-| `warmup` | `W` | Toggle the warmup briefing for this sidebar run |
+| `warmup` | `w` | Toggle the warmup briefing for this sidebar run |
 
 Arrows, Enter, Esc, Ctrl-d and the mouse are fixed and cannot be remapped.
 
@@ -447,7 +447,7 @@ For `"paste"`:
 ### Turning it off
 
 - CLI: warmup is on by default. `gmap start <work-id> --harness <name> --no-warmup` launches bare. The CLI has no other toggle.
-- Sidebar: press `W` (the `warmup` action, remappable under `[keys]`) to flip warmup for the current sidebar run. The title line ends with ` · W Warmup: ON` or ` · W Warmup: OFF`, and the keys panel (`?`) shows a `W` line reading `Warmup: ON` or `Warmup: OFF`, each with the effective key. The help line is unchanged. The state survives `r` and resets to ON each time the sidebar starts; it is never saved.
+- Sidebar: press `W` (the `warmup` action, remappable under `[keys]`) to flip warmup for the current sidebar run. The title line ends with ` · w Warmup: ON` or ` · w Warmup: OFF`, and the keys panel (`?`) shows a `W` line reading `Warmup: ON` or `Warmup: OFF`, each with the effective key. The help line is unchanged. The state survives `r` and resets to ON each time the sidebar starts; it is never saved.
 
 ### Silent no-ops
 
