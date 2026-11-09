@@ -170,7 +170,10 @@ class PasteJourney(Fixture):
         deadline = time.monotonic() + 5
         session = None
         while time.monotonic() < deadline:
-            session = sessions.inspect(self.root, "work-a")
+            try:
+                session = sessions.inspect(self.root, "work-a")
+            except ValueError:
+                session = None
             if session and "working" in sessions.output(session):
                 break
             time.sleep(.05)
