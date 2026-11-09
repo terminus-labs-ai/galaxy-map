@@ -153,8 +153,8 @@ class ActiveFilter(Fixture):
         bar = self.bar()
         entry = drive(bar, "n", 10, "a", "h", 127, 127, "+", "a", "h",
                       27, 27, 27, capture=True)
-        self.assertTrue(entry.frames[3][0].endswith(" a"))
-        self.assertTrue(entry.frames[4][0].endswith(" ah"))
+        self.assertEqual(entry.frames[3][0], "New: record a · w Warmup: ON")
+        self.assertEqual(entry.frames[4][0], "New: record ah · w Warmup: ON")
         self.assertIn("No matching records", entry.frames[4])
         self.assertIn("Title: a", entry.frames[8])
         self.assertIn("Title: ah", entry.frames[9])
