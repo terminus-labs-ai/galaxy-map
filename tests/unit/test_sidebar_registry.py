@@ -200,14 +200,14 @@ class SidebarRegistry(Fixture):
     def test_harness_with_roster_opens_the_agent_chooser(self):  # AC6-r5
         bar = self.bar()
         frames = self.press(bar, "s", ESC, "q")
-        self.assertEqual(frames[1][0], "Spectre: Choose agent")
+        self.assertEqual(frames[1][0], "Spectre: Choose agent · w Warmup: ON")
         self.assertEqual(frames[1][-1], "Up/Down Choose agent  Enter Launch  Esc Back  q Quit")
         self.assertEqual(self.launches, [])
         self.assertIsNone(sessions.inspect(self.root, "work-b"))
         # A configured harness with agents = "sr2" opens the chooser and launches through it.
         self.config(PRESETS + EDI)
         frames = self.press(bar, "r", "e", ENTER, "q")
-        self.assertEqual(frames[2][0], "Edi: Choose agent")
+        self.assertEqual(frames[2][0], "Edi: Choose agent · w Warmup: ON")
         self.assertEqual(self.launches, [("work-b", "edi", "miranda")])
         self.assertEqual(self.harness("work-b"), "edi")
 

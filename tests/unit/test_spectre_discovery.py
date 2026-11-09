@@ -144,7 +144,7 @@ class ChooserDiscovery(Fixture):
         self.roster("zeta", "miranda", "alpha")
         frames = self.drive("s", 27)
         chooser = frames[1]
-        self.assertEqual(chooser[0], "Spectre: Choose agent")
+        self.assertEqual(chooser[0], "Spectre: Choose agent · w Warmup: ON")
         self.assertEqual(chooser[2:5], ["Alpha", "Miranda", "Zeta"])
         self.assertNotIn("Base", chooser)
 
@@ -159,7 +159,7 @@ class ChooserDiscovery(Fixture):
         before = (self.root / "data.json").read_text()
         frames = self.drive("s", 10, curses.KEY_DOWN, 10)
         chooser = frames[1]
-        self.assertEqual(chooser[0], "Spectre: Choose agent")
+        self.assertEqual(chooser[0], "Spectre: Choose agent · w Warmup: ON")
         self.assertTrue(message.startswith(chooser[2].strip()))
         self.assertIn(directory, chooser[2])  # The drawn line names the directory.
         self.assertEqual(chooser[3], "")

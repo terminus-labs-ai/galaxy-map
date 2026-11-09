@@ -166,7 +166,7 @@ class WheelOverlay(MouseRun):
         keys = self.frames_for(["n", 10, curses.KEY_DOWN, curses.KEY_DOWN, curses.KEY_UP,
                                 27, 27], [])
         self.assertEqual(wheel, keys)
-        self.assertEqual(wheel[1][0], "New: topic ")
+        self.assertEqual(wheel[1][0], "New: topic  · w Warmup: ON")
         reversed_frames = self.frames_for(["n", "W", "W", 27],
                                           [curses.BUTTON4_PRESSED, curses.BUTTON4_PRESSED])
         self.assertEqual(reversed_frames[1], reversed_frames[2])
@@ -176,7 +176,7 @@ class WheelOverlay(MouseRun):
                                 [sidebar.wheel_down(), curses.BUTTON4_PRESSED])
         keys = self.frames_for(["s", curses.KEY_DOWN, curses.KEY_UP, 27], [])
         self.assertEqual(wheel, keys)
-        self.assertEqual(wheel[1][0], "Spectre: Choose agent")
+        self.assertEqual(wheel[1][0], "Spectre: Choose agent · w Warmup: ON")
         self.assertIn("Miranda", wheel[1])
         self.assertIn("EDI", wheel[2])
         self.assertIn("Miranda", wheel[3])
