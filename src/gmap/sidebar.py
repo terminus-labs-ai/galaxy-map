@@ -102,6 +102,10 @@ def warmup_text(warmup):
   return "Warmup: ON" if warmup else "Warmup: OFF"
 
 
+def warmup_suffix(keys, warmup):
+  return f" · {keys['warmup']} {warmup_text(warmup)}"
+
+
 def help_line(keys, registry):
   parts = ["Enter open", f"{keys['new']} New"]
   parts += [f"{entry['key']} {entry['label']}" for entry in registry.values()]
@@ -846,14 +850,16 @@ class Sidebar:
     harness, agent = row["starting"]["launch"]
     job = self.runner.submit(
       sessions.launch, self.root, dict(row["record"]), row["folder"], harness, agent,
-      **self.warmup_off(),
+      **self.warmup_off(row["starting"]["warmup"]),
     )
     self._launches.append((job, row))
 
-  def warmup_off(self):
+  def warmup_off(self, enabled=None):
     """FR 31: launch()'s keyword for a start while the toggle is OFF; ON
     passes nothing, so the call is today's."""
-    return {} if getattr(self, "warmup", True) else {"warmup": False}
+    if enabled is None:
+      enabled = getattr(self, "warmup", True)
+    return {} if enabled else {"warmup": False}
 
   def collect_launches(self):
     """FR 20/22: a launched starting row waits for a tmux read requested after
@@ -1363,7 +1369,12 @@ class Sidebar:
     row.update(
       state="Alive",
       reason="starting…",
-      starting=dict(launch=(harness, agent), reason=row["reason"], launched=None),
+      starting=dict(
+        launch=(harness, agent),
+        reason=row["reason"],
+        launched=None,
+        warmup=getattr(self, "warmup", True),
+      ),
     )
     self.picker = None
     self.all_rows = [r for r in self.all_rows if r["record"]["id"] != record["id"]]
@@ -1401,6 +1412,8 @@ class Sidebar:
     if key == 27:
       self.agent_choice = None
       self.message = ""
+    elif key == ord(self.key_map["warmup"]):
+      self.toggle_warmup()
     elif key in (curses.KEY_DOWN, curses.KEY_UP):
       agents = sessions.spectre_agents()
       if not agents:
@@ -1474,10 +1487,13 @@ class Sidebar:
       picker.update(step="title", title="")
       self.message = ""
     elif picker["step"] == "harness":
-      harness = self.harness_keys.get(key)
-      if harness:
-        self.message = ""
-        self.pick_harness(harness)
+      if key == ord(keys["warmup"]):
+        self.toggle_warmup()
+      else:
+        harness = self.harness_keys.get(key)
+        if harness:
+          self.message = ""
+          self.pick_harness(harness)
     elif key in (ord(keys["down"]), curses.KEY_DOWN, ord(keys["up"]), curses.KEY_UP):
       delta = 1 if key in (ord(keys["down"]), curses.KEY_DOWN) else -1
       picker["index"] = min(
@@ -1593,12 +1609,15 @@ class Sidebar:
 
     if not (self.agent_choice or self.picker):
       # FR 31: the title ends with the warmup toggle's effective key and state.
-      toggle = getattr(self, "key_map", harnesses.ACTIONS)["warmup"]
       put(0, "Galaxy Map: " + ("active" if self.active else "all")
-          + f" · {toggle} {warmup_text(getattr(self, 'warmup', True))}", curses.A_BOLD)
+          + warmup_suffix(
+            getattr(self, "key_map", harnesses.ACTIONS),
+            getattr(self, "warmup", True),
+          ), curses.A_BOLD)
     if self.agent_choice:
       choice = self.agent_choice
-      put(0, f"{choice['harness']['label']}: Choose agent", curses.A_BOLD)
+      put(0, f"{choice['harness']['label']}: Choose agent"
+          + warmup_suffix(self.key_map, self.warmup), curses.A_BOLD)
       record = choice["record"]
       put(1, f"{record['id']} {record['title']}")
       agents = sessions.spectre_agents()
@@ -1613,7 +1632,8 @@ class Sidebar:
           )
     elif self.picker:
       picker = self.picker
-      put(0, f"New: {picker['step']} {picker['filter']}", curses.A_BOLD)
+      put(0, f"New: {picker['step']} {picker['filter']}"
+          + warmup_suffix(self.key_map, self.warmup), curses.A_BOLD)
       if picker["step"] == "title":
         put(1, "Title: " + picker["title"])
       elif picker["step"] == "harness":

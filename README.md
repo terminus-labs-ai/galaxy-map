@@ -447,7 +447,7 @@ For `"paste"`:
 ### Turning it off
 
 - CLI: warmup is on by default. `gmap start <work-id> --harness <name> --no-warmup` launches bare. The CLI has no other toggle.
-- Sidebar: press `w` (the `warmup` action, remappable under `[keys]`) to flip warmup for the current sidebar run. The title line ends with ` · w Warmup: ON` or ` · w Warmup: OFF`, and the keys panel (`?`) shows a `w` line reading `Warmup: ON` or `Warmup: OFF`, each with the effective key. The help line is unchanged. The state survives `r` and resets to ON each time the sidebar starts; it is never saved.
+- Sidebar: press `w` (the `warmup` action, remappable under `[keys]`) on the main view, the picker's harness step or the agent chooser to flip warmup for the current sidebar run. The title line ends with ` · w Warmup: ON` or ` · w Warmup: OFF`, and the keys panel (`?`) shows a `w` line reading `Warmup: ON` or `Warmup: OFF`, each with the effective key. The help lines are unchanged. The state survives `r` and resets to ON each time the sidebar starts; it is never saved.
 
 ### Silent no-ops
 
