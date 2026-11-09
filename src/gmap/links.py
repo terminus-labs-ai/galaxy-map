@@ -1,12 +1,15 @@
-"""Launch links: the `gmap://start/` grammar, the `[roots]` aliases and the
-link's prompt sources (launch-links FR 1-4).
+"""Launch links: the `gmap://start/` grammar, the `[roots]` aliases, the
+link's prompt sources (launch-links FR 1-4) and the detached launch's
+existing-session and selection checks (FR 5-6, 11-12).
 
 Plain functions over data: `parse()` finds and checks the first link in a
 text, `resolve_root()` maps its alias to a tracker root and `read_prompt()`
 reads and checks its prompt.  The config is `sessions.config_path()`, read
 fresh on each call.  Every failure is a ValueError, so `gmap launch` checks
-all of it before any tracker, file or tmux effect (FR 5).  Nothing here
-touches tmux, the tracker or the working directory."""
+all of it before any tracker, file or tmux effect (FR 5).  Only
+`check_session()` (a tmux read) and `label()` (a tracker read, then the
+gmap:show write) touch tmux or the tracker; nothing here reads the working
+directory."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +17,7 @@ import re
 import tomllib
 from urllib.parse import unquote
 
-from gmap import sessions
+from gmap import sessions, tracker
 
 # FR 4: ^[a-z0-9][a-z0-9-]{0,63}$ for a prompt slug, and for a root alias;
 # matched with fullmatch, so a trailing newline never passes.
@@ -146,3 +149,30 @@ def read_prompt(link):
   if len(text) > PROMPT_LIMIT:
     raise ValueError(f"launch: prompt is longer than {PROMPT_LIMIT} characters")
   return text
+
+
+def check_session(root, bead):
+  """FR 11-12: a bead with an owned Alive or Exited session fails the launch,
+  naming the session's own harness, whatever the link names; Unknown keeps
+  the uncertain-launch error.  A tmux read only: nothing is started."""
+  session = sessions.inspect(root, bead)
+  if session is None:
+    return
+  if session["state"] == sessions.UNKNOWN:
+    raise ValueError("tmux: uncertain launch; inspect owned pane before retry")
+  raise ValueError(f"{bead} already has a session ({session['state']}, {session['harness']});"
+                   f" open with: gmap open {bead}")
+
+
+def label(root, bead):
+  """FR 5-6, for a bead not in tracker.selected(root): it must be a record of
+  the root's tracker and not closed; it then gets gmap:show through the write
+  `gmap select` performs.  Read directly, so a closed bead is never labeled."""
+  records = tracker.validate(tracker.read(root, "list", "--all", "--flat", "--limit", "0",
+                                          "--id", bead, "--exclude-type", "decision"))
+  record = next((r for r in records if r["id"] == bead), None)
+  if record is None:
+    raise ValueError(f"launch: {bead} is not a record in {root}")
+  if record["status"] == "closed":
+    raise ValueError("launch: closed record")
+  tracker.select(root, bead)
