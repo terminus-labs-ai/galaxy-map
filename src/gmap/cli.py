@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from gmap import hook, mapping, sessions, sidebar, tracker
+from gmap import hook, links, mapping, sessions, sidebar, tracker
 
 
 def main():
@@ -26,6 +26,9 @@ def main():
             command.add_argument("--no-warmup", action="store_true")
     commands.add_parser("hook").add_argument("event", nargs="?", default="")
     commands.add_parser("hooks")
+    # Launch links FR 2, 14: any count is accepted here so a wrong one is a
+    # one-line gmap: failure, not an argparse usage exit.
+    commands.add_parser("launch").add_argument("text", nargs="*")
     args = parser.parse_args()
     if args.command == "hook":
         # FR 3: before any tracker, mapping or config read; silent, exit 0.
@@ -40,7 +43,21 @@ def main():
         print(json.dumps(hook.block(os.path.abspath(sys.argv[0])), indent=2))
         return 0
     try:
-        root = Path.cwd().resolve()
+        if args.command == "launch":
+            # Launch links FR 1-5: link, root alias, prompt, harness and agent
+            # are all checked before any tracker, file or tmux effect; the
+            # root is the alias's, never the cwd.  The prompt is checked only
+            # here; its delivery lands with gmap-116.
+            if len(args.text) != 1:
+                raise ValueError("launch: expects one text argument")
+            link = links.parse(args.text[0])
+            root = links.resolve_root(link.alias)
+            links.read_prompt(link)
+            sessions.native_command(link.harness, {"id": link.bead}, link.agent)
+            args.work_id, args.harness, args.agent = link.bead, link.harness, link.agent
+            args.no_warmup = False
+        else:
+            root = Path.cwd().resolve()
         if args.command == "select":
             tracker.select(root, args.work_id)
         records = tracker.selected(root)
@@ -67,11 +84,13 @@ def main():
         if record is None:
             raise ValueError("selection: work ID is not selected in this root")
         folder, reason = mapping.mapped(record, folders)
-        if args.command == "start":
+        if args.command in ("start", "launch"):
             session = sessions.start(root, record, folder, args.harness, args.agent,
                                      warmup=not args.no_warmup)
             paste = session.pop("paste", None)
-            print(mapping.text(f"{session['state']}; open with: gmap open {record['id']}"),
+            # Launch links FR 14: launch's one result line carries "gmap: ".
+            prefix = "gmap: " if args.command == "launch" else ""
+            print(mapping.text(f"{prefix}{session['state']}; open with: gmap open {record['id']}"),
                   flush=True)
             if paste:
                 # FR 30: gmap start waits out the paste budget before exiting.
