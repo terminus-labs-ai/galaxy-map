@@ -168,7 +168,7 @@ class ActiveFilter(Fixture):
         self.assertTrue(highlighted[1][0])
         self.assertNotEqual(highlighted[0], highlighted[1])
         for i, selected in zip((5, 6, 7), highlighted[1:]):
-            self.assertIn("Spectre: Choose agent", chooser.frames[i])
+            self.assertIn("Spectre: Choose agent · w Warmup: ON", chooser.frames[i])
             self.assertEqual(selected, highlighted[1])
         self.assertEqual(self.writes(), [])
         for frame in (entry.frames[-1], chooser.frames[-1]):
