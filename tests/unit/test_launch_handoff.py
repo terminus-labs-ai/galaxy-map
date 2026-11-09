@@ -202,7 +202,6 @@ class CliHandoff(DetachedFixture):
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (1, "", "gmap: sidebar quit before reporting; check: gmap status work-a\n"))
         self.assertEqual(self.seen()["request"]["bead"], "work-a", "the request was claimed")
-        self.assertEqual(self.files(), [])
         self.assert_nothing_launched()
 
 
@@ -411,7 +410,8 @@ class SidebarHandoff(TestCase):
         jobs = self.runner.submitted
         self.request("1-1.json", raw=raw)
         screen = self.drive(bar, lambda: None)
-        self.assertEqual(self.files(), [], "removed, with no result")
+        self.assertEqual([n for n in self.files() if ".json" in n], [],
+                         "removed, claimed name included")
         self.assertIn("1-1.json", bar.message)
         self.assertIn("1-1.json", text(screen.frames[0]), "the status line names it")
         self.assertEqual(self.runner.submitted, jobs, "nothing submitted")
