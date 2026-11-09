@@ -7,13 +7,22 @@ text, `resolve_root()` maps its alias to a tracker root and `read_prompt()`
 reads and checks its prompt.  The config is `sessions.config_path()`, read
 fresh on each call.  Every failure is a ValueError, so `gmap launch` checks
 all of it before any tracker, file or tmux effect (FR 5).  Only
-`check_session()` (a tmux read) and `label()` (a tracker read, then the
-gmap:show write) touch tmux or the tracker; nothing here reads the working
-directory."""
+`check_session()` (a tmux read), `find()` (a tracker read) and `label()`
+(find, then the gmap:show write) touch tmux or the tracker; nothing here
+reads the working directory.
+
+The sidebar handoff (FR 8, 13, NFR request-directory safety) is a set of
+transient files in the root's launch directory: `request()` writes one,
+`claim()` and `read_request()` take it, `report()` and `read_result()` carry
+its result and `remove()` clears all three."""
 
 from dataclasses import dataclass
+import json
+import os
 from pathlib import Path
 import re
+import tempfile
+import time
 import tomllib
 from urllib.parse import unquote
 
@@ -164,10 +173,9 @@ def check_session(root, bead):
                    f" open with: gmap open {bead}")
 
 
-def label(root, bead):
-  """FR 5-6, for a bead not in tracker.selected(root): it must be a record of
-  the root's tracker and not closed; it then gets gmap:show through the write
-  `gmap select` performs.  Read directly, so a closed bead is never labeled."""
+def find(root, bead):
+  """FR 5-6: the bead's record, read directly from the root's tracker; it
+  must exist and not be closed."""
   records = tracker.validate(tracker.read(root, "list", "--all", "--flat", "--limit", "0",
                                           "--id", bead, "--exclude-type", "decision"))
   record = next((r for r in records if r["id"] == bead), None)
@@ -175,4 +183,111 @@ def label(root, bead):
     raise ValueError(f"launch: {bead} is not a record in {root}")
   if record["status"] == "closed":
     raise ValueError("launch: closed record")
+  return record
+
+
+def label(root, bead):
+  """FR 5-6, for a bead not in tracker.selected(root): find() it, then add
+  gmap:show through the write `gmap select` performs, so a closed bead is
+  never labeled.  Returns the record with the label."""
+  record = find(root, bead)
   tracker.select(root, bead)
+  if "gmap:show" not in record.setdefault("labels", []):
+    record["labels"].append("gmap:show")
+  return record
+
+
+# Interfaces: a request holds exactly these keys.
+REQUEST_KEYS = {"bead", "harness", "agent", "prompt"}
+
+
+def launch_dir(root):
+  """Interfaces: <tempdir>/gmap-<uid>/<identity(root, "\\0launch")>.d/, in the
+  per-user directory sessions.lock uses."""
+  return (Path(tempfile.gettempdir()) / f"gmap-{os.getuid()}"
+          / (sessions.identity(root, "\0launch") + ".d"))
+
+
+def _private(directory):
+  """Create a 0700 directory, with the owner and mode checks of sessions.lock."""
+  directory.mkdir(mode=0o700, exist_ok=True)
+  info = directory.lstat()
+  if directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    raise ValueError("controller: unsafe lock directory")
+
+
+def _write(path, data):
+  """Write JSON to a 0600 file atomically: a dot-named temporary, which the
+  sidebar never takes for a request, renamed into place."""
+  temporary = path.with_name("." + path.name + ".tmp")
+  fd = os.open(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+  with os.fdopen(fd, "w", encoding="utf-8") as file:
+    json.dump(data, file)
+  os.replace(temporary, path)
+
+
+def request(root, bead, harness, agent, prompt):
+  """FR 8: write one 0600 request, <monotonic-ns>-<pid>.json, into the 0700
+  launch directory; returns its path."""
+  directory = launch_dir(root)
+  _private(directory.parent)
+  _private(directory)
+  path = directory / f"{time.monotonic_ns():020d}-{os.getpid()}.json"
+  _write(path, dict(bead=bead, harness=harness, agent=agent, prompt=prompt))
+  return path
+
+
+def claimed(path):
+  """The request's name once the sidebar claimed it."""
+  return path.with_name(path.name + ".claimed")
+
+
+def claim(path):
+  """FR 8: claim a request by atomic rename; None when it is gone (its CLI
+  removed it unclaimed)."""
+  try:
+    os.rename(path, claimed(path))
+  except FileNotFoundError:
+    return None
+  return claimed(path)
+
+
+def read_request(path):
+  """NFR: a claimed request's fields; ValueError unless it is the
+  Interfaces' JSON object."""
+  try:
+    data = json.loads(path.read_bytes().decode("utf-8"))
+  except (OSError, ValueError) as exc:
+    raise ValueError("launch: malformed request") from exc
+  if (not isinstance(data, dict) or set(data) != REQUEST_KEYS
+      or not isinstance(data["bead"], str) or not BEAD.fullmatch(data["bead"])
+      or not isinstance(data["harness"], str) or not data["harness"]
+      or any(data[key] is not None and not isinstance(data[key], str)
+             for key in ("agent", "prompt"))):
+    raise ValueError("launch: malformed request")
+  return data
+
+
+def report(path, ok, line):
+  """FR 8: write the 0600 result, <same stem>.result, of a request."""
+  _write(path.with_suffix(".result"), dict(ok=ok, line=line))
+
+
+def read_result(path):
+  """FR 13: (ok, line) of a request's result, or None while there is none."""
+  try:
+    data = json.loads(path.with_suffix(".result").read_text(encoding="utf-8"))
+  except FileNotFoundError:
+    return None
+  except (OSError, ValueError) as exc:
+    raise ValueError("launch: the sidebar wrote a malformed result") from exc
+  if (not isinstance(data, dict) or not isinstance(data.get("ok"), bool)
+      or not isinstance(data.get("line"), str)):
+    raise ValueError("launch: the sidebar wrote a malformed result")
+  return data["ok"], data["line"]
+
+
+def remove(path):
+  """Remove a request's files: the request, its claimed name and its result."""
+  for name in (path, claimed(path), path.with_suffix(".result")):
+    name.unlink(missing_ok=True)

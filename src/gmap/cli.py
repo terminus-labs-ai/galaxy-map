@@ -5,7 +5,59 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from gmap import hook, links, mapping, sessions, sidebar, tracker
+
+BUSY = "controller: another start or sidebar owns this root"
+POLL = 0.05  # Seconds between the handoff's file and lock checks.
+
+
+def held(root):
+    """Launch links FR 7: whether a sidebar (or another start) holds the
+    root's controller lock."""
+    try:
+        with sessions.controller(root):
+            return False
+    except ValueError as exc:
+        if str(exc) != BUSY:
+            raise
+        return True
+
+
+def handoff(root, link, prompt):
+    """Launch links FR 7-8, 13-14: with the controller lock held, write one
+    request for the sidebar, print the result it writes and remove both
+    files; the exit code.  None when the lock is free, at first or once an
+    unclaimed request is removed: the caller launches detached."""
+    if not held(root):
+        return None
+    links.find(root, link.bead)  # FR 5: the bead exists before any request.
+    wait = sidebar.reconcile_seconds()  # FR 13: read fresh, before any file.
+    path = links.request(root, link.bead, link.harness, link.agent, prompt)
+    deadline = time.monotonic() + wait
+    while not links.claimed(path).exists():
+        if time.monotonic() >= deadline:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                break  # Claimed meanwhile.
+            if held(root):
+                raise ValueError("sidebar did not take the request; nothing launched")
+            return None
+        time.sleep(POLL)
+    # Claimed: like gmap start, no fixed limit; the result, or the lock's release.
+    while (outcome := links.read_result(path)) is None:
+        if not held(root):
+            outcome = links.read_result(path)  # Written just before it quit.
+            if outcome is None:
+                links.remove(path)
+                raise ValueError(f"sidebar quit before reporting; check: gmap status {link.bead}")
+            break
+        time.sleep(POLL)
+    links.remove(path)
+    ok, line = outcome
+    print(mapping.text("gmap: " + line), file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
 
 
 def main():
@@ -57,6 +109,11 @@ def main():
             prompt = links.read_prompt(link)
             sessions.native_command(link.harness, {"id": link.bead}, link.agent)
             links.check_session(root, link.bead)
+            # FR 7: a sidebar holding the root's controller lock takes the
+            # launch; otherwise (or once it quit) the launch is detached.
+            code = handoff(root, link, prompt)
+            if code is not None:
+                return code
             args.work_id, args.harness, args.agent = link.bead, link.harness, link.agent
             args.no_warmup = False
         else:
