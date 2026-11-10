@@ -6,6 +6,9 @@ from pathlib import Path
 import signal
 import subprocess
 import threading
+import tomllib
+
+from gmap import sessions
 
 NONE_SELECTED = "No work selected: label records gmap:show; .gmap.yaml manifests group them (README Setup)"
 _reads = set()  # In-flight read children, so stopped_reads can terminate them (FR 24).
@@ -126,11 +129,37 @@ def hide(root, work_id):
     return invoke(root, "update", work_id, "--remove-label", "gmap:show", readonly=False)
 
 
+def create_assignee():
+    """[tracker] assignee from the gmap config, read fresh; None when the file,
+    table or key is absent.  Raises ValueError naming the file when the file
+    cannot be parsed or the value is invalid (FR 35)."""
+    path = sessions.config_path()
+    try:
+        config = tomllib.loads(path.read_text())
+    except OSError:
+        return None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"tracker config: cannot parse {path}") from exc
+    table = config.get("tracker", {})
+    if not isinstance(table, dict):
+        raise ValueError(f"tracker config: invalid assignee in {path}")
+    value = table.get("assignee")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"tracker config: invalid assignee in {path}")
+    return value
+
+
 def create(root, title, label):
-    """Create a durable task for the topic, selected for a native session."""
+    """Create a durable task for the topic, selected for a native session,
+    assigned per [tracker] assignee (FR 34) or unassigned."""
     verify(root)
-    result = invoke(root, "create", title, "-t", "task", "-l",
-                    f"{label},gmap:show,gmap:session", "-a", "diego", readonly=False)
+    assignee = create_assignee()
+    args = ["create", title, "-t", "task", "-l", f"{label},gmap:show,gmap:session"]
+    if assignee is not None:
+        args += ["-a", assignee]
+    result = invoke(root, *args, readonly=False)
     records = validate([result] if isinstance(result, dict) else result)
     if len(records) != 1:
         raise ValueError("tracker: expected one created record")

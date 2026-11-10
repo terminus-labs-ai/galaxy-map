@@ -5,7 +5,59 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from gmap import hook, mapping, sessions, sidebar, tracker
+import time
+from gmap import hook, links, mapping, sessions, sidebar, tracker
+
+BUSY = "controller: another start or sidebar owns this root"
+POLL = 0.05  # Seconds between the handoff's file and lock checks.
+
+
+def held(root):
+    """Launch links FR 7: whether a sidebar (or another start) holds the
+    root's controller lock."""
+    try:
+        with sessions.controller(root):
+            return False
+    except ValueError as exc:
+        if str(exc) != BUSY:
+            raise
+        return True
+
+
+def handoff(root, link, prompt):
+    """Launch links FR 7-8, 13-14: with the controller lock held, write one
+    request for the sidebar, print the result it writes and remove both
+    files; the exit code.  None when the lock is free, at first or once an
+    unclaimed request is removed: the caller launches detached."""
+    if not held(root):
+        return None
+    links.find(root, link.bead)  # FR 5: the bead exists before any request.
+    wait = sidebar.reconcile_seconds()  # FR 13: read fresh, before any file.
+    path = links.request(root, link.bead, link.harness, link.agent, prompt)
+    deadline = time.monotonic() + wait
+    while not links.claimed(path).exists():
+        if time.monotonic() >= deadline:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                break  # Claimed meanwhile.
+            if held(root):
+                raise ValueError("sidebar did not take the request; nothing launched")
+            return None
+        time.sleep(POLL)
+    # Claimed: like gmap start, no fixed limit; the result, or the lock's release.
+    while (outcome := links.read_result(path)) is None:
+        if not held(root):
+            outcome = links.read_result(path)  # Written just before it quit.
+            if outcome is None:
+                links.remove(path)
+                raise ValueError(f"sidebar quit before reporting; check: gmap status {link.bead}")
+            break
+        time.sleep(POLL)
+    links.remove(path)
+    ok, line = outcome
+    print(mapping.text("gmap: " + line), file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
 
 
 def main():
@@ -26,6 +78,9 @@ def main():
             command.add_argument("--no-warmup", action="store_true")
     commands.add_parser("hook").add_argument("event", nargs="?", default="")
     commands.add_parser("hooks")
+    # Launch links FR 2, 14: any count is accepted here so a wrong one is a
+    # one-line gmap: failure, not an argparse usage exit.
+    commands.add_parser("launch").add_argument("text", nargs="*")
     args = parser.parse_args()
     if args.command == "hook":
         # FR 3: before any tracker, mapping or config read; silent, exit 0.
@@ -40,10 +95,36 @@ def main():
         print(json.dumps(hook.block(os.path.abspath(sys.argv[0])), indent=2))
         return 0
     try:
-        root = Path.cwd().resolve()
+        prompt = None  # Launch links FR 10: only a launch link carries one.
+        if args.command == "launch":
+            # Launch links FR 1-5, 11-12: link, root alias, prompt, harness,
+            # agent and the existing-session check all come before any
+            # tracker, file or tmux effect; the root is the alias's, never
+            # the cwd.  FR 9: the launch is gmap start with warmup on plus
+            # the prompt.
+            if len(args.text) != 1:
+                raise ValueError("launch: expects one text argument")
+            link = links.parse(args.text[0])
+            root = links.resolve_root(link.alias)
+            prompt = links.read_prompt(link)
+            sessions.native_command(link.harness, {"id": link.bead}, link.agent)
+            links.check_session(root, link.bead)
+            # FR 7: a sidebar holding the root's controller lock takes the
+            # launch; otherwise (or once it quit) the launch is detached.
+            code = handoff(root, link, prompt)
+            if code is not None:
+                return code
+            args.work_id, args.harness, args.agent = link.bead, link.harness, link.agent
+            args.no_warmup = False
+        else:
+            root = Path.cwd().resolve()
         if args.command == "select":
             tracker.select(root, args.work_id)
         records = tracker.selected(root)
+        if args.command == "launch" and all(r["id"] != args.work_id for r in records):
+            # FR 6: a bead without gmap:show gets it, unless it is closed.
+            links.label(root, args.work_id)
+            records = tracker.selected(root)
         folders, warnings = mapping.discover(root)
         for warning in warnings:
             print("mapping: " + mapping.text(warning), file=sys.stderr)
@@ -67,12 +148,14 @@ def main():
         if record is None:
             raise ValueError("selection: work ID is not selected in this root")
         folder, reason = mapping.mapped(record, folders)
-        if args.command == "start":
+        if args.command in ("start", "launch"):
             session = sessions.start(root, record, folder, args.harness, args.agent,
-                                     warmup=not args.no_warmup)
+                                     warmup=not args.no_warmup, prompt=prompt)
             paste = session.pop("paste", None)
-            print(mapping.text(f"{session['state']}; open with: gmap open {record['id']}"),
-                  flush=True)
+            # Launch links FR 9, 14: launch's one result line carries "gmap: ".
+            outcome = (f"gmap: started {record['id']} ({args.harness})"
+                       if args.command == "launch" else session["state"])
+            print(mapping.text(f"{outcome}; open with: gmap open {record['id']}"), flush=True)
             if paste:
                 # FR 30: gmap start waits out the paste budget before exiting.
                 for warning in sessions.paste_briefing(session["name"], **paste):

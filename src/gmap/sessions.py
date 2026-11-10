@@ -122,28 +122,41 @@ def native_command(harness, record, agent=None, brief=None):
 QUIET = False
 
 
-def briefing(harness, record, warn=None):
+def briefing(harness, record, warn=None, prompt=None):
   """FR 28-30, 32: (registry entry, rendered warmup briefing, paste_wait) for
   a fresh start of a harness that injects (`argv` or `paste`), else None.
   Render warnings go to `warn`, by default stderr; any failure building the
-  briefing gives None with one warning, so the launch proceeds bare."""
+  briefing gives None with one warning, so the launch proceeds bare.
+
+  Launch links FR 10: with a `prompt`, the delivered text is the briefing,
+  one blank line, then the prompt; when building the briefing fails (its
+  warning stays) it is the prompt alone.  A harness that does not inject
+  starts bare with the warning `launch: <harness> has no inject; prompt not
+  delivered`."""
   from gmap import harnesses, warmup
 
   if warn is None:
     def warn(warning):
       print(mapping.text(warning), file=sys.stderr)
+  entry, settings = None, {"paste_wait": warmup.PASTE_WAIT}
   try:
     _, registry, _ = harnesses.load()
     entry = registry.get(harness)
     if entry is None or entry["inject"] not in ("argv", "paste"):
+      if prompt is not None:
+        warn(f"launch: {harness} has no inject; prompt not delivered")
       return None
     settings, warnings = warmup.load()
     brief, rendered = warmup.render(record, settings)
   except Exception as exc:
     warn(f"warmup: {exc}; launched without briefing")
-    return None
+    if prompt is None or entry is None:
+      return None
+    return entry, prompt, settings["paste_wait"]
   for warning in warnings + rendered:
     warn(warning)
+  if prompt is not None:
+    brief = f"{brief}\n\n{prompt}" if brief else prompt
   return entry, brief, settings["paste_wait"]
 
 
@@ -830,18 +843,20 @@ def status_all(root, work_ids):
   return results
 
 
-def start(root, record, folder, harness, agent=None, warmup=True):
+def start(root, record, folder, harness, agent=None, warmup=True, prompt=None):
   with controller(root):
-    return launch(root, record, folder, harness, agent, warmup)
+    return launch(root, record, folder, harness, agent, warmup, prompt)
 
 
-def launch(root, record, folder, harness, agent=None, warmup=True):
+def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
   """Start or reuse the owned terminal; the caller holds controller(root).
-  Only a fresh start with `warmup` on carries the briefing (FR 28); a reused
-  session is returned untouched.  For `inject = "paste"` the returned session
-  holds the pending paste under "paste": paste_briefing's keyword arguments
-  (FR 30), which the caller runs once the controller lock is released.  With
-  QUIET set, the briefing warnings ride under "warnings" (FR 30, 32)."""
+  Only a fresh start with `warmup` on carries the briefing (FR 28), followed
+  by a launch link's `prompt` when one is given (launch links FR 10,
+  briefing()); a reused session is returned untouched.  For `inject =
+  "paste"` the returned session holds the pending paste under "paste":
+  paste_briefing's keyword arguments (FR 30), which the caller runs once the
+  controller lock is released.  With QUIET set, the briefing warnings ride
+  under "warnings" (FR 30, 32)."""
   argv = native_command(harness, record, agent)
   existing = inspect(root, record["id"])
   if existing:
@@ -860,7 +875,8 @@ def launch(root, record, folder, harness, agent=None, warmup=True):
   if not native:
     raise ValueError("launch: native harness unavailable")
   warnings = []
-  pending = briefing(harness, record, warnings.append if QUIET else None) if warmup else None
+  pending = briefing(harness, record, warnings.append if QUIET else None,
+                     prompt) if warmup else None
   if pending and pending[1] and pending[0]["inject"] == "argv":
     argv = native_command(harness, record, agent, pending[1])
   name = identity(root, record["id"])

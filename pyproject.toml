@@ -1,11 +1,13 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "galaxy-map"
 version = "0.1.0"
 description = "Selected-work terminal cockpit for Claude and Codex"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = ["PyYAML>=6,<7"]
 

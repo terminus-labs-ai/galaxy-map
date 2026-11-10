@@ -16,7 +16,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
-from gmap import harnesses, mapping, sessions, tracker
+from gmap import harnesses, links, mapping, sessions, tracker
 
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
@@ -616,6 +616,7 @@ class Sidebar:
     self.warmup = True  # FR 31: per sidebar run, kept across refreshes.
     self._pastes = []  # FR 30: pending pastes of this run's starts, polled by run().
     self._tokens = set()  # FR 26: unknown-token warnings already shown this run.
+    self._results = {}  # Launch links FR 8: result file name -> when first seen.
     self.reconcile_seconds = reconcile_seconds()
     self._reconcile = time.monotonic() + self.reconcile_seconds
     self._held_rows = (
@@ -844,15 +845,111 @@ class Sidebar:
     self.drop_start(row)
     if exc is not None:
       self._failed = str(exc)
+      self.report(row["starting"].get("request"), False, str(exc))
 
   def launch_start(self, row):
-    """FR 20: the launch by the record's full ID runs in the background."""
+    """FR 20: the launch by the record's full ID runs in the background.
+    Launch links: a handed-off start is gmap start's, warmup on plus the
+    link's prompt (Goals, FR 9-10), whatever this run's toggle."""
     harness, agent = row["starting"]["launch"]
+    start = row["starting"]
     job = self.runner.submit(
       sessions.launch, self.root, dict(row["record"]), row["folder"], harness, agent,
-      **self.warmup_off(row["starting"]["warmup"]),
+      **(dict(prompt=start["prompt"]) if "request" in start else self.warmup_off(start["warmup"])),
     )
     self._launches.append((job, row))
+
+  def report(self, path, ok, line):
+    """Launch links FR 8: the result of a handed-off request (path None: a
+    sidebar start, which has none) for its CLI."""
+    if path is None:
+      return
+    try:
+      links.report(path, ok, line)
+    except OSError as exc:
+      self.message = f"launch: cannot write the result of {path.name}: {exc}"
+      return
+    self._results[path.with_suffix(".result").name] = time.monotonic()
+
+  def poll_launches(self):
+    """Launch links FR 8, NFR: list the root's launch directory; claim each
+    request in file-name order and take it, and remove a result still there
+    one reconcile_seconds after it was written (its CLI is gone).  An empty
+    or missing directory costs this one listing: no runner job, tracker read
+    or tmux read.  Not while q waits for writes: the CLI falls back."""
+    if getattr(self, "runner", None) is None or getattr(self, "saving", False):
+      return
+    directory = links.launch_dir(self.root)
+    try:
+      names = sorted(os.listdir(directory))
+    except OSError:
+      return
+    if not names:
+      return
+    now, wait = time.monotonic(), getattr(self, "reconcile_seconds", RECONCILE_SECONDS)
+    self._results = {k: v for k, v in getattr(self, "_results", {}).items() if k in names}
+    for name in names:
+      path = directory / name
+      if name.endswith(".result") and now >= self._results.setdefault(name, now) + wait:
+        links.remove(path.with_suffix(".json"))
+        del self._results[name]
+      elif name.endswith(".json") and not name.startswith("."):
+        claimed = links.claim(path)
+        if claimed is not None:
+          self.take_request(path, claimed)
+
+  def take_request(self, path, claimed):
+    """Launch links FR 8, 11, NFR: run a claimed request through the
+    picker's start path (pick_harness_background): a starting row, selected,
+    then the gmap:show write when the bead lacks it, then the launch.  A
+    malformed request is removed and named in the status line; a starting
+    row or an owned session fails it at once, nothing changed."""
+    try:
+      request = links.read_request(claimed)
+    except ValueError:
+      claimed.unlink(missing_ok=True)
+      self.message = f"launch: removed malformed request {path.name}"
+      return
+    bead, harness, agent = request["bead"], request["harness"], request["agent"]
+    held = next((r for r in self.all_rows if r["record"]["id"] == bead), None)
+    try:
+      if held is not None and held.get("starting"):
+        raise ValueError(f"{bead} is already starting")
+      links.check_session(self.root, bead)  # FR 11: again, fresh.
+      sessions.native_command(harness, {"id": bead}, agent)
+    except ValueError as exc:
+      self.report(path, False, str(exc))
+      return
+    # An unselected bead's row shows at once; its record arrives with the write.
+    record, folder, reason = ((held["record"], held["folder"], held["reason"]) if held
+                              else (dict(id=bead, title=bead, status="open", labels=[]), None, ""))
+    row = dict(
+      record=record, folder=folder, session=None, state="Alive", reason="starting…",
+      starting=dict(launch=(harness, agent), reason=reason, launched=None, request=path,
+                    prompt=request["prompt"]),
+    )
+    self.all_rows = [r for r in self.all_rows if r is not held] + [row]
+    self.filter_rows(row)
+    if held is not None and "gmap:show" in record.get("labels", []):
+      self.launch_start(row)
+      return
+    fetched = []
+    self.queue_write(lambda exc: self.settle_request(row, fetched, exc),
+                     lambda: fetched.append(self.fetch_record(bead)))
+
+  def fetch_record(self, bead):
+    """Background: the record's read and gmap:show write (links.label), and
+    its folder."""
+    record = links.label(self.root, bead)
+    return (record, *mapping.mapped(record, mapping.discover(self.root)[0]))
+
+  def settle_request(self, row, fetched, exc):
+    """The write behind a handed-off start finished: the row takes the read
+    record and its folder, then launches as settle_start does."""
+    if exc is None:
+      record, row["folder"], row["starting"]["reason"] = fetched[0]
+      row["record"].update(record)
+    self.settle_start(row, exc)
 
   def warmup_off(self, enabled=None):
     """FR 31: launch()'s keyword for a start while the toggle is OFF; ON
@@ -872,10 +969,13 @@ class Sidebar:
         self._launched += 1
         row["session"], row["starting"]["launched"] = self.briefed(job.result()), self._launched
         self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
+        self.report(row["starting"].get("request"), True,
+                    f"started {row['record']['id']} ({row['starting']['launch'][0]})")
       elif isinstance(exc, (OSError, ValueError, subprocess.SubprocessError)):
         self.drop_start(row)
         self.message = str(exc)
         self.request_read()
+        self.report(row["starting"].get("request"), False, str(exc))
       else:
         raise exc
 
@@ -1761,6 +1861,7 @@ class Sidebar:
         return
       self.reconcile_due()
       self.poll_pastes()
+      self.poll_launches()
       # FR 15: every loop iteration draws the full frame; the terminal's
       # own cell diffing keeps unchanged content visually stable.
       self.draw(screen)

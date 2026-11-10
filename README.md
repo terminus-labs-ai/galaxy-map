@@ -44,7 +44,10 @@ gmap start <other-spectre-work-id> --harness spectre --agent <discovered-name>
 gmap start <work-id> --harness claude --no-warmup
 gmap open <work-id>
 gmap status <work-id>
+gmap launch <text>
 ~~~
+
+`gmap launch` starts a bead's session from a `gmap://start/` link, from any directory; see [Launch links](#launch-links).
 
 Spectre agents are discovered from `$SR2_HOME/agents` (default `~/.sr2/agents`):
 every `*.yaml` there is an agent, named by its file stem, except `base.yaml`,
@@ -202,7 +205,7 @@ and prints the record's list line.
 
 In the record list, press + to enter a title. All printable characters, including
 q, are title text. Backspace edits it; Enter creates
-a durable task assigned to diego with the topic label, gmap:show and gmap:session,
+a durable task (assigned per [tracker] assignee, unassigned by default) with the topic label, gmap:show and gmap:session,
 then offers the harness keys. Esc or an empty title returns without creating.
 The harness keys show at once while the create runs in the background; a
 harness chosen then shows a starting row that launches with the created ID once
@@ -233,6 +236,19 @@ leaves work sessions running. Extra frontend windows and their processes stay
 intact. Reopening reuses a healthy sidebar, or creates a fresh sidebar window
 when the old sidebar is gone or dead, without replacing surviving windows.
 Multiple living sidebar windows or unverifiable state prevent recovery.
+
+### Tracker: `[tracker]`
+
+A record created from the picker (`+`) is assigned per `[tracker] assignee` in `~/.config/gmap/config.toml` (or `$XDG_CONFIG_HOME/gmap/config.toml`):
+
+~~~toml
+[tracker]
+assignee = "diego"
+~~~
+
+- Unassigned is the default: with no config file, no `[tracker]` table or no `assignee` key, the create passes no `-a` and the record has no assignee.
+- The value is passed to `bd create -a` unchanged, and the file is read fresh at each create, so an edit applies to the next create without restarting the sidebar.
+- An invalid config fails the create before any tracker write, through the usual create-failure path (the starting row is removed, nothing launches, the error shows in red): `tracker config: cannot parse <path>` for a file that is not valid TOML, and `tracker config: invalid assignee in <path>` when `tracker` is not a table or `assignee` is not a string, is empty or is whitespace only.
 
 ## Harness configuration
 
@@ -285,14 +301,12 @@ preset's field, and every other field keeps the preset's value. A new name
 ~~~toml
 [harness.devin]
 key = "d"
-command = ["devin"]
+command = ["devin", "--"]
 idle = "^devin> $"
+inject = "argv"
 ~~~
 
-This gives Devin the key `d` and the command `devin`. The `idle` pattern
-matches when the screen's bottom line is the Devin prompt. Until you tune
-`idle` against your live panes, Devin rows always show Running (the default
-when no `idle` is set or the pattern never matches).
+This gives Devin the key `d` and the command `devin --`. With `inject = "argv"`, a fresh start appends the [warmup briefing](#warmup-briefing) (and a [launch link](#launch-links)'s prompt) as the final argument, after the trailing `"--"`, so it becomes Devin's initial prompt. The `idle` pattern matches when the screen's bottom line is the Devin prompt. Until you tune `idle` against your live panes, Devin rows always show Running (the default when no `idle` is set or the pattern never matches).
 
 ### Key remapping
 
@@ -457,6 +471,105 @@ For `"paste"`:
 ### Failures
 
 Building the briefing never blocks a launch. Any error while building it launches the harness bare with one warning, `warmup: <reason>; launched without briefing`. `gmap start` prints warmup warnings on stderr; the sidebar shows them in its status line.
+
+## Launch links
+
+A launch link starts a bead's gmap session from one line of text. An agent ends its reply with the link; a double-click on it in tmux, or a click in a browser or note through a URL handler, runs `gmap launch` on it. The session starts with the warmup briefing plus the link's prompt and shows in the sidebar. gmap never edits `~/.tmux.conf` and installs no handler by itself: the binding and installers below are yours to add.
+
+### The link
+
+~~~text
+gmap://start/<alias>/<bead-id>?harness=<name>[&agent=<name>][&prompt=<slug>|&text=<url-encoded text>]
+~~~
+
+- `<alias>` names a tracker root in `[roots]` (below); `<bead-id>` is a record in that tracker.
+- `harness` is required and names a configured harness. `agent` passes through as `gmap start --agent` does.
+- `prompt=<slug>` reads the prompt from `<prompt_dir>/<slug>.txt`; the slug matches `^[a-z0-9][a-z0-9-]{0,63}$`. `text=` carries the prompt in the link, percent-encoded (`%20` for a space; `+` stays a plus). Both are optional, and a link carries at most one of them.
+- An unknown or repeated query key, or one without a value, fails the launch.
+- The prompt, from either source, must be valid UTF-8, non-empty after trimming and at most 4000 characters.
+
+`gmap launch <text>` takes exactly one argument: a bare link or any text holding one, such as a whole terminal line. It uses the first `gmap://start/` in the text; the link ends at the first whitespace, quote, backtick, angle bracket, parenthesis or square bracket. Quote the argument in a shell, since `?` and `&` are shell characters. The working directory does not matter: the root comes from the alias.
+
+~~~bash
+gmap launch 'gmap://start/vault/gmap-901?harness=devin&prompt=gmap-901-start'
+gmap launch 'Next: gmap://start/vault/gmap-903?harness=claude&text=Finish%20the%20README'
+~~~
+
+### Configuration: `[roots]` and `[launch]`
+
+Both tables live in the same `~/.config/gmap/config.toml` (or `$XDG_CONFIG_HOME/gmap/config.toml`) and are read fresh on each launch.
+
+~~~toml
+[roots]
+vault = "~/git/obsidian"
+other = "~/git/<another-tracker-root>"
+
+[launch]
+prompt_dir = "~/artifacts/copy"   # optional; this is the default
+~~~
+
+- `[roots]` maps each alias (`^[a-z0-9][a-z0-9-]{0,63}$`) to an absolute tracker root, `~` expanded, that holds a real `.beads` directory. It has no default. An unknown alias, a missing `[roots]` table or a path without a real `.beads` fails with a message naming the alias.
+- `[launch] prompt_dir` is the directory `prompt=` slugs are read from: optional, absolute after `~` expansion, default `~/artifacts/copy`.
+
+### What a launch does
+
+1. **Checks first.** The link, the alias, the prompt, the harness (the registry) and agent (the roster), the bead's record in that tracker and the existing-session check all pass before any tracker write, request file or tmux change. A failure leaves everything as it was.
+2. **Existing session fails.** A bead that already has an owned session, Alive or Exited, fails with `<bead> already has a session (<state>, <harness>); open with: gmap open <bead>`, naming the session's own harness, whatever harness or prompt the link names. Nothing is started, typed, labeled or selected; open the session and decide there what to tell it. An Unknown session fails with `tmux: uncertain launch; inspect owned pane before retry`.
+3. **Selection.** A bead without `gmap:show` gets it, through the same write as `gmap select`. A closed bead fails with `launch: closed record` and gets no label. An Unfiled bead gets the label and then fails with `launch: Unfiled record`.
+4. **Routing.** Without a sidebar for the bead's root, `gmap launch` starts the session itself, detached: `gmap start` with warmup on plus the prompt. It prints `gmap: started <bead> (<harness>); open with: gmap open <bead>`, and the session is in the sidebar's active list the next time it opens. With a sidebar open for that root (it holds the root's controller lock, so `gmap start` would be refused), the sidebar does the launch; see the handoff below.
+5. **Delivery.** A fresh start delivers the warmup briefing, one blank line, then the prompt, through the harness's [`inject`](#delivery-inject): `"argv"` appends it as the final argument, `"paste"` pastes it once the harness is idle and presses Enter. With `inject = "none"` the session starts bare with the warning `launch: <harness> has no inject; prompt not delivered`. When the briefing cannot be built, the prompt is delivered alone. A link without a prompt launches exactly as `gmap start` does.
+6. **Output.** On a start, `gmap launch` prints one `gmap: ` result line on stdout and exits 0. Any failure prints one `gmap: <reason>` line on stderr and exits 1. Warmup warnings go to stderr, as with `gmap start`. A detached `"paste"` launch waits out `[warmup] paste_wait` before it exits, as `gmap start` does.
+
+Handoff to an open sidebar:
+
+- `gmap launch` writes one request file (mode `0600`: bead, harness, agent and the resolved prompt) into the root's launch directory, `<tempdir>/gmap-<uid>/<root identity>.d/` (mode `0700`, beside the root locks). It creates no other file and needs no daemon.
+- The sidebar checks that directory on every loop tick, claims each request by renaming it, and runs it through its own selection and start path. It first checks the existing session again (a session that appeared meanwhile fails the same way) and fails a bead that already has a starting row with `<bead> is already starting`, leaving the selection as it was; otherwise it selects the bead's row and starts it. It writes a result; `gmap launch` prints it (`gmap: started <bead> (<harness>)` on success) and removes both files. A paste then runs in the sidebar's refresh loop, and its warnings go to the sidebar status line.
+- If the sidebar does not claim the request within `[sidebar] reconcile_seconds` (default 5), `gmap launch` removes it and routes once more: it launches detached when the sidebar has quit, and otherwise fails with `sidebar did not take the request; nothing launched`. A sidebar that quits after claiming a request without writing its result ends the launch with `sidebar quit before reporting; check: gmap status <bead>` (exit 1).
+- A malformed request is removed, reported on the sidebar status line and never executed. A result whose `gmap launch` is gone is removed after one `reconcile_seconds` interval.
+
+### tmux double-click
+
+Add this binding to `~/.tmux.conf` and reload it with `tmux source-file ~/.tmux.conf`:
+
+~~~tmux
+bind -n DoubleClick1Pane if -F '#{&&:#{m:*gmap://start/*,#{mouse_line}},#{!:#{mouse_any_flag}}}' { run-shell -b 'tmux display-message "$(gmap launch #{q:mouse_line} 2>&1 | tail -n 1)"' } { select-pane -t = ; if -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' { send -M } { copy-mode -H ; send -X select-word ; run -d0.3 ; send -X copy-pipe-and-cancel } }
+~~~
+
+A double-click on a pane line that contains `gmap://start/` runs `gmap launch` on the whole line (`#{mouse_line}`) in the background and shows its last output line, the result or the failure, as a tmux message. A pane whose program has turned on mouse reporting (`mouse_any_flag`) gets its clicks as before. Any other double-click runs the second block: what the double-click did before. Shown is tmux's default `DoubleClick1Pane` binding (tmux 3.8); print yours with `tmux list-keys -T root DoubleClick1Pane` and use its command there if it differs. The binding is the same on macOS and Linux. `run-shell` uses the tmux server's environment, so `gmap` must be on the PATH the tmux server started with.
+
+tmux keeps one `DoubleClick1Pane` binding per key table, and a later `bind` replaces an earlier one. To keep an existing binding for another scheme, nest it: the existing binding's whole `if -F ... { ... } { ... }` command becomes the gmap binding's second block. For an existing `bind -n DoubleClick1Pane if -F '#{m:*other://*,#{mouse_line}}' { run-shell -b 'other-handler #{q:mouse_line}' } { <default> }`:
+
+~~~tmux
+bind -n DoubleClick1Pane if -F '#{&&:#{m:*gmap://start/*,#{mouse_line}},#{!:#{mouse_any_flag}}}' { run-shell -b 'tmux display-message "$(gmap launch #{q:mouse_line} 2>&1 | tail -n 1)"' } { if -F '#{m:*other://*,#{mouse_line}}' { run-shell -b 'other-handler #{q:mouse_line}' } { select-pane -t = ; if -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' { send -M } { copy-mode -H ; send -X select-word ; run -d0.3 ; send -X copy-pipe-and-cancel } } }
+~~~
+
+### URL handlers
+
+A URL handler runs `gmap launch` with the URL when you click a `gmap://` link outside tmux, for example in a browser or a rendered note. From the repository checkout, in a shell where `gmap`, `bd`, `tmux` and the harnesses are on PATH, run the installer for your platform.
+
+macOS:
+
+~~~bash
+contrib/url-handler/install-macos.sh
+~~~
+
+It builds `~/Applications/GmapLaunch.app` with `osacompile`: an AppleScript app whose `on open location` handler runs `gmap launch` with the quoted URL and shows the result line, or the failure, as a notification. Its `Info.plist` claims the `gmap` scheme (`CFBundleURLSchemes`) and sets `LSUIElement`, so it shows no Dock icon, and `lsregister -f` registers it with LaunchServices.
+
+Linux:
+
+~~~bash
+contrib/url-handler/install-linux.sh
+~~~
+
+It writes the desktop entry `$XDG_DATA_HOME/applications/gmap-launch.desktop` (`XDG_DATA_HOME` defaults to `~/.local/share`) with `MimeType=x-scheme-handler/gmap;` and `Exec=<wrapper> <gmap path> launch %u`. The wrapper, `$XDG_DATA_HOME/gmap/gmap-url-handler`, runs that command, shows its output with `notify-send` when `notify-send` is on PATH, and exits with its status. `xdg-mime default gmap-launch.desktop x-scheme-handler/gmap` makes the entry the `gmap` handler, and `update-desktop-database` refreshes the entry cache when it is installed. Because the paths go into `Exec` unquoted, the installer refuses a gmap or data path holding anything but letters, digits and `/._+-`.
+
+Both handlers:
+
+- run the gmap the installer found on PATH, with the installer's PATH; rerun the installer after moving gmap, `bd`, `tmux` or a harness. Rerunning replaces the earlier app or entry;
+- show the result when `gmap launch` exits: for a detached `"paste"` launch, after the paste or `[warmup] paste_wait`;
+- take overrides from the environment: `GMAP_HANDLER_DIR` (the macOS app's directory, default `~/Applications`), `XDG_DATA_HOME` (Linux) and `GMAP_HANDLER_NO_REGISTER=1` (write the files without registering them).
+
+To remove the macOS handler, run `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u ~/Applications/GmapLaunch.app` and delete the app. To remove the Linux handler, delete the desktop entry and the wrapper, then the `x-scheme-handler/gmap` line in `~/.config/mimeapps.list`.
 
 ## Activity hooks
 

@@ -211,7 +211,7 @@ class PickerWarmup(Fixture):
             [
                 "--model",
                 "opus",
-                "New gmap session for new-2 — status: open, assignee: diego.\n"
+                "New gmap session for new-2 — status: open, assignee: .\n"
                 "Brief idea\n"
                 "Labels: project:a, gmap:show, gmap:session\n"
                 "\n"
