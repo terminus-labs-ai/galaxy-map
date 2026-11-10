@@ -41,12 +41,12 @@ class Creation(Fixture):
         record, = self.created()
         self.assertEqual(record["title"], "quick café")
         self.assertEqual(record["issue_type"], "task")
-        self.assertEqual(record["assignee"], "diego")
+        self.assertNotIn("assignee", record)
         self.assertEqual(record["status"], "open")
         self.assertEqual(record["labels"], ["project:a", "gmap:show", "gmap:session"])
         self.assertEqual(self.writes(), [["--sandbox", "--db", str(self.root / ".beads"),
                                          "--json", "create", "quick café", "-t", "task",
-                                         "-l", "project:a,gmap:show,gmap:session", "-a", "diego"]])
+                                         "-l", "project:a,gmap:show,gmap:session"]])
         self.assertEqual(self.bar.selected()["record"]["id"], record["id"])
         self.assertIn(record["id"], [r["id"] for r in tracker.selected(self.root)])
         session = sessions.inspect(self.root, record["id"])

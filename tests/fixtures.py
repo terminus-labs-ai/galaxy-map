@@ -109,12 +109,11 @@ elif "show" in sys.argv: print(json.dumps([w for w in data["wisps"] if w["id"] =
 elif "create" in sys.argv:
     title = sys.argv[sys.argv.index("create") + 1]
     labels = sys.argv[sys.argv.index("-l") + 1].split(",")
-    assignee = sys.argv[sys.argv.index("-a") + 1]
     kind = sys.argv[sys.argv.index("-t") + 1]
     n = 1
     while any(r["id"] == f"new-{n}" for r in data["records"]): n += 1
-    record = dict(id=f"new-{n}", title=title, status="open", labels=labels,
-                  assignee=assignee, issue_type=kind)
+    record = dict(id=f"new-{n}", title=title, status="open", labels=labels, issue_type=kind)
+    if "-a" in sys.argv: record["assignee"] = sys.argv[sys.argv.index("-a") + 1]
     data["records"].append(record)
     (root / "data.json").write_text(json.dumps(data))
     print(json.dumps([record] if data.get("create_list") else record))

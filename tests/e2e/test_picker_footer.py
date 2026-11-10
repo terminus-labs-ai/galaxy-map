@@ -140,7 +140,7 @@ for line in sys.stdin:
         self.until(lambda: len(self.durable()["records"]) == 1, "created record durable")
         record = self.durable()["records"]
         self.assertEqual(len(record), 1)
-        self.assertEqual(record[0], dict(id="new-1", title=name, status="open", assignee="diego",
+        self.assertEqual(record[0], dict(id="new-1", title=name, status="open",
                                        issue_type="task", labels=["project:a", "gmap:show", "gmap:session"]))
         self.assertFalse((self.root / "native.jsonl").exists())
 
@@ -162,7 +162,7 @@ for line in sys.stdin:
         writes = [call for call in self.calls() if "--readonly" not in call]
         self.assertEqual(writes, [["--sandbox", "--db", str(self.root / ".beads"), "--json",
                                    "create", name, "-t", "task", "-l",
-                                   "project:a,gmap:show,gmap:session", "-a", "diego"]])
+                                   "project:a,gmap:show,gmap:session"]])
         self.assertTrue(all(call[call.index("--db") + 1] == str(self.root / ".beads")
                             for call in self.calls()))
         os.write(fd, b"q")

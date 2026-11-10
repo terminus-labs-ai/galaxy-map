@@ -7,8 +7,9 @@ and the native harness are substituted.  The `bd` substitute is rooted (it
 answers only --sandbox calls on <root>/.beads), logs every call's start and end
 with its pid, and applies `update <id> --add-label gmap:show` or `create` after
 sleeping while <root>/slow_write holds a number of seconds; while
-<root>/fail_write exists the write fails with "picker write denied".  The
-native `claude` substitute logs its argv, cwd and start time.  A write is
+<root>/fail_write exists the write fails with "picker write denied"; while
+<root>/slow_context holds a number of seconds the context read sleeps that
+long.  The native `claude` (and, where a test adds it, `codex`) substitute logs its argv, cwd and start time.  A write is
 provably in flight while it has a start record and no end record.
 
 Proves (spec Increment 1, background work): B6 (choosing a harness for an
@@ -83,6 +84,8 @@ elif "--readonly" not in argv:
     print("substitute: unexpected write", file=sys.stderr)
     sys.exit(4)
 elif "context" in argv:
+    if (root / "slow_context").exists():
+        time.sleep(float((root / "slow_context").read_text()))
     print(json.dumps(dict(beads_dir=str(root / ".beads"), is_redirected=False)))
 elif "wisp" in argv:
     print(json.dumps(dict(wisps=[])))
@@ -311,7 +314,7 @@ class PickerWriteJourneys(Fixture):
 
     def create_argv(self, title):
         return ["--sandbox", "--db", str(self.root / ".beads"), "--json", "create", title,
-                "-t", "task", "-l", "project:a,gmap:show,gmap:session", "-a", "diego"]
+                "-t", "task", "-l", "project:a,gmap:show,gmap:session"]  # FR 34: unassigned.
 
     def test_j12_starting_row_launches_after_the_add_label_write_and_a_failed_write_launches_nothing(self):
         """J12: B6 and B6a."""
@@ -393,6 +396,45 @@ class PickerWriteJourneys(Fixture):
                          [self.create_argv("Fresh session"), self.create_argv("Doomed session")])
         self.assertEqual([r["id"] for r in json.loads((self.root / "data.json").read_text())["records"]],
                          ["work-c", "work-d", "new-1"])
+        os.write(self.fd, b"q")
+        self.assertEqual(self.until(self.exited, "installed gmap exits", timeout=WRITE), [0])
+
+    def test_j13_invalid_tracker_config_fails_the_create_before_any_write(self):
+        """J13: B7 failure path for FR 35 (T3-r6): an invalid [tracker] assignee
+        removes the starting row, launches nothing, shows the error in red and
+        logs no create write."""
+        config = Path(self.temp.name) / "config"
+        (config / "gmap").mkdir(parents=True)
+        path = config / "gmap" / "config.toml"
+        path.write_text("[harness.claude]\n[harness.codex]\n[harness.spectre]\n"
+                        "[tracker]\nassignee = 3\n")
+        os.environ["XDG_CONFIG_HOME"] = self.env["XDG_CONFIG_HOME"] = str(config)
+        sessions.tmux("set-environment", "-g", "XDG_CONFIG_HOME", str(config))  # The sidebar's env.
+        self.executable("codex", NATIVE % str(self.root / "native.jsonl"))
+        self.ready()
+        title = "Misconfigured session"
+        os.write(self.fd, b"n")
+        self.until(lambda: self.has("New: topic", "a/"), "topic step")
+        os.write(self.fd, b"\r")
+        self.until(lambda: self.has("New: record", "work-c Hidden idea"), "record step loaded")
+        os.write(self.fd, b"+" + title.encode())
+        self.until(lambda: self.has("Title: " + title), "title typed")
+        # The create's verify read sleeps, so x lands while the create is pending.
+        (self.root / "slow_context").write_text(str(WRITE))
+        os.write(self.fd, b"\r")
+        self.until(lambda: self.has("New: harness", title), "harness step", timeout=WRITE)
+        os.write(self.fd, b"x")
+        self.until(lambda: self.showing(title, STARTING), f"{title} starting row", timeout=WRITE)
+        error = "tracker config: invalid assignee in"
+        self.until(lambda: self.showing(error, absent=(title,)), "the starting row is removed",
+                   timeout=WRITE + 3)
+        self.assertIn(error + " " + str(path)[:20], self.screen())
+        self.assertTrue(red(self.screen(escapes=True), error), "the config error is not red")
+        time.sleep(1)
+        self.assertEqual(self.natives(), [], "a failed create launched a session")
+        self.assertEqual(self.writes(), [], "a create write ran despite the invalid config")
+        self.assertEqual([r["id"] for r in json.loads((self.root / "data.json").read_text())["records"]],
+                         ["work-c", "work-d"])
         os.write(self.fd, b"q")
         self.assertEqual(self.until(self.exited, "installed gmap exits", timeout=WRITE), [0])
 

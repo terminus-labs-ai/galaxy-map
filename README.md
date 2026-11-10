@@ -205,7 +205,7 @@ and prints the record's list line.
 
 In the record list, press + to enter a title. All printable characters, including
 q, are title text. Backspace edits it; Enter creates
-a durable task assigned to diego with the topic label, gmap:show and gmap:session,
+a durable task (assigned per [tracker] assignee, unassigned by default) with the topic label, gmap:show and gmap:session,
 then offers the harness keys. Esc or an empty title returns without creating.
 The harness keys show at once while the create runs in the background; a
 harness chosen then shows a starting row that launches with the created ID once
@@ -236,6 +236,19 @@ leaves work sessions running. Extra frontend windows and their processes stay
 intact. Reopening reuses a healthy sidebar, or creates a fresh sidebar window
 when the old sidebar is gone or dead, without replacing surviving windows.
 Multiple living sidebar windows or unverifiable state prevent recovery.
+
+### Tracker: `[tracker]`
+
+A record created from the picker (`+`) is assigned per `[tracker] assignee` in `~/.config/gmap/config.toml` (or `$XDG_CONFIG_HOME/gmap/config.toml`):
+
+~~~toml
+[tracker]
+assignee = "diego"
+~~~
+
+- Unassigned is the default: with no config file, no `[tracker]` table or no `assignee` key, the create passes no `-a` and the record has no assignee.
+- The value is passed to `bd create -a` unchanged, and the file is read fresh at each create, so an edit applies to the next create without restarting the sidebar.
+- An invalid config fails the create before any tracker write, through the usual create-failure path (the starting row is removed, nothing launches, the error shows in red): `tracker config: cannot parse <path>` for a file that is not valid TOML, and `tracker config: invalid assignee in <path>` when `tracker` is not a table or `assignee` is not a string, is empty or is whitespace only.
 
 ## Harness configuration
 
