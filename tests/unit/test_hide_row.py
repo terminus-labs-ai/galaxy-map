@@ -137,7 +137,7 @@ root = pathlib.Path.cwd()''')
     def test_tracker_hide_strips_overrides_and_returns_only_label_changed_record(self):
         before = self.stored()[0]
         self.reset_log()
-        with patch.dict(os.environ, {"BD_DB": "/wrong", "BEADS_DIR": "/wrong",
+        with patch.dict(os.environ, {"BD_DB": "/wrong", "BEADS_DB": "/wrong",
                                      "BD_READONLY": "1"}):
             result = tracker.hide(self.root, "work-a")
         self.assert_hide_write()

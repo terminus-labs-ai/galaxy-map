@@ -3,6 +3,8 @@
 Selected live Beads work and persistent native Claude Code, Codex or Spectre terminals.
 Run on the tracker host from a root containing a real .beads directory.
 
+Like bd, gmap uses `BEADS_DIR` as the Beads client directory when it is set and non-empty, and the root's own `.beads` otherwise. It must be a real directory, not a symlink. gmap passes it to bd as `--db` and verifies bd reports it as the effective directory; no other `BEADS_*` or `BD_*` variable reaches bd. `BEADS_DIR` applies to every root, as it does for bd.
+
 ## Setup
 
 Requires Python 3.12+, Beads, tmux and the installed native harnesses on PATH.
