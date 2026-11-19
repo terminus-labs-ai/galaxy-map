@@ -16,10 +16,18 @@ _lock = threading.Lock()
 _stopped = False
 
 
+def beads_dir(root):
+    """The bd client directory for root: BEADS_DIR when set and non-empty, as
+    for bd itself (dec-815), otherwise the root's own .beads."""
+    override = os.environ.get("BEADS_DIR")
+    return Path(override).absolute() if override else Path(root).resolve() / ".beads"
+
+
 def invoke(root, *args, readonly=True):
-    """Run bd against the verified direct root, stripping tracker overrides."""
+    """Run bd against the selected client directory with every BEADS_*/BD_*
+    override stripped, so --db is the only database bd sees."""
     root = Path(root).resolve()
-    database = root / ".beads"
+    database = beads_dir(root)
     if database.is_symlink() or not database.is_dir():
         raise ValueError(f"tracker: requires a direct real directory: {database}")
     env = {k: v for k, v in os.environ.items()
@@ -87,7 +95,7 @@ def stopped_reads():
 def verify(root):
     root = Path(root).resolve()
     context = invoke(root, "context")
-    if (not isinstance(context, dict) or context.get("beads_dir") != str(root / ".beads")
+    if (not isinstance(context, dict) or context.get("beads_dir") != str(beads_dir(root))
             or context.get("is_redirected") is not False):
         raise ValueError("tracker: effective database is not the direct root tracker")
 

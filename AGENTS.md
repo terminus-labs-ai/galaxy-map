@@ -17,7 +17,8 @@ Do not treat zero discovered tests as a passing feature validation layer.
 ## Mandates
 
 - Native tmux terminals provide interaction and persistence; no terminal emulator.
-- Beads reads are explicitly rooted with no ancestor/global fallback. gmap's only
+- Beads reads are explicitly rooted with no ancestor/global fallback: the
+  database is BEADS_DIR when set, as for bd, else <root>/.beads. gmap's only
   tracker writes are adding gmap:show, removing gmap:show when hiding a row,
   and creating session records; never status,
   assignee, closure or other labels.

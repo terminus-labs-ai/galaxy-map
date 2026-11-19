@@ -47,9 +47,10 @@ class Fixture(TestCase):
             # The runner's own tmux and scope/session markers must not leak
             # into pane environments: gmap sets them per launch, and the
             # darwin launch test asserts their absence (a suite run from
-            # inside a gmap scope inherits SR2_SCOPE_UNIT otherwise).
+            # inside a gmap scope inherits SR2_SCOPE_UNIT otherwise). The
+            # caller's BEADS_DIR would redirect every fixture tracker call.
             if (key == "TMUX" or key.startswith("TMUX_")
-                    or key in ("SR2_SCOPE_UNIT", "GMAP_SESSION")):
+                    or key in ("SR2_SCOPE_UNIT", "GMAP_SESSION", "BEADS_DIR")):
                 self.env.pop(key)
         self.old_env = dict(os.environ)
         os.environ.clear()
