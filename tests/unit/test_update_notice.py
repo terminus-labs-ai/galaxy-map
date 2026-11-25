@@ -226,6 +226,20 @@ class UpdateNotice(Fixture):
         thread = getattr(bar, "_origin_thread", None)
         return thread is None or not thread.is_alive()
 
+    def reconcile_tick(self, bar, now):
+        """Script entries that fire one reconcile tick — the installed
+        check — and wait until it really ran: the deadline field moves."""
+        due = bar._reconcile
+        return (self.step(lambda: now.advance(bar.reconcile_seconds + 1)),
+                self.until(lambda: bar._reconcile != due))
+
+    def silent(self, bar, frames):
+        """The checks never write a status: no action key followed the
+        check (quit is not one — it never resets message), so a written
+        status survives in bar.message and on the status line frame[-3]."""
+        self.assertEqual((bar.message, self.stderr), ("", ""))
+        self.assertEqual({frame[-3] for frame in frames}, {""})
+
     # AC1: the installed check ----------------------------------------------
     def test_ac1_r1_a_different_installed_env_shows_the_hint(self):
         env_b = self.make_env("env-b", {"url": "file:///r/B.partial", "dir_info": {}})
@@ -281,13 +295,14 @@ class UpdateNotice(Fixture):
         env_a = self.make_env("env-a", FILE_RECORD)
         now, bar = self.bar({"prefix": self.prefix(env_a), "record": FILE_RECORD})
         os.environ["PATH"] = str(env_a / "bin") + ":" + self.env["PATH"]
+        frames = []
         with self.patched_clock(now):
-            for keys in (("a", "q"), ("z", "q"), ("z", "q")):
-                now.advance(bar.reconcile_seconds + 1)
-                frames = self.press(bar, *keys)
+            for keys in (("a",), (), ()):
+                frames += self.press(bar, *keys,
+                                     *self.reconcile_tick(bar, now), "q")
                 self.assertEqual(self.title(frames[-1]), TODAYS)
         self.assertFalse(bar.update_installed)
-        self.assertEqual((bar.message, self.stderr), ("", ""))
+        self.silent(bar, frames)
 
     def test_ac2_r6_an_editable_run_never_checks(self):
         env_b = self.make_env("env-b", {"url": "file:///r/B.partial", "dir_info": {}})
@@ -296,11 +311,10 @@ class UpdateNotice(Fixture):
                                         "dir_info": {"editable": True}}})
         os.environ["PATH"] = str(env_b / "bin") + ":" + self.env["PATH"]
         with self.patched_clock(now), patch("gmap.update.installed") as installed:
-            now.advance(bar.reconcile_seconds + 1)
-            frames = self.press(bar, "a", "q")
+            frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
         installed.assert_not_called()
         self.assertEqual(self.title(frames[-1]), TODAYS)
-        self.assertEqual((bar.message, self.stderr), ("", ""))
+        self.silent(bar, frames)
 
     def test_ac2_r7_a_missing_running_record_never_checks(self):
         env_b = self.make_env("env-b", {"url": "file:///r/B.partial", "dir_info": {}})
@@ -308,11 +322,10 @@ class UpdateNotice(Fixture):
                              "record": None})
         os.environ["PATH"] = str(env_b / "bin") + ":" + self.env["PATH"]
         with self.patched_clock(now), patch("gmap.update.installed") as installed:
-            now.advance(bar.reconcile_seconds + 1)
-            frames = self.press(bar, "a", "q")
+            frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
         installed.assert_not_called()
         self.assertEqual(self.title(frames[-1]), TODAYS)
-        self.assertEqual((bar.message, self.stderr), ("", ""))
+        self.silent(bar, frames)
 
     def test_ac2_r8_no_gmap_on_path_shows_nothing(self):
         empty = Path(self.temp.name) / "empty"
@@ -321,11 +334,10 @@ class UpdateNotice(Fixture):
         now, bar = self.bar({"prefix": str(Path(self.temp.name) / "env-a"),
                              "record": FILE_RECORD})
         with self.patched_clock(now):
-            now.advance(bar.reconcile_seconds + 1)
-            frames = self.press(bar, "a", "q")
+            frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
         self.assertIsNone(update.installed())  # The fixture really has no gmap.
         self.assertEqual(self.title(frames[-1]), TODAYS)
-        self.assertEqual((bar.message, self.stderr), ("", ""))
+        self.silent(bar, frames)
 
     def test_ac2_r9_an_unreadable_installed_record_shows_nothing(self):
         env_b = self.make_env("env-b", "{not json")
@@ -333,11 +345,10 @@ class UpdateNotice(Fixture):
                              "record": FILE_RECORD})
         os.environ["PATH"] = str(env_b / "bin") + ":" + self.env["PATH"]
         with self.patched_clock(now):
-            now.advance(bar.reconcile_seconds + 1)
-            frames = self.press(bar, "a", "q")
+            frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
         self.assertFalse(bar.update_installed)
         self.assertEqual(self.title(frames[-1]), TODAYS)
-        self.assertEqual((bar.message, self.stderr), ("", ""))
+        self.silent(bar, frames)
 
     # AC3: the origin check --------------------------------------------------
     def git_start(self, record=None):
@@ -365,15 +376,16 @@ class UpdateNotice(Fixture):
         os.environ["GMAP_GIT_HEAD"] = "X"
         now, bar = self.bar(self.git_start())
         with self.patched_clock(now):
-            now.advance(901)
             frames = self.press(
                 bar,
+                "a",
+                self.step(lambda: now.advance(901)),
                 self.until(lambda: len(self.git_calls()) == 1),
                 self.until(lambda: self.done(bar)),
-                "a", "q")
+                "q")
         self.assertFalse(bar.update_origin)
         self.assertEqual(self.title(frames[-1]), TODAYS)
-        self.assertEqual((bar.message, self.stderr), ("", ""))
+        self.silent(bar, frames)
 
     def test_ac3_r12_failed_checks_show_nothing_and_keep_the_result(self):
         self.origin_path(self.fake_git_dir())
@@ -381,14 +393,15 @@ class UpdateNotice(Fixture):
             self.git_mode.write_text("exit 128")
             now, bar = self.bar(self.git_start())
             with self.patched_clock(now):
-                now.advance(901)
                 frames = self.press(
                     bar,
+                    "a",
+                    self.step(lambda: now.advance(901)),
                     self.until(lambda: len(self.git_calls()) == 1),
                     self.until(lambda: self.done(bar)),
-                    "a", "q")
+                    "q")
             self.assertEqual(self.title(frames[-1]), TODAYS)
-            self.assertEqual((bar.message, self.stderr), ("", ""))
+            self.silent(bar, frames)
         with self.subTest(part="b: the check times out"):
             # Chosen approach: a subprocess.run spy asserts the exact kwargs
             # and raises TimeoutExpired — no real 10 s wait (r12b allowance).
@@ -403,14 +416,15 @@ class UpdateNotice(Fixture):
 
             now, bar = self.bar(self.git_start())
             with self.patched_clock(now), patch("subprocess.run", side_effect=spy):
-                now.advance(901)
                 frames = self.press(
                     bar,
+                    "a",
+                    self.step(lambda: now.advance(901)),
                     self.until(lambda: calls),
                     self.until(lambda: self.done(bar)),
-                    "a", "q")
+                    "q")
             self.assertEqual(self.title(frames[-1]), TODAYS)
-            self.assertEqual((bar.message, self.stderr), ("", ""))
+            self.silent(bar, frames)
             self.assertEqual(calls[0][0], ["git", "ls-remote", GIT_URL, "main"])
             self.assertEqual(calls[0][1]["timeout"], 10)
             self.assertEqual(calls[0][1]["env"]["GIT_TERMINAL_PROMPT"], "0")
