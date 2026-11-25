@@ -446,6 +446,7 @@ class UpdateNotice(Fixture):
                 with self.patched_clock(now):
                     now.advance(1801)
                     self.press(bar, "z", "q")
+                self.assertIsNone(bar._origin_thread)  # No check ever started.
                 self.assertEqual(self.git_calls(), [])
 
     def test_ac3_r14_the_check_waits_900s_and_never_overlaps(self):
@@ -456,13 +457,25 @@ class UpdateNotice(Fixture):
         with self.patched_clock(now):
             now.advance(899)
             self.press(bar, "z", "q")
+            self.assertIsNone(bar._origin_thread)  # No check before 900 s.
             self.assertEqual(self.git_calls(), [])
             now.advance(1)
             self.press(
-                bar, self.until(lambda: len(self.git_calls()) == 1), "z", "q")
+                bar,
+                self.until(lambda: bar._origin_thread is not None),
+                self.until(lambda: len(self.git_calls()) == 1),
+                "z", "q")
+            first = bar._origin_thread
             now.advance(900)
             self.press(bar, "z", "q")
-            self.assertEqual(len(self.git_calls()), 1)
+            # Still the same thread: a second call would have replaced it.
+            self.assertIs(bar._origin_thread, first)
+            self.assertTrue(first.is_alive())
+        # A wait bounded by the real clock, then the log still shows one call.
+        deadline = REAL_MONOTONIC() + 0.5
+        while REAL_MONOTONIC() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(len(self.git_calls()), 1)
         release.write_text("go")
         bar._origin_thread.join(10)
 

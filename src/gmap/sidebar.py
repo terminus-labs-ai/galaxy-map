@@ -1256,8 +1256,9 @@ class Sidebar:
     compares the PATH gmap's build with the recorded running one, and every
     ORIGIN_CHECK_SECONDS a git install's remote answers ls-remote on its own
     daemon thread — never the tracker runner, at most one at a time.  Both
-    are silent: neither ever writes a status message, and a missing or
-    failed read only leaves the flag it owns unchanged."""
+    are silent: neither ever writes a status message.  A missing gmap or an
+    unreadable installed record clears the installed flag; a failed origin
+    check leaves the previous origin result unchanged."""
     start = getattr(self, "update_start", None)
     if not update.tracking(start):
       return
