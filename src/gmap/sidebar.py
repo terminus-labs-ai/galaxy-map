@@ -395,8 +395,13 @@ def work_key(row):
     timestamp = instant.timestamp()
   except (TypeError, ValueError):
     timestamp = None
+  position = tier(row)
+  pinned = "gmap:pinned" in record.get("labels", [])
+  if pinned and position in (5, 6):
+    position = 5
   return (
-    tier(row),
+    position,
+    not pinned,
     timestamp is None,
     -timestamp if timestamp is not None else 0,
     record["id"],

@@ -148,13 +148,13 @@ class WorkList(TestCase):
         (self.root / folder).mkdir(exist_ok=True)
         (self.root / folder / ".gmap.yaml").write_text(text)
 
-    def record(self, work_id, title, status="open", label=None, updated=None, state=sessions.NOT_STARTED, reason=""):
+    def record(self, work_id, title, status="open", label=None, updated=None, state=sessions.NOT_STARTED, reason="", labels=()):
         session = None if state == sessions.NOT_STARTED else dict(
             name="$" + work_id, pane="%" + work_id, state=state, pid="1",
             workspace=str(self.root), harness="claude")
         self.states[work_id] = (session, state, reason)
         record = dict(id=work_id, title=title, status=status,
-                      labels=["gmap:show"] + ([label] if label else []))
+                      labels=["gmap:show"] + ([label] if label else []) + list(labels))
         if updated:
             record["updated_at"] = updated
         return record
@@ -511,6 +511,105 @@ class WorkList(TestCase):
         frame = self.render(records, keys=("q",))[0]
         order = sorted((r["title"] for r in records), key=lambda title: find(frame, title))
         self.assertEqual(order, ["Fraction newer", "Whole second", "Missing timestamp"])
+
+    def sort_row(self, work_id, status, state, updated=None, activity=None, labels=()):
+        """row() with a caller-chosen record ID and extra labels, for ordering tests."""
+        record = self.record(work_id, "T", status, "project:galaxy-map", updated, state, labels=labels)
+        session, state, reason = self.states[work_id]
+        if activity:
+            session["activity"] = activity
+        return dict(record=record, folder=None, reason=reason, session=session, state=state)
+
+    def order(self, rows):
+        return [r["record"]["id"] for r in sorted(rows, key=sidebar.work_key)]
+
+    # K1-r1, K1-r2: a pinned row sorts above its live tier's unpinned rows.
+    def test_pinned_row_leads_each_live_tier(self):
+        rows = [self.sort_row("pin", "open", "Alive", "2026-10-01T00:00:00Z",
+                              activity="idle", labels=["gmap:pinned"]),
+                self.sort_row("new", "open", "Alive", "2026-10-09T00:00:00Z", activity="idle"),
+                self.sort_row("mid", "open", "Alive", "2026-10-08T00:00:00Z", activity="idle")]
+        self.assertEqual(self.order(rows), ["pin", "new", "mid"])
+        for state, activity in (("Alive", "question"), ("Exited", None),
+                                (sessions.UNKNOWN, None), ("Alive", "running")):
+            with self.subTest(state=state, activity=activity):
+                rows = [self.sort_row("pin", "open", state, "2026-10-01T00:00:00Z",
+                                      activity=activity, labels=["gmap:pinned"]),
+                        self.sort_row("new", "open", state, "2026-10-09T00:00:00Z",
+                                      activity=activity)]
+                self.assertEqual(self.order(rows), ["pin", "new"])
+
+    # K1-r3: no pinned row leaves its live tier.
+    def test_pinned_row_stays_inside_its_live_tier(self):
+        rows = [self.sort_row("pin-idle", "open", "Alive", "2026-10-09T00:00:00Z",
+                              activity="idle", labels=["gmap:pinned"]),
+                self.sort_row("question", "open", "Alive", "2026-10-01T00:00:00Z",
+                              activity="question")]
+        self.assertEqual(self.order(rows), ["question", "pin-idle"])
+        for state in ("Exited", sessions.UNKNOWN):
+            with self.subTest(state=state):
+                rows = [self.sort_row("pin-run", "open", "Alive", "2026-10-09T00:00:00Z",
+                                      activity="running", labels=["gmap:pinned"]),
+                        self.sort_row("unpinned", "open", state, "2026-10-01T00:00:00Z")]
+                self.assertEqual(self.order(rows), ["unpinned", "pin-run"])
+
+    # K2-r1: a pinned no-session row leads every unpinned no-session row.
+    def test_pinned_no_session_row_leads_unpinned_no_session_rows(self):
+        rows = [self.sort_row("pin", "open", sessions.NOT_STARTED, "2026-10-01T00:00:00Z",
+                              labels=["gmap:pinned"]),
+                self.sort_row("a-prog", "in_progress", sessions.NOT_STARTED, "2026-10-09T00:00:00Z"),
+                self.sort_row("b-hook", "hooked", sessions.NOT_STARTED, "2026-10-09T00:00:00Z"),
+                self.sort_row("c-open", "open", sessions.NOT_STARTED, "2026-10-09T00:00:00Z")]
+        self.assertEqual(self.order(rows), ["pin", "a-prog", "b-hook", "c-open"])
+
+    # K2-r2: a pinned no-session row sorts directly below every live row.
+    def test_pinned_no_session_row_sorts_below_every_live_row(self):
+        rows = [self.sort_row("pin", "open", sessions.NOT_STARTED, "2026-10-09T00:00:00Z",
+                              labels=["gmap:pinned"]),
+                self.sort_row("idle", "open", "Alive", "2026-01-01T00:00:00Z", activity="idle"),
+                self.sort_row("exited", "open", "Exited", "2026-01-01T00:00:00Z")]
+        self.assertEqual(self.order(rows), ["exited", "idle", "pin"])
+
+    # K2-r3: a pinned closed row keys below every non-closed row and leads the closed rows.
+    def test_pinned_closed_row_leads_unpinned_closed_rows(self):
+        rows = [self.sort_row("pin-closed", "closed", sessions.NOT_STARTED, "2026-10-09T00:00:00Z",
+                              labels=["gmap:pinned"]),
+                self.sort_row("closed", "closed", sessions.NOT_STARTED, "2026-10-10T00:00:00Z"),
+                self.sort_row("open", "open", sessions.NOT_STARTED, "2026-01-01T00:00:00Z")]
+        self.assertEqual(self.order(rows), ["open", "pin-closed", "closed"])
+
+    # K2-r4: the a view renders live rows, then pinned no-session rows, then the rest.
+    def test_pinned_row_renders_between_live_and_unpinned_no_session_rows(self):
+        records = [self.record("galaxy-map-30", "Live row", "open", "project:galaxy-map",
+                               "2026-01-01T00:00:00Z", state="Alive"),
+                   self.record("galaxy-map-31", "Pinned waiting", "open", "project:galaxy-map",
+                               "2026-10-01T00:00:00Z", labels=["gmap:pinned"]),
+                   self.record("galaxy-map-32", "Progress newer", "in_progress", "project:galaxy-map",
+                               "2026-10-09T00:00:00Z")]
+        frame = self.render(records, keys=("q",))[0]
+        self.assertLess(find(frame, "Live row"), find(frame, "Pinned waiting"))
+        self.assertLess(find(frame, "Pinned waiting"), find(frame, "Progress newer"))
+
+    # K3-r1: pinned rows in one position keep updated_at descending, then full ID, missing last.
+    def test_pinned_rows_keep_updated_then_id_order_within_a_position(self):
+        rows = [self.sort_row("run-old", "open", "Alive", "2026-10-01T00:00:00Z",
+                              activity="running", labels=["gmap:pinned"]),
+                self.sort_row("run-new", "open", "Alive", "2026-10-09T00:00:00Z",
+                              activity="running", labels=["gmap:pinned"]),
+                self.sort_row("x-b", "open", sessions.NOT_STARTED, "2026-10-09T00:00:00Z",
+                              labels=["gmap:pinned"]),
+                self.sort_row("x-a", "open", sessions.NOT_STARTED, "2026-10-09T00:00:00Z",
+                              labels=["gmap:pinned"]),
+                self.sort_row("x-c", "open", sessions.NOT_STARTED, labels=["gmap:pinned"])]
+        self.assertEqual(self.order(rows), ["run-new", "run-old", "x-a", "x-b", "x-c"])
+
+    # K3-r2: pinned no-session rows share one position whatever their status.
+    def test_pinned_no_session_rows_share_one_position_regardless_of_status(self):
+        rows = [self.sort_row("prog", "in_progress", sessions.NOT_STARTED, "2026-10-01T00:00:00Z",
+                              labels=["gmap:pinned"]),
+                self.sort_row("open", "open", sessions.NOT_STARTED, "2026-10-09T00:00:00Z",
+                              labels=["gmap:pinned"])]
+        self.assertEqual(self.order(rows), ["open", "prog"])
 
     def test_equivalent_timestamp_offsets_tie_break_by_full_id(self):
         for equivalent in ("2026-10-09T17:00:00+02:00", "2026-10-09T08:00:00-07:00"):

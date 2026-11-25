@@ -117,8 +117,11 @@ id_prefix is absent. Other IDs remain complete.
 
 Question sessions sort first, then Unknown and Exited, then Running, then Idle
 sessions, then in_progress or hooked work, then other work, then closed work. Each tier sorts by updated_at
-newest first (missing timestamps last), then full ID. Refresh keeps the selected
-record when it remains in the list.
+newest first (missing timestamps last), then full ID. Rows labelled gmap:pinned
+sort first within their tier, and pinned rows with no session sort directly
+below the live rows. gmap never writes the label: Diego sets it with `bd update
+<id> --add-label gmap:pinned`. Refresh keeps the selected record when it
+remains in the list.
 
 Session icons: ▶ Running (green), □ Idle (yellow), ! Question (red),
 ■ Exited (yellow),
