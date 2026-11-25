@@ -156,6 +156,14 @@ failed reconciliation keeps the previous rows and shows the error, as a failed
 Refresh does. While the topic picker, agent chooser, keys panel or close prompt
 is open, automatic results are held and applied when it closes.
 
+When a newer gmap is available, the main title ends with
+` · Update: <quit key>, gmap` after the warmup segment — quit the sidebar and
+run `gmap` to pick it up. The sidebar records its running build at startup,
+compares it each `reconcile_seconds` with the build the `gmap` on PATH runs,
+and for a git install asks the repository's origin every 15 minutes on a
+background thread. Development runs (an editable install, the test suite)
+never check, a failed check stays silent, and gmap never restarts itself.
+
 Press h to remove only gmap:show from a Not started, Exited or Unknown row.
 The row leaves the list at once and the write runs in the background; writes
 run one at a time in the order you made them, and the list refreshes after

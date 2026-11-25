@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 import tomllib
 import unicodedata
@@ -16,11 +17,12 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
-from gmap import harnesses, links, mapping, sessions, tracker
+from gmap import harnesses, links, mapping, sessions, tracker, update
 
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
 RECONCILE_SECONDS = 5  # FR 13 default; config [sidebar] reconcile_seconds.
+ORIGIN_CHECK_SECONDS = 900  # FR 4: a git install's ls-remote cadence.
 RECONCILE_TICK_MS = 1000  # Bounded key-read timeout so an idle loop still ticks.
 BUSY_TICK_MS = 100  # FR 23: key-read timeout while background work is pending.
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -104,6 +106,11 @@ def warmup_text(warmup):
 
 def warmup_suffix(keys, warmup):
   return f" · {keys['warmup']} {warmup_text(warmup)}"
+
+
+def update_suffix(keys):
+  """FR 5: the update hint names the action — quit, then run gmap."""
+  return f" · Update: {keys['quit']}, gmap"
 
 
 def help_line(keys, registry):
@@ -627,6 +634,13 @@ class Sidebar:
     self._held_rows = (
       None  # None = no held read; dict = held states; False = held read failed
     )
+    # Update notice (FR 1-8): the running build, read once; both result flags.
+    self.update_start = update.running()
+    self.update_installed = False
+    self.update_origin = False
+    self._origin_due = time.monotonic() + ORIGIN_CHECK_SECONDS
+    self._origin_thread = None  # At most one ls-remote in flight (FR 8).
+    self._quit = False  # A result landing after quit is discarded.
     self.refresh()
 
   def refresh(self):
@@ -1198,6 +1212,7 @@ class Sidebar:
     deadline = getattr(self, "_reconcile", None)
     if deadline is None:
       return
+    self.update_due()
     if getattr(self, "runner", None) is not None:
       # Background reads are held behind a modal by collect().
       if time.monotonic() >= deadline:
@@ -1235,6 +1250,36 @@ class Sidebar:
     elif time.monotonic() >= self._reconcile:
       self._reconcile = time.monotonic() + self.reconcile_seconds
       self.reconcile_sessions(self.selected())
+
+  def update_due(self):
+    """FR 3-8, NFR Cost/Timeout: on each reconcile tick the installed check
+    compares the PATH gmap's build with the recorded running one, and every
+    ORIGIN_CHECK_SECONDS a git install's remote answers ls-remote on its own
+    daemon thread — never the tracker runner, at most one at a time.  Both
+    are silent: neither ever writes a status message, and a missing or
+    failed read only leaves the flag it owns unchanged."""
+    start = getattr(self, "update_start", None)
+    if not update.tracking(start):
+      return
+    now = time.monotonic()
+    if now >= getattr(self, "_reconcile", float("inf")):
+      self.update_installed = update.installed_update(start, update.installed())
+    target = update.origin(start)
+    thread = getattr(self, "_origin_thread", None)
+    if (target is None or now < getattr(self, "_origin_due", float("inf"))
+        or (thread is not None and thread.is_alive())):
+      return
+    self._origin_due = now + ORIGIN_CHECK_SECONDS
+    url, revision, commit = target
+    self._origin_thread = threading.Thread(
+      target=self._origin_check, args=(url, revision, commit), daemon=True)
+    self._origin_thread.start()
+
+  def _origin_check(self, url, revision, commit):
+    head = update.origin_head(url, revision)
+    # FR 7-8: a failed check keeps the previous result; a late one is dropped.
+    if head is not None and not getattr(self, "_quit", False):
+      self.update_origin = head != commit
 
   def filter_rows(self, selected):
     self.all_rows.sort(key=work_key)
@@ -1714,11 +1759,13 @@ class Sidebar:
 
     if not (self.agent_choice or self.picker):
       # FR 31: the title ends with the warmup toggle's effective key and state.
-      put(0, "Galaxy Map: " + ("active" if self.active else "all")
-          + warmup_suffix(
-            getattr(self, "key_map", harnesses.ACTIONS),
-            getattr(self, "warmup", True),
-          ), curses.A_BOLD)
+      keys = getattr(self, "key_map", harnesses.ACTIONS)
+      title = ("Galaxy Map: " + ("active" if self.active else "all")
+               + warmup_suffix(keys, getattr(self, "warmup", True)))
+      # FR 5: the update hint follows the warmup segment on the main title.
+      if getattr(self, "update_installed", False) or getattr(self, "update_origin", False):
+        title += update_suffix(keys)
+      put(0, title, curses.A_BOLD)
     if self.agent_choice:
       choice = self.agent_choice
       put(0, f"{choice['harness']['label']}: Choose agent"
@@ -1830,6 +1877,7 @@ class Sidebar:
     for job in (getattr(self, "_read", None), getattr(self, "_tmux", None)):
       if job is not None:
         job.cancel()  # Quit never waits on a read (FR 24).
+    self._quit = True  # FR 8: a pending origin check's result is discarded.
     return True
 
   def close_prompt(self, width):
