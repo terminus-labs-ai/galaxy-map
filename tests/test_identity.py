@@ -6,7 +6,7 @@ from gmap import sessions
 
 class Identity(unittest.TestCase):
     def test_work_name_is_readable_and_workspace_scoped(self):
-        root = Path("/data/obsidian")
+        root = Path("/srv/vault")
         expected = hashlib.sha256(str(root).encode()).hexdigest()[:12]
         self.assertEqual(sessions.identity(root, "nsr2-57"), f"gmap-nsr2-57-{expected}")
         self.assertNotEqual(sessions.identity(root, "nsr2-57"),
