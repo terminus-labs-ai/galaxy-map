@@ -144,9 +144,13 @@ else:
         records = sorted(records, key=lambda r: r.get("updated_at", ""), reverse=True)
     print(json.dumps(records))
 ''')
+        # The short marker comes last: a work window created at the default
+        # size and then resized to a narrower viewer reflows the long line,
+        # pushing its top rows into history, but the bottom row stays visible.
         for harness in ("claude", "codex", "sr2-spectre"):
             self.executable(harness, '''import os, sys
 print("NATIVE", os.getcwd(), repr(sys.argv[1:]), flush=True)
+print("NATIVE READY", flush=True)
 for line in sys.stdin:
     print("USER:" + line.strip(), flush=True)
     if line.strip() == "quit": break
