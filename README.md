@@ -232,6 +232,8 @@ keeps the same bead ID distinct across vault roots; tmux-unsafe ID characters
 are percent-encoded. Existing owned sessions remain discoverable through their
 pane ownership labels. Internal frontend and lock identities retain their names.
 
+The right pane shows the selected work's session when it has one. When it has none (or its session state is Unknown), the pane shows that bead's details instead: ID, title, status, assignee and a notes summary (the latest notes paragraph, cut to 300 characters), followed by the start hint. The details come from the records the sidebar already holds, so selecting work reads nothing extra from the tracker; they follow the selection, not the mouse pointer.
+
 From the native terminal, return to the sidebar with the native tmux keys
 Ctrl-b then ; (last pane), Ctrl-b then an arrow key, or a mouse click on the
 sidebar. Inside the right pane, Ctrl-b Ctrl-b sends the prefix to the nested
