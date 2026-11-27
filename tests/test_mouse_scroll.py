@@ -82,11 +82,24 @@ class MouseScroll(Fixture):
             return child and [os.waitstatus_to_exitcode(status)]
         return self.until(reaped, "frontend exit")[0]
 
-    def send_wheel(self, pane_id, button, x=10, y=10):
-        """Send an SGR mouse wheel event to a pane via tmux send-keys -l."""
-        data = f"\x1b[<{button};{x};{y}M\x1b[<{button};{x};{y}m"
-        subprocess.run(sessions.command("send-keys", "-t", pane_id, "-l", data),
-                       capture_output=True, timeout=5)
+    def geometry(self, pane_id):
+        """(left, top, width, height) of a frontend pane in client cells."""
+        return tuple(int(v) for v in sessions.tmux(
+            "display-message", "-p", "-t", pane_id,
+            "#{pane_left} #{pane_top} #{pane_width} #{pane_height}").split())
+
+    def client_wheel(self, fd, pane_id, button):
+        """Write an SGR wheel event to the attached client terminal (the PTY
+        master) at cells inside pane_id, so the outer tmux server parses it as
+        a mouse event and applies its own root wheel binding."""
+        left, top, width, height = self.geometry(pane_id)
+        x, y = left + width // 2 + 1, top + height // 2 + 1  # SGR cells are 1-based.
+        os.write(fd, b"\x1b[<%d;%d;%dM" % (button, x, y))
+
+    def displayed(self):
+        clients = sessions.tmux("list-clients", "-F", "#{session_name}\t#{session_id}")
+        return [row.split("\t")[1] for row in clients.splitlines()
+                if row.split("\t")[0] != self.frontend]
 
     def test_viewer_mouse_option_and_wheel_scroll(self):
         pid, fd, _ = self.frontend_pty()
@@ -107,9 +120,12 @@ class MouseScroll(Fixture):
         self.assertEqual(sessions.tmux("display-message", "-p", "-t", viewer,
                                        "#{mouse_any_flag}").strip(), "1")
 
-        # M5.2: an SGR wheel-up over the viewer pane puts the agent pane in copy mode.
+        # M5.2: an SGR wheel-up written to the client terminal over the viewer
+        # pane puts the agent pane in copy mode.
         agent_pane = first["pane"]
-        self.send_wheel(viewer, 64)
+        self.assertEqual(sessions.tmux("display-message", "-p", "-t", agent_pane,
+                                       "#{pane_in_mode}").strip(), "0")
+        self.client_wheel(fd, viewer, 64)
         self.until(lambda: sessions.tmux("display-message", "-p", "-t", agent_pane,
                                          "#{pane_in_mode}").strip() == "1",
                    "agent pane in copy mode")
@@ -122,11 +138,40 @@ class MouseScroll(Fixture):
         self.until(lambda: self.panes()[0][1] == "1", "sidebar focus")
 
         # M5.3: the displayed session is still work-b (unchanged by wheel).
-        clients = sessions.tmux("list-clients", "-F", "#{session_name}\t#{session_id}")
-        displayed = [row.split("\t")[1] for row in clients.splitlines()
-                     if row.split("\t")[0] != self.frontend]
-        self.assertEqual(displayed, [first["name"]])
+        self.assertEqual(self.displayed(), [first["name"]])
 
         # Quit.
+        os.write(fd, b"q")
+        self.assertEqual(self.wait_exit(pid), 0)
+
+    def test_sidebar_wheel_scrolls_rows_without_changing_session(self):
+        # More rows than the sidebar body of a 14-line client can hold.
+        for n in range(1, 21):
+            self.records.append(dict(id=f"work-x{n:02}", title=f"Extra {n:02}",
+                                     status="open", labels=["gmap:show", "project:a"]))
+        self.save()
+        pid, fd, _ = self.frontend_pty(lines=14)
+        self.until(lambda: "Galaxy Map" in self.screen(), "sidebar ready")
+        os.write(fd, b"a")
+        self.until(lambda: "work-b" in self.screen(), "sidebar rows")
+        os.write(fd, b"c")
+        first = self.until(lambda: self.alive("work-b"), "work-b start")
+        self.until(lambda: self.displayed() == [first["name"]], "work-b displayed")
+        self.until(lambda: self.panes()[0][1] == "1", "sidebar focus")
+        time.sleep(1)
+
+        lines = self.screen().splitlines()
+        self.assertIn("work-b", lines[1])  # Row 0 is the title; work-b sorts first.
+        self.assertNotIn("work-x20", self.screen())  # The rows overflow the body.
+        before = lines[1]
+
+        # M5.4: an SGR wheel-down over the sidebar pane moves the first visible row.
+        sidebar_pane = self.panes()[0][0]
+        self.client_wheel(fd, sidebar_pane, 65)
+        after = self.until(lambda: (lambda row: row != before and row.strip() and row)(
+            self.screen().splitlines()[1]), "first visible row changed")
+        self.assertNotIn("work-b", after)
+        self.assertEqual(self.displayed(), [first["name"]])
+
         os.write(fd, b"q")
         self.assertEqual(self.wait_exit(pid), 0)
