@@ -87,8 +87,9 @@ AGENT_HELP = ["Up/Down Choose agent  Enter Launch  Esc Back  q Quit"]
 PLACEHOLDER = [
   sys.executable,
   "-c",
-  "import sys, time; print(sys.argv[1], flush=True); time.sleep(1e9)",
+  "import sys, time; print(*sys.argv[1:], sep='\\n', flush=True); time.sleep(1e9)",
 ]
+NOTES_SUMMARY_CHARS = 300  # The right pane's notes summary is cut to this length.
 _status = sessions.status  # Anchor: if gmap.sessions.status is substituted (the
 # frozen per-row seam), the agent track follows the substitute row by row
 # instead of the batched read.
@@ -188,6 +189,30 @@ def placeholder_text(registry):
     return no_harnesses()
   choices = ", ".join(f"{e['key']} {e['label']}" for e in registry.values())
   return f"No managed terminal here. Sidebar: {choices}"
+
+
+def notes_summary(notes):
+  """The latest notes paragraph (bd appends notes), cut to NOTES_SUMMARY_CHARS."""
+  paragraphs = [p.strip() for p in re.split(r"\n\s*\n", notes or "") if p.strip()]
+  if not paragraphs:
+    return "none"
+  text = " ".join(paragraphs[-1].split())
+  if len(text) > NOTES_SUMMARY_CHARS:
+    text = text[: NOTES_SUMMARY_CHARS - 1] + "…"
+  return text
+
+
+def details_lines(record):
+  """The right pane for a selected row without a session, from its in-memory
+  record only (no tracker read)."""
+  return [
+    record["id"],
+    record["title"],
+    f"Status: {record['status']}",
+    f"Assignee: {record.get('assignee') or 'unassigned'}",
+    f"Notes: {notes_summary(record.get('notes'))}",
+    "",
+  ]
 
 
 def wheel_down():
@@ -1332,18 +1357,19 @@ class Sidebar:
         self.message = str(exc)
       key, command = session["name"], nested("attach-session", "-t", session["name"])
     else:
-      key, command = (
-        None,
-        [*PLACEHOLDER, self.placeholder],
-      )
-    if key != self.shown:
+      # A row without a session shows its bead details; the start hint
+      # stays the final line (and final argument).
+      details = details_lines(row["record"]) if row else []
+      key, command = None, [*PLACEHOLDER, *details, self.placeholder]
+    viewing = command if row and not key else None
+    if key != self.shown or viewing != getattr(self, "_viewing", None):
       try:
         self.respawn_viewer(*command)
       except ValueError as exc:
-        self.shown = None  # Unknown viewer content: the next show retries.
+        self.shown = self._viewing = None  # Unknown viewer content: the next show retries.
         self.message = str(exc)
         return
-      self.shown = key
+      self.shown, self._viewing = key, viewing
 
   def respawn_viewer(self, *command):
     """Run command in the viewer; a viewer pane that is gone is recreated
