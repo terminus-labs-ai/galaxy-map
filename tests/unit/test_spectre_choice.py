@@ -237,7 +237,13 @@ class SpectreChoice(Fixture):
         self.assertLess(next(i for i, args in enumerate(calls) if args[0] == "detach-client"),
                         next(i for i, args in enumerate(calls) if args[0] == "kill-pane"))
         self.assertTrue(all(args[0] in ("split-window", "resize-pane", "list-clients",
-                                      "detach-client", "kill-pane", "list-panes") for args in calls), calls)
+                                      "detach-client", "kill-pane", "list-panes", "respawn-pane")
+                            for args in calls), calls)
+        # gmap-41: selecting session-less work shows its details in the viewer;
+        # that respawn targets only the viewer and keeps the start hint last.
+        self.assertTrue(all(args[:4] == ["respawn-pane", "-k", "-t", viewer]
+                            and args[-1] == "No managed terminal here. Sidebar: c Claude, x Codex, s Spectre"
+                            for args in calls if args[0] == "respawn-pane"), calls)
         self.assertEqual(self.writes(), [])
         self.assertEqual((self.root / "data.json").read_text(), before)
         self.assertIsNone(sessions.inspect(self.root, "work-b"))

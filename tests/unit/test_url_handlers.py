@@ -307,11 +307,20 @@ class ReadmeLaunchLinks(TestCase):
 
     def test_ac10_r3_tmux_binding_and_combined_form(self):  # AC10-r3
         text = section("### tmux double-click")
-        binding = ("bind -n DoubleClick1Pane if -F '#{&&:#{m:*gmap://start/*,#{mouse_line}},"
-                   "#{!:#{mouse_any_flag}}}' { run-shell -b 'tmux display-message "
-                   "\"$(gmap launch #{q:mouse_line} 2>&1 | tail -n 1)\"' }")
+        here = ("\n%hidden GMAP_HERE='#{&&:#{m:*gmap://start/*,#{mouse_line}},"
+                "#{!:#{m/r:^(tmux|ssh|mosh-client)$,#{pane_current_command}}}}'\n")
+        launch = ("\n%hidden GMAP_LAUNCH='tmux display-message "
+                  "\"$(gmap launch #{q:mouse_line} 2>&1 | tail -n 1)\"'\n")
+        second = ('\nbind -n SecondClick1Pane if -F "$GMAP_HERE" '
+                  "{ select-pane -t = } { send -M }\n")
+        binding = ('\nbind -n DoubleClick1Pane if -F "$GMAP_HERE" '
+                   '{ run-shell -b "$GMAP_LAUNCH" } { ')
+        for fact in (here, launch, second):
+            with self.subTest(fact=fact):
+                self.assertEqual(text.count(fact), 1)
         self.assertEqual(text.count(binding), 2)  # alone, and wrapping another scheme's
-        self.assertIn("{ if -F '#{m:*other://*,#{mouse_line}}'", text)
+        self.assertIn(binding + "if -F '#{m:*other://*,#{mouse_line}}'", text)
+        self.assertNotIn("#{!:#{mouse_any_flag}}", text)
 
     def test_ac10_r4_both_installer_commands(self):  # AC10-r4
         text = section("### URL handlers")

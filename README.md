@@ -232,6 +232,8 @@ keeps the same bead ID distinct across vault roots; tmux-unsafe ID characters
 are percent-encoded. Existing owned sessions remain discoverable through their
 pane ownership labels. Internal frontend and lock identities retain their names.
 
+The right pane shows the selected work's session when it has one. When it has none (or its session state is Unknown), the pane shows that bead's details instead: ID, title, status, assignee and a notes summary (the latest notes paragraph, cut to 300 characters), followed by the start hint. The details come from the records the sidebar already holds, so selecting work reads nothing extra from the tracker; they follow the selection, not the mouse pointer.
+
 From the native terminal, return to the sidebar with the native tmux keys
 Ctrl-b then ; (last pane), Ctrl-b then an arrow key, or a mouse click on the
 sidebar. Inside the right pane, Ctrl-b Ctrl-b sends the prefix to the nested
@@ -542,18 +544,23 @@ Handoff to an open sidebar:
 
 ### tmux double-click
 
-Add this binding to `~/.tmux.conf` and reload it with `tmux source-file ~/.tmux.conf`:
+Add these lines to `~/.tmux.conf` and reload it with `tmux source-file ~/.tmux.conf`:
 
 ~~~tmux
-bind -n DoubleClick1Pane if -F '#{&&:#{m:*gmap://start/*,#{mouse_line}},#{!:#{mouse_any_flag}}}' { run-shell -b 'tmux display-message "$(gmap launch #{q:mouse_line} 2>&1 | tail -n 1)"' } { select-pane -t = ; if -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' { send -M } { copy-mode -H ; send -X select-word ; run -d0.3 ; send -X copy-pipe-and-cancel } }
+%hidden GMAP_HERE='#{&&:#{m:*gmap://start/*,#{mouse_line}},#{!:#{m/r:^(tmux|ssh|mosh-client)$,#{pane_current_command}}}}'
+%hidden GMAP_LAUNCH='tmux display-message "$(gmap launch #{q:mouse_line} 2>&1 | tail -n 1)"'
+bind -n SecondClick1Pane if -F "$GMAP_HERE" { select-pane -t = } { send -M }
+bind -n DoubleClick1Pane if -F "$GMAP_HERE" { run-shell -b "$GMAP_LAUNCH" } { select-pane -t = ; if -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' { send -M } { copy-mode -H ; send -X select-word ; run -d0.3 ; send -X copy-pipe-and-cancel } }
 ~~~
 
-A double-click on a pane line that contains `gmap://start/` runs `gmap launch` on the whole line (`#{mouse_line}`) in the background and shows its last output line, the result or the failure, as a tmux message. A pane whose program has turned on mouse reporting (`mouse_any_flag`) gets its clicks as before. Any other double-click runs the second block: what the double-click did before. Shown is tmux's default `DoubleClick1Pane` binding (tmux 3.8); print yours with `tmux list-keys -T root DoubleClick1Pane` and use its command there if it differs. The binding is the same on macOS and Linux. `run-shell` uses the tmux server's environment, so `gmap` must be on the PATH the tmux server started with.
+`GMAP_HERE` is true when the clicked pane line contains `gmap://start/` and the pane is not running a nested client (`pane_current_command` is not `tmux`, `ssh` or `mosh-client`). A double-click on such a line runs `gmap launch` on the whole line (`#{mouse_line}`) in the background and shows its last output line, the result or the failure, as a tmux message. This also works in a pane whose program has turned on mouse reporting, such as a Claude Code session. In a pane running a nested tmux, ssh or mosh client, the click goes through to that client, so the innermost tmux, the one showing the line, runs the launch. Any other double-click runs the second block: what the double-click did before. Shown is tmux's default `DoubleClick1Pane` binding (tmux 3.8); print yours with `tmux list-keys -T root DoubleClick1Pane` and use its command there if it differs. The binding is the same on macOS and Linux. `run-shell` uses the tmux server's environment, so `gmap` must be on the PATH the tmux server started with.
 
-tmux keeps one `DoubleClick1Pane` binding per key table, and a later `bind` replaces an earlier one. To keep an existing binding for another scheme, nest it: the existing binding's whole `if -F ... { ... } { ... }` command becomes the gmap binding's second block. For an existing `bind -n DoubleClick1Pane if -F '#{m:*other://*,#{mouse_line}}' { run-shell -b 'other-handler #{q:mouse_line}' } { <default> }`:
+The `SecondClick1Pane` binding keeps the second click of the double-click on a launch line away from a mouse-aware program: tmux only selects the pane. Every other second click goes to the program as before (`send -M`). The `%hidden` variables are config-file variables only; they do not enter the tmux environment. To share `SecondClick1Pane` with another double-click scheme, OR its condition in, for example `if -F "#{||:$OTHER_HERE,$GMAP_HERE}"`.
+
+tmux keeps one `DoubleClick1Pane` binding per key table, and a later `bind` replaces an earlier one. To keep an existing binding for another scheme, nest it: the existing binding's whole `if -F ... { ... } { ... }` command becomes the gmap binding's second block. For an existing `bind -n DoubleClick1Pane if -F '#{m:*other://*,#{mouse_line}}' { run-shell -b 'other-handler #{q:mouse_line}' } { <default> }`, keep the two `%hidden` lines and the `SecondClick1Pane` binding above, and bind:
 
 ~~~tmux
-bind -n DoubleClick1Pane if -F '#{&&:#{m:*gmap://start/*,#{mouse_line}},#{!:#{mouse_any_flag}}}' { run-shell -b 'tmux display-message "$(gmap launch #{q:mouse_line} 2>&1 | tail -n 1)"' } { if -F '#{m:*other://*,#{mouse_line}}' { run-shell -b 'other-handler #{q:mouse_line}' } { select-pane -t = ; if -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' { send -M } { copy-mode -H ; send -X select-word ; run -d0.3 ; send -X copy-pipe-and-cancel } } }
+bind -n DoubleClick1Pane if -F "$GMAP_HERE" { run-shell -b "$GMAP_LAUNCH" } { if -F '#{m:*other://*,#{mouse_line}}' { run-shell -b 'other-handler #{q:mouse_line}' } { select-pane -t = ; if -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' { send -M } { copy-mode -H ; send -X select-word ; run -d0.3 ; send -X copy-pipe-and-cancel } } }
 ~~~
 
 ### URL handlers
