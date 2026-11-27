@@ -1,7 +1,7 @@
 # Galaxy Map engineering instructions
 
-The canonical product spec and Beads tracker live in /data/obsidian. This code
-repo is /home/shepard/git/galaxy-map and is not auto-synced. Preserve user changes;
+The canonical product spec and Beads tracker live in the tracker root workspace,
+outside this repository. This code repo's main checkout is not auto-synced. Preserve user changes;
 feature builds use separate worktrees. No runtime product acceptance is implied
 by the repository setup.
 
