@@ -12,8 +12,11 @@ Boundaries substituted: the running build (bar.update_start), the PATH
 (fixture env trees, or a minimal PATH with no gmap at all), git (a fixture
 executable logging its argv and environment) and the clock (fake monotonic).
 AC1-r1, AC2-r9 and AC3-r10/r15 drive the sidebar through the real
-update.installed / update.origin_head producers against them.  Expected
-strings are spelled out here, never read from gmap.sidebar or gmap.update.
+update.installed / update.origin_head producers against them.  FR 3 with NFR
+Cost is pinned by rate, not only by outcome: r17 counts the installed checks
+and requires one per reconcile interval, never one per loop tick.
+Expected strings are spelled out here, never read from gmap.sidebar or
+gmap.update.
 """
 import contextlib
 import curses
@@ -43,6 +46,7 @@ FILE_RECORD = {"url": "file:///r/A.partial", "dir_info": {}}
 GIT_RECORD = {"url": GIT_URL, "vcs_info": {"vcs": "git", "commit_id": "X",
                                            "requested_revision": "main"}}
 REAL_MONOTONIC = time.monotonic
+LOOP_TICKS = 8  # r17: idle loop iterations observed between the count checks.
 
 # A fake git: logs its argv and the two GIT_* env vars, then answers per the
 # mode file — "ok" prints GMAP_GIT_HEAD, "exit N" fails, "block <file>" waits
@@ -226,6 +230,17 @@ class UpdateNotice(Fixture):
         thread = getattr(bar, "_origin_thread", None)
         return thread is None or not thread.is_alive()
 
+    def ticks(self, n, seen):
+        """A Screen entry idling the loop for n iterations with the fake clock
+        frozen.  Every loop iteration calls the entry once (seen counts them
+        all), so a check wired to the loop instead of the interval would run
+        once per counted iteration."""
+        start = len(seen)
+        def wait():
+            seen.append(1)
+            return len(seen) - start >= n
+        return wait
+
     def reconcile_tick(self, bar, now):
         """Script entries that fire one reconcile tick — the installed
         check — and wait until it really ran: the deadline field moves."""
@@ -346,6 +361,38 @@ class UpdateNotice(Fixture):
         os.environ["PATH"] = str(env_b / "bin") + ":" + self.env["PATH"]
         with self.patched_clock(now):
             frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
+        self.assertFalse(bar.update_installed)
+        self.assertEqual(self.title(frames[-1]), TODAYS)
+        self.silent(bar, frames)
+
+    # Cadence (FR 3, NFR Cost; AC1's "within one interval" upper bound) ------
+    def test_ac1_r17_the_installed_check_runs_once_per_reconcile_interval(self):
+        """FR 3, NFR Cost: the installed check runs once per reconcile
+        interval and never once per loop tick.  An idle tick is 1 s and a busy
+        tick 100 ms, so a loop-wired consultation multiplies the count while
+        the interval-locked one stays at one per interval, partial intervals
+        included.
+
+        update.installed is substituted with None (no readable PATH record,
+        silent per FR 7): this row judges how often it is consulted, not what
+        it answers."""
+        now, bar = self.bar({"prefix": str(Path(self.temp.name) / "env-a"),
+                             "record": FILE_RECORD})
+        idle = []
+        with self.patched_clock(now), \
+                patch("gmap.update.installed", return_value=None) as installed:
+            frames = self.press(bar, "a", self.ticks(LOOP_TICKS, idle), "q")
+            self.assertEqual(installed.call_count, 0)      # No interval yet.
+            now.advance(bar.reconcile_seconds + 1)
+            frames += self.press(bar, self.ticks(LOOP_TICKS, idle), "q")
+            self.assertEqual(installed.call_count, 1)      # One interval, one.
+            now.advance(1)                                 # A partial interval
+            frames += self.press(bar, self.ticks(LOOP_TICKS, idle), "q")
+            self.assertEqual(installed.call_count, 1)      # buys nothing.
+            now.advance(bar.reconcile_seconds)             # Full interval.
+            frames += self.press(bar, self.ticks(LOOP_TICKS, idle), "q")
+            self.assertEqual(installed.call_count, 2)
+        self.assertEqual(len(idle), 4 * LOOP_TICKS)  # The idles really ran.
         self.assertFalse(bar.update_installed)
         self.assertEqual(self.title(frames[-1]), TODAYS)
         self.silent(bar, frames)
