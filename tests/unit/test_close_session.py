@@ -344,3 +344,35 @@ class CloseSession(Fixture):
         frames = self.drive(bar, "?", "q")
         shown = [line for line in frames[1] if CTRL_D_LINE.match(line)]
         self.assertEqual(len(shown), 1, frames[1])
+
+    def test_close_does_not_wait_for_cleanup(self):
+        """gmap-150: with a runner, close() returns before cleanup finishes (the
+        Linux scope stop blocks until the scope's processes exit) and the result
+        reaches the status line when the cleanup settles."""
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        native = self.start("work-a")
+        runner = ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(runner.shutdown)
+        bar = self.bar()
+        bar.runner = runner
+        release = threading.Event()
+
+        def slow_cleanup(root, work_id, session, kill):
+            kill()
+            release.wait(5)
+            return "; scope stopped"
+
+        with patch("gmap.sidebar.sessions.cleanup", side_effect=slow_cleanup):
+            bar.ask_close()
+            began = time.monotonic()
+            bar.close()
+            self.assertLess(time.monotonic() - began, 1)
+            release.set()
+            deadline = time.monotonic() + 5
+            while "scope stopped" not in (bar.message or "") and time.monotonic() < deadline:
+                bar.collect()
+                time.sleep(.02)
+        self.assertIn("Closed session for work-a; scope stopped", bar.message)
+        self.assertNotIn(native["name"],
+                         sessions.tmux("list-sessions", "-F", "#{session_name}").splitlines())
