@@ -211,8 +211,11 @@ class HideRowJourneys(Fixture):
                   "\t#{@gmap-harness}\t#{@gmap-workspace}\t#{@gmap-ready}")
         rows = sessions.tmux("list-panes", "-a", "-F", fields).splitlines()
         rows = sorted(row for row in rows if row.split("\t")[1] != self.frontend)
-        history = {row.split("\t")[3]: sessions.tmux("capture-pane", "-p", "-S", "-",
-                    "-t", row.split("\t")[3]) for row in rows}
+        # Blank lines dropped: a dead pane's capture gains a blank line
+        # before "Pane is dead" at times, with no change to its content.
+        history = {row.split("\t")[3]: [line for line in sessions.tmux(
+                    "capture-pane", "-p", "-S", "-", "-t", row.split("\t")[3]
+                    ).splitlines() if line.strip()] for row in rows}
         processes = {}
         for row in rows:
             pid = row.split("\t")[4]

@@ -1447,6 +1447,15 @@ class Sidebar:
     if row and row["session"]:
       self.confirm = row
 
+  def settle_close(self, work_id, result, exc):
+    """gmap-150: the background close finished; report it and re-read."""
+    if exc is None:
+      self.message = f"Closed session for {work_id}" + result.get("suffix", "")
+    else:
+      self.message = f"Close failed for {work_id}: {exc}"
+    if not self.saving:
+      self.request_read()
+
   def close(self):
     """Kill the confirmed row's session only if ownership re-verifies now."""
     row, self.confirm = self.confirm, None
@@ -1464,13 +1473,20 @@ class Sidebar:
             # Release the viewer first: its nested client exiting would destroy the pane.
             self.respawn_viewer(*PLACEHOLDER, "Session closed. Select work in the sidebar.")
             self.shown = None
-          message = f"Closed session for {work_id}"
-          message += sessions.cleanup(
-            self.root,
-            work_id,
-            session,
-            lambda: sessions.tmux("kill-session", "-t", session["name"]),
-          )
+          kill = lambda: sessions.tmux("kill-session", "-t", session["name"])
+          if getattr(self, "runner", None) is not None:
+            # gmap-150: the Linux scope stop blocks until the scope's
+            # processes exit; run the cleanup off the UI loop.
+            result = {}
+
+            def run():
+              result["suffix"] = sessions.cleanup(self.root, work_id, session, kill)
+
+            self.queue_write(lambda exc: self.settle_close(work_id, result, exc), run)
+            message = f"Closing session for {work_id}"
+          else:
+            message = f"Closed session for {work_id}"
+            message += sessions.cleanup(self.root, work_id, session, kill)
         except ValueError as exc:
           message = f"Close failed for {work_id}: {exc}"
     self.refresh()

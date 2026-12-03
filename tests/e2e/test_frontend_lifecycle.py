@@ -91,7 +91,10 @@ class FrontendLifecycleJourneys(Fixture):
         scope = [] if target.startswith("@") else ["-s"]
         return sessions.tmux("list-panes", *scope, "-t", target, "-F",
                              "#{window_id}\t#{pane_id}\t#{pane_dead}\t#{pane_pid}\t"
-                             "#{pane_start_command}\t#{pane_current_command}").splitlines()
+                             "#{pane_start_command}").splitlines()
+        # No pane_current_command: tmux 3.6 reports "tmux" for a running
+        # child at times, so it is not a stable identity; the PID and start
+        # command are.
 
     def living_sidebar(self):
         rows = [row.split("\t") for row in self.pane_rows("=" + self.frontend)]
@@ -149,7 +152,7 @@ class FrontendLifecycleJourneys(Fixture):
                                "=" + self.frontend + ":", "sleep", "600")
         rows = self.pane_rows(window)
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0].split("\t")[-1], "sleep")
+        self.assertEqual(rows[0].split("\t")[-1], "sleep 600")
         return window, rows
 
     def select(self, row):
