@@ -39,8 +39,8 @@ from gmap import sessions, sidebar, update  # noqa: E402
 
 ESC = 27
 PRESETS = "[harness.claude]\n[harness.codex]\n[harness.spectre]\n"
-TODAYS = "Galaxy Map: all · w Warmup: ON"
-HINT = "Galaxy Map: all · w Warmup: ON · Update: q, gmap"
+TODAYS = "Galaxy Map: show · w Warmup: ON"
+HINT = "Galaxy Map: show · w Warmup: ON · Update: q, gmap"
 GIT_URL = "ssh://git@h/o/r.git"
 FILE_RECORD = {"url": "file:///r/A.partial", "dir_info": {}}
 GIT_RECORD = {"url": GIT_URL, "vcs_info": {"vcs": "git", "commit_id": "X",
@@ -265,7 +265,7 @@ class UpdateNotice(Fixture):
             now.advance(bar.reconcile_seconds + 1)
             frames = self.press(bar, "a", "q")
         self.assertEqual(self.title(frames[-1]),
-                         "Galaxy Map: all · w Warmup: ON · Update: q, gmap")
+                         "Galaxy Map: show · w Warmup: ON · Update: q, gmap")
 
     def test_ac1_r2_a_changed_record_in_the_same_env_shows_the_hint(self):
         installed = dict(GIT_RECORD, vcs_info=dict(GIT_RECORD["vcs_info"],
@@ -277,7 +277,7 @@ class UpdateNotice(Fixture):
             now.advance(bar.reconcile_seconds + 1)
             frames = self.press(bar, "a", "q")
         self.assertEqual(self.title(frames[-1]),
-                         "Galaxy Map: all · w Warmup: ON · Update: q, gmap")
+                         "Galaxy Map: show · w Warmup: ON · Update: q, gmap")
 
     def test_ac1_r3_picker_and_chooser_titles_show_no_hint(self):
         env_b = self.make_env("env-b", {"url": "file:///r/B.partial", "dir_info": {}})
@@ -303,7 +303,7 @@ class UpdateNotice(Fixture):
             now.advance(bar.reconcile_seconds + 1)
             frames = self.press(bar, "a", "Q")
         self.assertEqual(self.title(frames[-1]),
-                         "Galaxy Map: all · w Warmup: ON · Update: Q, gmap")
+                         "Galaxy Map: show · w Warmup: ON · Update: Q, gmap")
 
     # AC2: no false hint -----------------------------------------------------
     def test_ac2_r5_the_same_installed_build_shows_nothing(self):
@@ -414,7 +414,7 @@ class UpdateNotice(Fixture):
                 self.until(lambda: bar.update_origin),
                 "a", "q")
         self.assertEqual(self.title(frames[-1]),
-                         "Galaxy Map: all · w Warmup: ON · Update: q, gmap")
+                         "Galaxy Map: show · w Warmup: ON · Update: q, gmap")
         self.assertEqual(self.git_calls()[0]["argv"],
                          ["ls-remote", GIT_URL, "main"])
 
@@ -494,7 +494,7 @@ class UpdateNotice(Fixture):
                     "a", "q")
             self.assertEqual(len(self.git_calls()), before + 2)
             self.assertEqual(self.title(frames[-1]),
-                             "Galaxy Map: all · w Warmup: ON · Update: q, gmap")
+                             "Galaxy Map: show · w Warmup: ON · Update: q, gmap")
 
     def test_ac3_r13_non_git_and_editable_records_never_run_git(self):
         self.origin_path(self.fake_git_dir())

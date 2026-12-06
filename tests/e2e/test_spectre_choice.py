@@ -186,7 +186,7 @@ for line in sys.stdin:
         self.state("Galaxy Map")
         os.write(fd, b"a")
         self.until(lambda: "work-a Current A" in self.screen() and
-                   "all" in self.screen().splitlines()[0], "all work ready")
+                   "show" in self.screen().splitlines()[0], "all work ready")
         os.write(fd, b"j")  # in_progress work-b precedes open work-a
         self.until(lambda: re.search(r"\x1b\[[0-9;]*7[0-9;]*m[^\n]*work-a",
                                      self.screen(styled=True)), "work-a selected")
@@ -280,7 +280,7 @@ for line in sys.stdin:
         self.state("Galaxy Map")
         os.write(fd, b"a")
         self.until(lambda: "work-a Current A" in self.screen() and
-                   "all" in self.screen().splitlines()[0], "all work ready")
+                   "show" in self.screen().splitlines()[0], "all work ready")
         os.write(fd, b"s")
         text = self.state("Spectre: Choose agent")
         self.assertEqual(text.splitlines()[2:7],
@@ -326,7 +326,7 @@ for line in sys.stdin:
         self.state("Galaxy Map")
         os.write(fd, b"a")
         self.until(lambda: "work-a Current A" in self.screen() and
-                   "all" in self.screen().splitlines()[0], "all work ready")
+                   "show" in self.screen().splitlines()[0], "all work ready")
         os.write(fd, b"s")
         text = self.state("Spectre: Choose agent")
         self.assertEqual(text.splitlines()[2], f"spectre: no agents in {directory}")

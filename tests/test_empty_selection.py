@@ -40,7 +40,7 @@ class EmptySelection(Fixture):
         bar = sidebar.Sidebar(self.root, viewer)
         drive(bar, "a")  # Legacy scenarios exercise the complete work list.
         lines = self.draw(bar)
-        self.assertRegex(lines[0], r"Galaxy Map.*\ball\b")
+        self.assertRegex(lines[0], r"Galaxy Map.*\bshow\b")
         hint = [line for line in lines[1:9] if line]
         self.assertEqual(lines[1:1 + len(hint)], hint)  # No folder heading rows above the hint.
         self.assertGreater(len(hint), 1)

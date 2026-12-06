@@ -79,7 +79,7 @@ class ActiveFilter(Fixture):
         chosen = bar.selected()["record"]["id"]
         drive(bar, "a")
         self.assertEqual(set(self.ids(bar)), {"work-a", "work-b", "work-unknown", "work-inactive"})
-        self.assertRegex(self.frame(bar)[0], r"\ball\b")
+        self.assertRegex(self.frame(bar)[0], r"\bshow\b")
         self.assertEqual(bar.selected()["record"]["id"], chosen)
         drive(bar, "a", "a")  # all -> open -> active
         self.assertEqual(set(self.ids(bar)), {"work-a", "work-b", "work-unknown"})
@@ -109,15 +109,15 @@ class ActiveFilter(Fixture):
         self.assertIsNone(bar.selected())
         frame = self.frame(bar)
         self.assertRegex(frame[0], r"\bactive\b")
-        self.assertIn("No active work. a shows all", frame)
+        self.assertIn("No active work. a: show / open", frame)
         self.assertFalse(any("Current A" in line or "Current B" in line for line in frame))
         drive(bar, "a")
         self.assertEqual(set(self.ids(bar)), {"work-a", "work-b"})
-        self.assertRegex(self.frame(bar)[0], r"\ball\b")
+        self.assertRegex(self.frame(bar)[0], r"\bshow\b")
         drive(bar, "a", "a")  # all -> open -> active
         self.assertEqual(bar.rows, [])
         self.assertIsNone(bar.selected())
-        self.assertIn("No active work. a shows all", self.frame(bar))
+        self.assertIn("No active work. a: show / open", self.frame(bar))
         self.assertEqual(self.writes(), [])
 
     def test_selection_survives_refresh_and_falls_back_when_filtered_out(self):
@@ -173,5 +173,5 @@ class ActiveFilter(Fixture):
         self.assertEqual(self.writes(), [])
         for frame in (entry.frames[-1], chooser.frames[-1]):
             self.assertRegex(frame[0], r"\bactive\b")
-            self.assertIn("No active work. a shows all", frame)
+            self.assertIn("No active work. a: show / open", frame)
         self.assertEqual(bar.rows, [])

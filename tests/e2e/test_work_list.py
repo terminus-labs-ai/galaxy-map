@@ -140,7 +140,7 @@ class WorkListJourneys(Fixture):
                 return "Living" in self.screen() and "active" in self.screen().splitlines()[0]
         self.until(ready, "active work list")
         os.write(self.fd, b"a")
-        self.until(lambda: "Bare" in self.screen() and "all" in self.screen().splitlines()[0],
+        self.until(lambda: "Bare" in self.screen() and "show" in self.screen().splitlines()[0],
                    "all work list for legacy J1")
         self.assertEqual(sessions.tmux("display-message", "-p", "-t", self.pane,
                                        "#{pane_width}"), "58")

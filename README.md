@@ -113,7 +113,7 @@ keep running. Starts use the same operations as gmap start.
 Each fresh sidebar starts in active mode, showing only Alive, Exited and Unknown
 sessions. Press a to toggle all selected work; the header shows active or all.
 All mode omits closed work without a session.
-The choice is not persisted. An empty active list shows `No active work. a shows all`;
+The choice is not persisted. An empty active list shows `No active work. a: show / open`;
 n still opens the picker and launches work from that empty list.
 
 The sidebar shows a flat work list across topics. Each row has a ten-cell gray
@@ -149,7 +149,7 @@ and icon legend.
 | n | Pick a topic and work record, then a harness |
 | w | Toggle the warmup briefing for this sidebar run (the title shows `w Warmup: ON` or `OFF`) |
 | r | Refresh the tracker and manifests |
-| a | Cycle active sessions → all selected work → open: first-level open beads of the whole ledger (children of a root such as an area epic, and lone beads; no roots, no subtasks) |
+| a | Cycle active sessions → show (all gmap:show work) → open: first-level open beads of the whole ledger (children of a root such as an area epic, and lone beads; no roots, no subtasks) |
 | h | Hide the selected row unless its session is Alive |
 | v | Read the selected bead in the right pane (no session) |
 | / | Search by id or title across the whole ledger; Enter keeps the filter, Esc clears it |
@@ -359,7 +359,7 @@ in the same config file:
 | `up` | `k` | Move selection up |
 | `refresh` | `r` | Refresh the tracker and manifests |
 | `new` | `n` | Open the picker |
-| `active` | `a` | Cycle active / all / open view |
+| `active` | `a` | Cycle active / show / open view |
 | `hide` | `h` | Hide the selected row |
 | `quit` | `q` | Quit the sidebar |
 | `help` | `?` | Toggle the keys panel |

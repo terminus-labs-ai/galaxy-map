@@ -119,7 +119,7 @@ class PickerWarmup(Fixture):
                 "New: harness  · w Warmup: OFF",
                 "New: record  · w Warmup: OFF",
                 "New: topic  · w Warmup: OFF",
-                "Galaxy Map: all · w Warmup: OFF",
+                "Galaxy Map: show · w Warmup: OFF",
             ],
         )
         self.assertFalse(bar.warmup)
@@ -149,7 +149,7 @@ class PickerWarmup(Fixture):
                 "Spectre: Choose agent · w Warmup: ON",
                 "Spectre: Choose agent · w Warmup: OFF",
                 "Spectre: Choose agent · w Warmup: ON",
-                "Galaxy Map: all · w Warmup: ON",
+                "Galaxy Map: show · w Warmup: ON",
             ],
         )
         self.assertTrue(bar.warmup)

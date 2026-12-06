@@ -85,11 +85,11 @@ class ActiveFilterJourneys(Fixture):
         for title, glyph in (("Current A", "▶"), ("Current B", "?"), ("Ended D", "■")):
             self.assertTrue(any(title in line and glyph in line for line in text.splitlines()), title)
         os.write(fd, b"a")
-        self.assert_view("all", (*active, "Unstarted E"), ("Hidden idea",))
+        self.assert_view("show", (*active, "Unstarted E"), ("Hidden idea",))
         os.write(fd, b"aa")  # all -> open -> active
         self.assert_view("active", active, hidden)
         os.write(fd, b"a")
-        self.assert_view("all", (*active, "Unstarted E"), ("Hidden idea",))
+        self.assert_view("show", (*active, "Unstarted E"), ("Hidden idea",))
         os.write(fd, b"q")
         self.exited(pid)
         reopened, new_fd = self.pty()
@@ -104,11 +104,11 @@ class ActiveFilterJourneys(Fixture):
     def test_j2_empty_active_picker_launch_survives_filtered_refresh(self):
         before = json.loads((self.root / "data.json").read_text())
         pid, fd = self.pty()
-        self.assert_view("active", ("No active work. a shows all",),
+        self.assert_view("active", ("No active work. a: show / open",),
                          ("Current A", "Current B", "Hidden idea"))
         # Refresh leaves selected Not started records hidden; picker remains usable.
         os.write(fd, b"r")
-        self.assert_view("active", ("No active work. a shows all",), ("Current A",))
+        self.assert_view("active", ("No active work. a: show / open",), ("Current A",))
         os.write(fd, b"n")
         self.state("New: topic")
         os.write(fd, b"\r")

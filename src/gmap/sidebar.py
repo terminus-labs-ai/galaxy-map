@@ -72,7 +72,7 @@ KEYS = [
   "w                   Warmup: ON",
   "n                   pick topic and work to start",
   "r                   refresh",
-  "a                   show active / all / open",
+  "a                   active / show / open",
   "h                   hide work unless Alive",
   "v                   read the bead; q closes",
   "/                   search id/title; Esc clears",
@@ -173,7 +173,7 @@ def keys_lines(keys, registry, warmup=True):
     f"{keys['warmup']:<{KEY_COLUMN}}{warmup_text(warmup)}",
     f"{keys['new']:<{KEY_COLUMN}}pick topic and work to start",
     f"{keys['refresh']:<{KEY_COLUMN}}refresh",
-    f"{keys['active']:<{KEY_COLUMN}}show active / all / open",
+    f"{keys['active']:<{KEY_COLUMN}}active / show / open",
     f"{keys['hide']:<{KEY_COLUMN}}hide work unless Alive",
     f"{keys['view']:<{KEY_COLUMN}}read the bead; q closes",
     f"{keys['search']:<{KEY_COLUMN}}search id/title; Esc clears",
@@ -1970,7 +1970,7 @@ class Sidebar:
     if not (self.agent_choice or self.picker):
       # FR 31: the title ends with the warmup toggle's effective key and state.
       keys = getattr(self, "key_map", harnesses.ACTIONS)
-      view = "active" if self.active else "open" if getattr(self, "ledger", False) else "all"
+      view = "active" if self.active else "open" if getattr(self, "ledger", False) else "show"
       title = ("Galaxy Map: " + view
                + warmup_suffix(keys, getattr(self, "warmup", True)))
       if getattr(self, "query", "") and not getattr(self, "searching", False):
@@ -2052,9 +2052,9 @@ class Sidebar:
     if not (self.keys or self.picker or self.agent_choice or self.error) and not any(
       row["record"] for row in self.rows
     ):
-      empty = ("No active work. a shows all" if self.active else tracker.NONE_SELECTED)
+      empty = ("No active work. a: show / open" if self.active else tracker.NONE_SELECTED)
       if getattr(self, "query", ""):
-        empty = f'No match for "{self.query}". Esc clears' + (", a shows all" if self.active else "")
+        empty = f'No match for "{self.query}". Esc clears' + (", a: show / open" if self.active else "")
       for y, line in enumerate(textwrap.wrap(empty, max(width - 1, 1)), len(drawn) + 1):
         if y >= height - 2:
           break
