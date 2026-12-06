@@ -369,14 +369,14 @@ class CloseSessionJourneys(Fixture):
         before = self.panes()
         self.open()
         # No selection at all: active view is empty.
-        self.view(("No active work. a shows all",))
+        self.view(("No active work. a: show / open",))
         self.keys("C-d")
         self.keys_panel_barrier()
         self.keys("y")
         self.keys_panel_barrier()
         # Selected row without a tmux session (Not started).
         self.keys("a")
-        self.until(lambda: self.screen().startswith("Galaxy Map: all"), "all view")
+        self.until(lambda: self.screen().startswith("Galaxy Map: show"), "show view")
         self.select("Current A")
         self.assertIn("·", self.row_line("Current A"))
         self.keys("C-d")

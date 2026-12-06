@@ -109,7 +109,7 @@ class FrontendLifecycleJourneys(Fixture):
             text = sessions.tmux("capture-pane", "-p", "-t", pane)
             active = sessions.tmux("list-panes", "-t", "=" + self.frontend,
                                    "-F", "#{pane_id}\t#{pane_active}").splitlines()
-            return rows[0] if ("work-a Current A" in text or "No active work. a shows all" in text) and pane + "\t1" in active else None
+            return rows[0] if ("work-a Current A" in text or "No active work. a: show / open" in text) and pane + "\t1" in active else None
         row = self.until(ready, "usable sidebar selected")
         self.assertEqual(sessions.tmux("show-environment", "-t", "=" + self.frontend, "PYTHONPATH"),
                          "PYTHONPATH=" + str(self.source))

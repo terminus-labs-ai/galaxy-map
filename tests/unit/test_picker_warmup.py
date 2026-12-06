@@ -107,7 +107,7 @@ class PickerWarmup(Fixture):
         )
         self.assertEqual(
             [frames[index][-1] for index in (3, 4, 5)],
-            ["c Claude  x Codex  s Spectre  Esc Back  q Quit"] * 3,
+            ["c Claude  x Codex  s Spectre  v Read  Esc Back  q Quit"] * 3,
         )
 
     def test_ac18_r2_picker_and_main_titles_keep_toggled_state(self):
@@ -119,7 +119,7 @@ class PickerWarmup(Fixture):
                 "New: harness  · w Warmup: OFF",
                 "New: record  · w Warmup: OFF",
                 "New: topic  · w Warmup: OFF",
-                "Galaxy Map: all · w Warmup: OFF",
+                "Galaxy Map: show · w Warmup: OFF",
             ],
         )
         self.assertFalse(bar.warmup)
@@ -149,7 +149,7 @@ class PickerWarmup(Fixture):
                 "Spectre: Choose agent · w Warmup: ON",
                 "Spectre: Choose agent · w Warmup: OFF",
                 "Spectre: Choose agent · w Warmup: ON",
-                "Galaxy Map: all · w Warmup: ON",
+                "Galaxy Map: show · w Warmup: ON",
             ],
         )
         self.assertTrue(bar.warmup)

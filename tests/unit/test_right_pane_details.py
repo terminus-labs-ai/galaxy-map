@@ -137,3 +137,12 @@ class RightPaneDetails(Fixture):
         self.select(bar, "work-b")
         respawns = self.select(bar, "work-d")
         self.assertEqual(respawns[0][-3], "Notes: none")
+
+    def test_opened_and_updated_dates_follow_the_status_when_known(self):
+        self.records[-1].update(created_at="2026-11-02T09:15:00Z", updated_at="2026-12-06T21:00:00Z")
+        self.save()
+        bar = self.bar()
+        respawns = self.select(bar, "work-d")
+        lines = respawns[0][-len(WORK_D) - 1:]
+        self.assertEqual(lines[2:4], ["Status: blocked", "Opened: 2026-11-02 · Updated: 2026-12-06"])
+

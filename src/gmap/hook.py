@@ -33,8 +33,21 @@ def value(event, payload):
       isinstance(task, dict) and task.get("type") in AGENT_TASK_TYPES for task in tasks
     ):
       return "running"
-    return "idle"
+    return "question" if asks(payload.get("last_assistant_message")) else "idle"
   return EVENTS.get(event)
+
+
+def asks(message):
+  """A turn that ends by asking the user: the message's last paragraph passes
+  the same short-question test as screen detection (FR 29).  Trailing
+  Markdown emphasis (`**Proceed?**`) is ignored.  Pure."""
+  if not isinstance(message, str):
+    return False
+  paragraphs = [p for p in message.strip().split("\n\n") if p.strip()]
+  if not paragraphs:
+    return False
+  block = [line.rstrip().rstrip("*_`").rstrip() for line in paragraphs[-1].splitlines() if line.strip()]
+  return sessions.question_block(block)
 
 
 def emit(event, stdin_text, environ):

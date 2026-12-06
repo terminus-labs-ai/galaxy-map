@@ -234,6 +234,23 @@ def tmux(*args, input=None):
     raise ValueError(f"tmux: {exc}") from exc
 
 
+def user_bus_env():
+  """The user-manager bus for systemd-run/systemctl --user, spelled out.  A
+  gmap started outside a login session (a system service, a web terminal, a
+  tmux server first started by one) lacks XDG_RUNTIME_DIR and
+  DBUS_SESSION_BUS_ADDRESS, and every --user call then fails with "Failed to
+  connect to user scope bus".  The pane also inherits the tmux server's
+  environment, not gmap's, so the launch passes these explicitly.  Values
+  already set win; the fallback is systemd's standard /run/user/<uid>, which
+  exists while the user is logged in or has lingering enabled."""
+  runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+  return {
+    "XDG_RUNTIME_DIR": runtime,
+    "DBUS_SESSION_BUS_ADDRESS": os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    or f"unix:path={runtime}/bus",
+  }
+
+
 def systemctl(*args):
   """Run one user-systemd systemctl call; the shared timeout/ValueError
   wrapping sessions.tmux uses, so a missing or hanging systemctl surfaces
@@ -243,6 +260,7 @@ def systemctl(*args):
   try:
     return subprocess.run(
       ["systemctl", "--user", *args],
+      env={**os.environ, **user_bus_env()},
       capture_output=True,
       text=True,
       check=False,
@@ -748,9 +766,15 @@ def _asks_question(harness, screen_text, question_pattern=None):
   while index >= 0 and lines[index].strip():
     block.insert(0, lines[index].rstrip())
     index -= 1
+  return index >= 0 and question_block(block)
+
+
+def question_block(block):
+  """FR 29's precision-first test on one output block (its lines): at most
+  QUESTION_MAX_LINES lines and QUESTION_MAX_CHARS characters, no code, and the
+  last line ends in "?".  Shared by screen detection and the Stop hook."""
   return (
-    index >= 0
-    and 0 < len(block) <= QUESTION_MAX_LINES
+    0 < len(block) <= QUESTION_MAX_LINES
     and sum(len(line_text) for line_text in block) <= QUESTION_MAX_CHARS
     and not any(_CODE.search(line_text) for line_text in block)
     and block[-1].endswith("?")
@@ -900,6 +924,8 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
     if not probe.returncode and probe.stdout.strip() in ("active", "failed"):
       stop_scope(unit)
     wrapper = [
+      "/usr/bin/env",
+      *(f"{key}={value}" for key, value in user_bus_env().items()),
       "systemd-run",
       "--user",
       "--scope",

@@ -81,7 +81,10 @@ class InjectArgvJourney(Fixture):
             wrapper = f"/usr/bin/env GMAP_SESSION={name}"
         else:
             unit = name + ".scope"
-            wrapper = (f"systemd-run --user --scope --quiet --unit={unit}"
+            runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+            bus = os.environ.get("DBUS_SESSION_BUS_ADDRESS") or f"unix:path={runtime}/bus"
+            wrapper = (f"/usr/bin/env XDG_RUNTIME_DIR={runtime} DBUS_SESSION_BUS_ADDRESS={bus}"
+                       f" systemd-run --user --scope --quiet --unit={unit}"
                        f" -p MemoryMax=6G -p MemorySwapMax=0 -- /usr/bin/env SR2_SCOPE_UNIT={unit}")
         return f"{wrapper} {native} --model opus"
 
