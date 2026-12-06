@@ -621,6 +621,7 @@ The file to edit is `~/.claude/settings.json`. Devin reads user-level hooks from
 
 - Sessions started before installation keep screen-text detection until they are restarted: a harness reads its hooks when the session starts.
 - Codex and spctr are unaffected: they keep screen-text detection.
+- Stop: a turn whose last message ends in a short question (its last paragraph: at most 3 lines and 240 characters, no code, ending in `?`; trailing Markdown emphasis is ignored) shows Question, the same rule screen detection uses; any other finished turn shows Idle. Claude passes that message as `last_assistant_message`.
 - Esc: Claude runs no hook when you interrupt a turn with Esc, so the row stays Running (`▶`) until you send the next prompt.
 - A Claude row stays Running after its turn ends while background subagents are still working.
 
