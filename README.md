@@ -79,6 +79,13 @@ On Linux, start runs the harness in a systemd user scope (systemd-run must be
 on PATH) capped by `memory_max` (default 6G) and `memory_swap_max` (default 0)
 under `[scope]` in `~/.config/gmap/config.toml`, read fresh on each start;
 close stops that scope after killing the tmux session.
+systemd-run and systemctl get the user bus spelled out (`XDG_RUNTIME_DIR`, default
+`/run/user/<uid>`, and `DBUS_SESSION_BUS_ADDRESS`, default `unix:path=<that dir>/bus`;
+values already set win), so gmap also starts work when it runs outside a login
+session: from a system service, a web terminal, or a tmux server one of those
+started. That directory exists only while the user is logged in or has
+lingering enabled (`loginctl enable-linger <user>`); without it every start fails
+with `Failed to connect to user scope bus`.
 `[scope]` limits apply on Linux only: on macOS, start never reads `[scope]`
 and runs the harness directly with `GMAP_SESSION=<session name>` set.
 On macOS, close reads the pane's descendants (`ps -axo pid=,ppid=`) and the
