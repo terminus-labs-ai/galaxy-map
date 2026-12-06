@@ -78,13 +78,14 @@ class WorkSearch(Fixture):
             dict(id="area-0", title="Area epic", status="open", issue_type="epic", labels=["project:a"]),
             dict(id="area-1", title="Area task", status="open", parent="area-0", labels=["project:a"]),
             dict(id="area-1.1", title="Subtask", status="open", parent="area-1", labels=["project:a"]),
+            dict(id="bare-1", title="No labels at all", status="open"),  # bd omits empty labels.
         ]
         self.save()
         bar = sidebar.Sidebar(self.root, self.viewer)
         frames = drive(bar, "a", "a")
         self.assertTrue(frames[-1][0].startswith("Galaxy Map: open"), frames[-1][0])
         shown = set(self.ids(bar))
-        self.assertIn("area-1", shown)
+        self.assertTrue({"area-1", "bare-1"} <= shown, shown)
         self.assertTrue({"area-0", "area-1.1"}.isdisjoint(shown), shown)
         drive(bar, "a")
         self.assertTrue(bar.active)

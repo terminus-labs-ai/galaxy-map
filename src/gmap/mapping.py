@@ -72,7 +72,7 @@ def discover(root):
 
 
 def mapped(record, folders):
-    matches = [f for f in folders if f["label"] in record["labels"]]
+    matches = [f for f in folders if f["label"] in record.get("labels", [])]
     if not matches:
         return None, "no matching manifest"
     if len(matches) != 1:
