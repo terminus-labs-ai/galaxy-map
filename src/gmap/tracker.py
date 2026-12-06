@@ -126,21 +126,21 @@ def candidates(root, label):
 
 
 def open_records(root):
-  """Every active non-decision record of the ledger, selected or not: the
-  open view and the / search read them (each record carries its parent)."""
-  return validate(read(root, "list", "--flat", "--limit", "0", "--exclude-type", "decision",
-                       "--status", "open,in_progress,blocked,deferred", "--sort", "updated"))
+    """Every active non-decision record of the ledger, selected or not: the
+    open view and the / search read them (each record carries its parent)."""
+    return validate(read(root, "list", "--flat", "--limit", "0", "--exclude-type", "decision",
+                         "--status", "open,in_progress,blocked,deferred", "--sort", "updated"))
 
 
 def first_level(records):
-  """IDs of the records one level below a root: children of a record that
-  has no parent among them, and lone records (no parent, no children).  The
-  roots themselves (area epics) and deeper descendants are left out."""
-  parent = {r["id"]: r.get("parent") for r in records}
-  parents = set(parent.values())
-  return {work for work, up in parent.items()
-          if (up in parent and parent[up] not in parent)
-          or (up not in parent and work not in parents)}
+    """IDs of the records one level below a root: children of a record that
+    has no parent among them, and lone records (no parent, no children).  The
+    roots themselves (area epics) and deeper descendants are left out."""
+    parent = {r["id"]: r.get("parent") for r in records}
+    parents = set(parent.values())
+    return {work for work, up in parent.items()
+            if (up in parent and parent[up] not in parent)
+            or (up not in parent and work not in parents)}
 
 
 def select(root, work_id):
@@ -177,12 +177,13 @@ def create_assignee():
     return value
 
 
-def create(root, title, label):
-    """Create a durable task for the topic, selected for a native session,
-    assigned per [tracker] assignee (FR 34) or unassigned."""
+def create(root, title, label, kind="task", labels=(), assignee=None):
+    """Create a durable record (a task unless kind says) for the topic,
+    selected for a native session, assigned to assignee, else per [tracker]
+    assignee (FR 34), else unassigned.  labels are added to the topic's."""
     verify(root)
-    assignee = create_assignee()
-    args = ["create", title, "-t", "task", "-l", f"{label},gmap:show,gmap:session"]
+    assignee = assignee or create_assignee()
+    args = ["create", title, "-t", kind, "-l", ",".join([label, "gmap:show", "gmap:session", *labels])]
     if assignee is not None:
         args += ["-a", assignee]
     result = invoke(root, *args, readonly=False)

@@ -145,7 +145,7 @@ def agent_help(keys):
   return [f"Up/Down Choose agent  Enter Launch  Esc Back  {keys['quit']} Quit"]
 
 
-def keys_lines(keys, registry, warmup=True):
+def keys_lines(keys, registry, warmup=True, quick=()):
   """The Keys overlay.  dec-39: one `c / x / s  start Claude / Codex / Spectre`
   line while it fits the sidebar, otherwise one line per harness, each cut to
   the sidebar width; an empty registry has no start line.  FR 31: the warmup
@@ -177,6 +177,7 @@ def keys_lines(keys, registry, warmup=True):
     f"{keys['hide']:<{KEY_COLUMN}}hide work unless Alive",
     f"{keys['view']:<{KEY_COLUMN}}read the bead; q closes",
     f"{keys['search']:<{KEY_COLUMN}}search id/title; Esc clears",
+    *[f"{entry['key']:<{KEY_COLUMN}}new {entry['label']}"[: WIDTH - 1] for entry in quick],
     "Ctrl-d              close selected session",
     f"{keys['quit']:<{KEY_COLUMN}}quit sidebar; work runs",
     *KEYS[KEYS.index("") :],
@@ -206,6 +207,14 @@ def notes_summary(notes):
   return text
 
 
+def dates_line(record):
+  """Opened and Updated dates (YYYY-MM-DD) when the record carries them."""
+  parts = [f"{name}: {record[key][:10]}" for name, key in (("Opened", "created_at"),
+                                                           ("Updated", "updated_at"))
+           if isinstance(record.get(key), str) and record[key]]
+  return [" · ".join(parts)] if parts else []
+
+
 def details_lines(record):
   """The right pane for a selected row without a session, from its in-memory
   record only (no tracker read)."""
@@ -213,6 +222,7 @@ def details_lines(record):
     record["id"],
     record["title"],
     f"Status: {record['status']}",
+    *dates_line(record),
     f"Assignee: {record.get('assignee') or 'unassigned'}",
     f"Notes: {notes_summary(record.get('notes'))}",
     "",
@@ -732,11 +742,14 @@ class Sidebar:
     keypress).  Their warnings are the status message until a refresh
     produces none."""
     self.key_map, self.registry, self.harness_warnings = harnesses.load()
+    self.quick, quick_warnings = harnesses.load_quick(self.key_map, self.registry)
+    self.harness_warnings = [*self.harness_warnings, *quick_warnings]
     keys = self.key_map
     self.help = help_line(keys, self.registry)
     self.picker_help = picker_help(keys, self.registry)
     self.agent_help = agent_help(keys)
-    self.key_lines = keys_lines(keys, self.registry, getattr(self, "warmup", True))
+    self.key_lines = keys_lines(keys, self.registry, getattr(self, "warmup", True),
+                                getattr(self, "quick", {}).values())
     self.placeholder = placeholder_text(self.registry)
     self.harness_keys = {ord(e["key"]): name for name, e in self.registry.items()}
     self.actions = {
@@ -758,6 +771,8 @@ class Sidebar:
     }
     for code, name in self.harness_keys.items():
       self.actions[code] = lambda name=name: self.start(name)
+    for name, entry in getattr(self, "quick", {}).items():
+      self.actions[ord(entry["key"])] = lambda name=name: self.quick_start(name)
     self.message = "; ".join(self.harness_warnings)
 
   def refresh_now(self):
@@ -971,9 +986,10 @@ class Sidebar:
     link's prompt (Goals, FR 9-10), whatever this run's toggle."""
     harness, agent = row["starting"]["launch"]
     start = row["starting"]
+    # A handed-off request and a quick start carry a prompt: warmup on plus it.
     job = self.runner.submit(
       sessions.launch, self.root, dict(row["record"]), row["folder"], harness, agent,
-      **(dict(prompt=start["prompt"]) if "request" in start else self.warmup_off(start["warmup"])),
+      **(dict(prompt=start["prompt"]) if "prompt" in start else self.warmup_off(start["warmup"])),
     )
     self._launches.append((job, row))
 
@@ -1087,6 +1103,8 @@ class Sidebar:
         self._launched += 1
         row["session"], row["starting"]["launched"] = self.briefed(job.result()), self._launched
         self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
+        if row["starting"].get("focus") and self.selected() is row:
+          self.open()  # A quick start's session asks first: it takes the focus.
         self.report(row["starting"].get("request"), True,
                     f"started {row['record']['id']} ({row['starting']['launch'][0]})")
       elif isinstance(exc, (OSError, ValueError, subprocess.SubprocessError)):
@@ -1742,6 +1760,46 @@ class Sidebar:
       self.queue_write(
         lambda exc: self.settle_select(row, exc), tracker.select, self.root, record["id"]
       )
+
+  def quick_start(self, name):
+    """[quick.<name>]: create a record in the entry's topic (its label,
+    gmap:show, gmap:session, the entry's labels and assignee) and start the
+    entry's harness on it with warmup and the entry's prompt.  The row shows
+    at once, selected and starting; the session takes the focus."""
+    entry = self.quick[name]
+    if self.error:
+      self.message = "Start disabled until Refresh succeeds"
+      return
+    if getattr(self, "runner", None) is None:
+      self.message = f"{entry['label']}: needs the background runner"
+      return
+    try:
+      folders, _ = mapping.discover(self.root)
+    except (OSError, ValueError) as exc:
+      self.message = str(exc)
+      return
+    where = (Path(self.root) / entry["topic"]).resolve()
+    topic = next((f for f in folders if Path(f["path"]).resolve() == where), None)
+    if topic is None:
+      self.message = f"{entry['label']}: no topic folder {entry['topic']}"
+      return
+    pending = dict(id="", title=entry["title"], status="open", issue_type=entry["type"],
+                   labels=[topic["label"], "gmap:show", "gmap:session", *entry["labels"]])
+    row = work_rows(self.root, [pending], folders)[0]
+    row.update(state="Alive", reason="starting…", starting=dict(
+      launch=(entry["harness"], None), reason=row["reason"], launched=None,
+      warmup=True, prompt=entry["prompt"], focus=True))
+    self._bead_view = None
+    self.all_rows.append(row)
+    self.filter_rows(row)
+    created = []
+    self.queue_write(
+      lambda exc: self.settle_create(pending, created, topic, exc),
+      lambda: created.append(tracker.create(
+        self.root, entry["title"], topic["label"], kind=entry["type"],
+        labels=entry["labels"], assignee=entry["assignee"])),
+    )
+    self.message = ""
 
   def choose_agent(self, record, origin, harness):
     # The chooser opens on the default agent: the preferred default when

@@ -382,6 +382,34 @@ key = "h"
 command = ["hermes"]
 ~~~
 
+### Quick start: `[quick.<name>]`
+
+A quick entry binds one key on the work list to "create a record here and
+start on it". The key creates a record in the entry's topic and starts the
+entry's harness on it, with warmup and the entry's prompt. The row shows at
+once, selected, and the session takes the focus, so the agent can ask its first
+question. Entries are named freely, and each needs its own key.
+
+~~~toml
+[quick.new]
+key = "+"                    # required; free on the work list (+ creates only inside the picker)
+topic = "inbox"              # required; folder with a .gmap.yaml, relative to the root
+harness = "claude"           # required; a configured harness without an agent roster
+label = "New"                # optional; Keys panel text (default: the name, capitalized)
+title = "New (describing…)"  # optional; the record's title until the agent rewrites it
+type = "task"                # optional; bd issue type
+assignee = "me"              # optional; default: [tracker] assignee, else unassigned
+labels = ["needs-triage"]    # optional; added to the topic label, gmap:show and gmap:session
+prompt = """
+Ask me what this is about, then rewrite the title and description.
+"""                          # optional; at most 4000 characters
+~~~
+
+The record gets the topic's label, `gmap:show`, `gmap:session` and `labels`.
+Something that sweeps the topic (a triage bot, say) can recognize records a
+session is still working on by `gmap:session`. An invalid entry, or one whose
+key is already bound to an action or a harness, is skipped with a warning.
+
 ### Action-wins clash rule
 
 When a harness key equals an action key, the action wins and the harness is
