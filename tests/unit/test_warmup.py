@@ -21,11 +21,11 @@ DEFAULT = (
   "Latest notes:\n"
   "{bead_notes}\n"
   "\n"
-  "State may be stale — run `bd show {bead_id}` to verify, read the area's source NOW.md, and confirm your plan before acting."
+  "State may be stale — run `bd show {bead_id}` to verify and confirm your plan before acting."
 )
 
 CLOSING = (
-  "State may be stale — run `bd show gmap-1` to verify, read the area's source NOW.md, and confirm your plan before acting."
+  "State may be stale — run `bd show gmap-1` to verify and confirm your plan before acting."
 )
 
 

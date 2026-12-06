@@ -458,7 +458,7 @@ Body:
 Latest notes:
 {bead_notes}
 
-State may be stale — run `bd show {bead_id}` to verify, read the area's source NOW.md, and confirm your plan before acting.
+State may be stale — run `bd show {bead_id}` to verify and confirm your plan before acting.
 ~~~
 
 ### Tokens

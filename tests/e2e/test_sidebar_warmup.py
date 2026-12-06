@@ -58,8 +58,8 @@ BRIEF_A = (
     "Current A\n"
     "Labels: gmap:show, project:a\n"
     "\n"
-    "State may be stale — run `bd show work-a` to verify, read the area's"
-    " source NOW.md, and confirm your plan before acting."
+    "State may be stale — run `bd show work-a` to verify"
+    " and confirm your plan before acting."
 )
 
 

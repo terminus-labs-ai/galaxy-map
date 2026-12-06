@@ -73,16 +73,16 @@ BRIEF_A = (
     "Current A\n"
     "Labels: gmap:show, project:a\n"
     "\n"
-    "State may be stale — run `bd show work-a` to verify, read the area's"
-    " source NOW.md, and confirm your plan before acting."
+    "State may be stale — run `bd show work-a` to verify"
+    " and confirm your plan before acting."
 )
 BRIEF_C = (
     "New gmap session for work-c — status: deferred, assignee: diego.\n"
     "Hidden idea\n"
     "Labels: project:a, gmap:show\n"
     "\n"
-    "State may be stale — run `bd show work-c` to verify, read the area's"
-    " source NOW.md, and confirm your plan before acting."
+    "State may be stale — run `bd show work-c` to verify"
+    " and confirm your plan before acting."
 )
 TOKEN = "warmup: unknown token {bead_foo} left as-is"
 
