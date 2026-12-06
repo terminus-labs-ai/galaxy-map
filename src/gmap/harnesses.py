@@ -26,6 +26,7 @@ ACTIONS = {
   "confirm": "y",
   "create": "+",
   "warmup": "w",  # FR 31: the sidebar's warmup toggle.
+  "view": "v",  # Read the whole bead in the right pane, no session.
 }
 
 # FR 5: a harness name, and FR 12's session-tag rule, is lowercase ASCII

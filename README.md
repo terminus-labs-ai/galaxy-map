@@ -151,6 +151,7 @@ and icon legend.
 | r | Refresh the tracker and manifests |
 | a | Toggle active sessions / all selected work |
 | h | Hide the selected row unless its session is Alive |
+| v | Read the selected bead in the right pane (no session) |
 | Ctrl-d | Close the selected row's tmux session after a y confirmation |
 | ? | Toggle the keys panel and icon legend |
 | q | Detach this frontend client and quit its sidebar |
@@ -179,6 +180,16 @@ returns and the error shows in red (after the picker, keys panel or close
 prompt closes, when one is open). Hiding leaves native sessions, panes,
 processes and history intact. Select the bead again through the picker to
 restore its row.
+
+Press v to read the selected bead in the right pane: `bd show` and `bd comments`,
+rooted and read-only like every other tracker read, in `less` with mouse-wheel
+scrolling (`less` must be on PATH). The pane takes focus, so arrows, PgUp/PgDn,
+`/` search and the wheel work at once; q there closes the reader, returns focus
+to the sidebar and leaves the bead's details in the pane. Reading starts no
+session, writes no label and changes nothing in the tracker. The read stays
+while that row stays selected (refreshes keep it) and gives way when you select
+another row or start a harness; Enter refocuses it. In the picker's harness
+step, v reads the chosen record before you decide to launch it.
 
 Press Ctrl-d on a row with a session to close it. The footer asks
 `Close session for <work_id> · "<title>"?` (a long title ends in …) above
@@ -348,6 +359,7 @@ in the same config file:
 | `confirm` | `y` | Confirm the close prompt |
 | `create` | `+` | Create a new record |
 | `warmup` | `w` | Toggle the warmup briefing for this sidebar run |
+| `view` | `v` | Read the bead in the right pane |
 
 Arrows, Enter, Esc, Ctrl-d and the mouse are fixed and cannot be remapped.
 

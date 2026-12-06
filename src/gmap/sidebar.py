@@ -59,7 +59,7 @@ PICKER_HELP = {
     "Type printable text (including q); Backspace edits",
     "Enter Create  Esc Back",
   ],
-  "harness": ["c Claude  x Codex  s Spectre  Esc Back  q Quit"],
+  "harness": ["c Claude  x Codex  s Spectre  v Read  Esc Back  q Quit"],
 }
 KEYS = [
   "Keys (? or Esc closes)",
@@ -74,6 +74,7 @@ KEYS = [
   "r                   refresh",
   "a                   show active / all",
   "h                   hide work unless Alive",
+  "v                   read the bead; q closes",
   "Ctrl-d              close selected session",
   "q                   quit sidebar; work runs",
   "",
@@ -135,7 +136,7 @@ def picker_help(keys, registry):
       f"Type printable text (including {keys['quit']}); Backspace edits",
       "Enter Create  Esc Back",
     ],
-    "harness": ["  ".join([*choices, "Esc Back", quit_])],
+    "harness": ["  ".join([*choices, f"{keys['view']} Read", "Esc Back", quit_])],
   }
 
 
@@ -173,6 +174,7 @@ def keys_lines(keys, registry, warmup=True):
     f"{keys['refresh']:<{KEY_COLUMN}}refresh",
     f"{keys['active']:<{KEY_COLUMN}}show active / all",
     f"{keys['hide']:<{KEY_COLUMN}}hide work unless Alive",
+    f"{keys['view']:<{KEY_COLUMN}}read the bead; q closes",
     "Ctrl-d              close selected session",
     f"{keys['quit']:<{KEY_COLUMN}}quit sidebar; work runs",
     *KEYS[KEYS.index("") :],
@@ -213,6 +215,23 @@ def details_lines(record):
     f"Notes: {notes_summary(record.get('notes'))}",
     "",
   ]
+
+
+def reader_command(root, record, back, details):
+  """The right pane's read of one bead: bd show and bd comments, rooted and
+  read-only like every tracker read, in less with mouse-wheel scrolling.  On
+  q the pane runs `back` (focus returns to the sidebar) and then becomes the
+  details placeholder.  No session, no selection label, no tracker write."""
+  pager = shutil.which("less")
+  if pager is None:
+    raise ValueError("read: less unavailable")
+  bd = shlex.join(["/usr/bin/env", "-u", "BEADS_DIR", shutil.which("bd") or "bd",
+                   "--readonly", "--sandbox", "--db", str(tracker.beads_dir(root))])
+  work = shlex.quote(record["id"])
+  script = (f"{{ {bd} show -- {work}; echo; {bd} comments -- {work}; }} 2>&1"
+            f" | {shlex.quote(pager)} -R --mouse --wheel-lines=3;"
+            f" {shlex.join(back)} >/dev/null 2>&1; exec {shlex.join(details)}")
+  return ["-c", str(Path(root).resolve()), "sh", "-c", script]
 
 
 def wheel_down():
@@ -705,6 +724,7 @@ class Sidebar:
       ord(keys["active"]): self.toggle_active,
       ord(keys["hide"]): self.hide,
       ord(keys["warmup"]): self.toggle_warmup,
+      ord(keys["view"]): self.read,
       4: self.ask_close,
     }
     for code, name in self.harness_keys.items():
@@ -1348,6 +1368,13 @@ class Sidebar:
   def show(self):
     """Display the selected owned terminal; other natives keep running."""
     row = self.selected()
+    view = getattr(self, "_bead_view", None)
+    if view is not None:
+      # A read stays while the selection it was opened on stays (refreshes
+      # re-select the same row); another selection replaces it.
+      if view[0] == (row and row["record"]["id"]):
+        return
+      self._bead_view = None
     session = row and row["session"]
     if session and row["state"] != sessions.UNKNOWN:
       try:  # The wheel belongs to the agent pane, not to the viewer's copy-mode.
@@ -1384,7 +1411,30 @@ class Sidebar:
     self.viewer = split_viewer(pane, *command)
     sessions.tmux("resize-pane", "-t", pane, "-x", str(WIDTH))
 
+  def read(self, record=None):
+    """v: the whole bead (description, notes, comments) in the right pane,
+    focused for scrolling; q there returns to the sidebar."""
+    row = self.selected()
+    record = record or (row and row["record"])
+    if not record or not record.get("id"):
+      return
+    pane = os.environ.get("TMUX_PANE")
+    back = nested("select-pane", "-t", pane) if pane else ["true"]
+    details = [*PLACEHOLDER, *details_lines(record), self.placeholder]
+    try:
+      self.respawn_viewer(*reader_command(self.root, record, back, details))
+      sessions.tmux("select-pane", "-t", self.viewer)
+    except (OSError, ValueError) as exc:
+      self.message = str(exc)
+      return
+    self._bead_view = (row and row["record"]["id"], record["id"])
+    self.shown = self._viewing = None  # The pane no longer shows a session or details.
+    self.message = ""
+
   def open(self):
+    if getattr(self, "_bead_view", None) is not None:
+      sessions.tmux("select-pane", "-t", self.viewer)
+      return
     self.show()
     if self.shown:
       sessions.tmux("select-pane", "-t", self.viewer)
@@ -1394,6 +1444,7 @@ class Sidebar:
       self.message = "No managed terminal to open"
 
   def start(self, harness, agent=None, row=None):
+    self._bead_view = None  # A launched session takes the pane back.
     row = self.selected() if row is None else row
     if row is None:
       return
@@ -1682,6 +1733,8 @@ class Sidebar:
     elif picker["step"] == "harness":
       if key == ord(keys["warmup"]):
         self.toggle_warmup()
+      elif key == ord(keys["view"]):
+        self.read(picker["record"])  # Read before choosing: no label write, no launch.
       else:
         harness = self.harness_keys.get(key)
         if harness:
