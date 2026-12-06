@@ -195,7 +195,7 @@ class CloseSession(Fixture):
                 # Back to normal browsing: prompt gone and a following y does nothing.
                 self.assertNotIn("Close session for", tail(frames[2]))
                 self.assertNotIn("Close session for", tail(frames[3]))
-                self.assertEqual(frames[2][-1], sidebar.HELP)
+                self.assertEqual(frames[2][-2:], sidebar.HELP)
                 self.assertEqual(self.kills(), [])
                 self.assertEqual(self.session_ids(), before)
                 self.assertEqual(sessions.inspect(self.root, "work-a")["name"], native["name"])

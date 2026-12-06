@@ -50,7 +50,7 @@ IDLE_CLI = ("import os, time\nprint(\"booting\", flush=True)\ntime.sleep(2)\n"
             'print("ready> ", end="", flush=True)\n' + READ_STDIN)
 NEVER_IDLE_CLI = 'import os\nprint("working", flush=True)\n' + READ_STDIN
 # FR 14/22: today's help line, whatever the toggle says.
-HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
+HELP = "c Claude x Codex s Spectre"  # The footer's last line: its harnesses.
 TITLE_ON = "Galaxy Map: show · w Warmup: ON"
 TITLE_OFF = "Galaxy Map: show · w Warmup: OFF"
 BRIEF_A = (

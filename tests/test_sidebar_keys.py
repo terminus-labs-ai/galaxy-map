@@ -79,9 +79,9 @@ class SidebarKeys(Fixture):
         return frame[1:1 + len(sidebar.KEYS)]
 
     def test_footer_advertises_keys(self):
-        self.assertEqual(sidebar.HELP, "Enter open n New c Claude x Codex s Spectre ? Keys q Quit")
+        self.assertEqual(sidebar.HELP, ["Enter Select n Open v Details ? Keys q Quit", "c Claude x Codex s Spectre"])
         frame = self.run_keys("q")[0]
-        self.assertEqual(frame[-1], sidebar.HELP)
+        self.assertEqual(frame[-2:], sidebar.HELP)
 
     def test_question_mark_toggles_panel_and_escape_closes(self):
         frames = self.run_keys("?", "?", "?", 27, "q")
@@ -90,7 +90,7 @@ class SidebarKeys(Fixture):
         self.assertIn("Current B", rows[0])
         self.assertIn("Current A", rows[1])
         self.assertEqual(self.body(frames[1]), sidebar.KEYS)
-        self.assertEqual(frames[1][-1], sidebar.HELP)
+        self.assertEqual(frames[1][-2:], sidebar.HELP)
         self.assertEqual(self.body(frames[2]), rows)
         self.assertEqual(self.body(frames[3]), sidebar.KEYS)
         self.assertEqual(self.body(frames[4]), rows)
@@ -141,11 +141,11 @@ class SidebarKeys(Fixture):
                 rows = [y for y in range(1, screen.height) if screen.text(y)[20:] == label]
                 self.assertEqual(len(rows), 1, label)
                 self.assertEqual({attr for _, attr in screen.cells[rows[0]][20:]}, {0}, label)
-        footer = screen.text(screen.height - 1)
-        for word in ("open", "New", "Claude", "Codex", "Spectre", "Keys", "Quit"):
+        for word in ("Select", "Open", "Details", "Keys", "Quit", "Claude", "Codex", "Spectre"):
             with self.subTest(footer=word):
-                x = footer.index(word)
-                self.assertEqual({attr for _, attr in screen.cells[screen.height - 1][x:x + len(word)]}, {0}, word)
+                y = next(y for y in (screen.height - 2, screen.height - 1) if word in screen.text(y))
+                x = screen.text(y).index(word)
+                self.assertEqual({attr for _, attr in screen.cells[y][x:x + len(word)]}, {0}, word)
 
     def test_click_in_picker_selects_topic(self):
         """Clicking a topic row in the picker selects it and advances to record step."""

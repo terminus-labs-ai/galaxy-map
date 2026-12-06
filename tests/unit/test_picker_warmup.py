@@ -107,7 +107,7 @@ class PickerWarmup(Fixture):
         )
         self.assertEqual(
             [frames[index][-1] for index in (3, 4, 5)],
-            ["c Claude  x Codex  s Spectre  v Read  Esc Back  q Quit"] * 3,
+            ["c Claude  x Codex  s Spectre  v Details  Esc Back  q Quit"] * 3,
         )
 
     def test_ac18_r2_picker_and_main_titles_keep_toggled_state(self):

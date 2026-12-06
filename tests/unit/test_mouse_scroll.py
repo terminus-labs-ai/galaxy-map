@@ -69,8 +69,8 @@ class WheelList(MouseRun):
                                      status="open", labels=["gmap:show", "project:a"]))
         self.save()
         self.bar.refresh()
-        self.height = 10  # One HELP footer line leaves a body of 6 rows.
-        self.body = self.height - 3 - 1
+        self.height = 10  # The two HELP footer lines leave a body of 5 rows.
+        self.body = self.height - 3 - len(sidebar.HELP)  # Title, message, error; the footer lines.
 
     def rows(self, frame):
         return frame[1:1 + self.body]

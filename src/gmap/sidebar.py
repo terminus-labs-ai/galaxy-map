@@ -17,7 +17,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
-from gmap import harnesses, links, mapping, sessions, tracker, update
+from gmap import card, harnesses, links, mapping, sessions, tracker, update
 
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
@@ -48,7 +48,7 @@ BEAD_ICONS = {
   "pinned": ("▪", None),
   "hooked": ("◇", curses.COLOR_CYAN),
 }
-HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
+HELP = ["Enter Select n Open v Details ? Keys q Quit", "c Claude x Codex s Spectre"]
 PICKER_HELP = {
   "topic": ["j/k, arrows move  Enter Choose  Esc Cancel  q Quit"],
   "record": [
@@ -59,7 +59,7 @@ PICKER_HELP = {
     "Type printable text (including q); Backspace edits",
     "Enter Create  Esc Back",
   ],
-  "harness": ["c Claude  x Codex  s Spectre  v Read  Esc Back  q Quit"],
+  "harness": ["c Claude  x Codex  s Spectre  v Details  Esc Back  q Quit"],
 }
 KEYS = [
   "Keys (? or Esc closes)",
@@ -116,11 +116,21 @@ def update_suffix(keys):
   return f" · Update: {keys['quit']}, gmap"
 
 
-def help_line(keys, registry):
-  parts = ["Enter open", f"{keys['new']} New"]
-  parts += [f"{entry['key']} {entry['label']}" for entry in registry.values()]
-  parts += [f"{keys['help']} Keys", f"{keys['quit']} Quit"]
-  return " ".join(parts)
+def help_line(keys, registry, quick=()):
+  """The work list's footer lines: one line when every shortcut fits the
+  sidebar, otherwise the actions first and the harnesses below (wrapped)."""
+  actions = ["Enter Select", f"{keys['new']} Open", f"{keys['view']} Details",
+             *[f"{entry['key']} {entry['label']}" for entry in quick],
+             f"{keys['help']} Keys", f"{keys['quit']} Quit"]
+  starts = [f"{entry['key']} {entry['label']}" for entry in registry.values()]
+  if len(" ".join([*actions, *starts])) <= WIDTH - 1:
+    return [" ".join([*actions[:-2], *starts, *actions[-2:]])]
+  lines = [" ".join(actions), ""]
+  for part in starts:
+    if lines[-1] and len(lines[-1]) + 1 + len(part) > WIDTH - 1:
+      lines.append("")
+    lines[-1] = f"{lines[-1]} {part}".strip()
+  return [line for line in lines if line]
 
 
 def picker_help(keys, registry):
@@ -137,7 +147,7 @@ def picker_help(keys, registry):
       f"Type printable text (including {keys['quit']}); Backspace edits",
       "Enter Create  Esc Back",
     ],
-    "harness": ["  ".join([*choices, f"{keys['view']} Read", "Esc Back", quit_])],
+    "harness": ["  ".join([*choices, f"{keys['view']} Details", "Esc Back", quit_])],
   }
 
 
@@ -177,7 +187,7 @@ def keys_lines(keys, registry, warmup=True, quick=()):
     f"{keys['hide']:<{KEY_COLUMN}}hide work unless Alive",
     f"{keys['view']:<{KEY_COLUMN}}read the bead; q closes",
     f"{keys['search']:<{KEY_COLUMN}}search id/title; Esc clears",
-    *[f"{entry['key']:<{KEY_COLUMN}}new {entry['label']}"[: WIDTH - 1] for entry in quick],
+    *[f"{entry['key']:<{KEY_COLUMN}}{entry['label']} ({entry['topic']})"[: WIDTH - 1] for entry in quick],
     "Ctrl-d              close selected session",
     f"{keys['quit']:<{KEY_COLUMN}}quit sidebar; work runs",
     *KEYS[KEYS.index("") :],
@@ -208,9 +218,9 @@ def notes_summary(notes):
 
 
 def dates_line(record):
-  """Opened and Updated dates (YYYY-MM-DD) when the record carries them."""
-  parts = [f"{name}: {record[key][:10]}" for name, key in (("Opened", "created_at"),
-                                                           ("Updated", "updated_at"))
+  """Opened and Updated, local YYYY-MM-DD HH:MM, when the record carries them."""
+  parts = [f"{name}: {card.local(record[key])}" for name, key in (("Opened", "created_at"),
+                                                                         ("Updated", "updated_at"))
            if isinstance(record.get(key), str) and record[key]]
   return [" · ".join(parts)] if parts else []
 
@@ -233,9 +243,11 @@ PICKED = object()  # A read opened from the picker's harness step, not from a ro
 
 
 def esc_quits(pager):
-  """less's option binding a lone Esc to quit, when this less knows it
-  (--lesskey-content, less 6xx); older ones print "There is no ... option"."""
-  option = "--lesskey-content=\\e quit"
+  """less's option binding Esc Esc to quit, when this less knows it
+  (--lesskey-content, less 6xx); older ones print "There is no ... option".
+  Not a lone Esc: mouse reports start with Esc, so binding it quit the
+  reader on the first wheel event."""
+  option = "--lesskey-content=\\e\\e quit"
   try:
     probe = subprocess.run([pager, option, "--version"], capture_output=True, text=True, timeout=5)
   except (OSError, subprocess.SubprocessError):
@@ -243,24 +255,31 @@ def esc_quits(pager):
   return [] if "There is no" in probe.stdout + probe.stderr else [option]
 
 
-def reader_command(root, record, back, details):
-  """The right pane's read of one bead: bd show and bd comments, rooted and
-  read-only like every tracker read, in less with mouse-wheel scrolling.  On
-  q the pane runs `back` (focus returns to the sidebar) and then becomes the
-  details placeholder.  No session, no selection label, no tracker write."""
+def reader_command(root, record, back, details, hint=""):
+  """The right pane's card of one bead (gmap.card: bd show, comments and
+  history, rooted and read-only like every tracker read) in less with
+  mouse-wheel scrolling; hint is its agent-session line.  On q the pane runs
+  `back` (focus returns to the sidebar) and then execs `details`, passed as
+  the shell's arguments.  No session, no label, no tracker write."""
   pager = shutil.which("less")
   if pager is None:
     raise ValueError("read: less unavailable")
-  bd = shlex.join(["/usr/bin/env", "-u", "BEADS_DIR", shutil.which("bd") or "bd",
-                   "--readonly", "--sandbox", "--db", str(tracker.beads_dir(root))])
-  work = shlex.quote(record["id"])
+  bd = ["/usr/bin/env", "-u", "BEADS_DIR", shutil.which("bd") or "bd",
+        "--readonly", "--sandbox", "--db", str(tracker.beads_dir(root))]
   # The prompt line says how to leave; the id's prompt metacharacters are escaped.
-  prompt = re.sub(r"([?:.%\\])", r"\\\1", record["id"]) + " · q or Esc back · / search · wheel scrolls"
-  options = [*esc_quits(pager), "-R", "--mouse", "--wheel-lines=3", "-Ps" + prompt, "-Pm" + prompt]
-  script = (f"{{ {bd} show -- {work}; echo; {bd} comments -- {work}; }} 2>&1"
+  prompt = re.sub(r"([?:.%\\])", r"\\\1", record["id"]) + " · q or Esc Esc back · / search · wheel scrolls"
+  # --clear-screen paints from the top (a short card sat at the bottom);
+  # --tilde leaves the rows past the end blank.
+  options = [*esc_quits(pager), "--clear-screen", "--tilde", "-R", "--mouse", "--wheel-lines=3",
+             "-Ps" + prompt, "-Pm" + prompt]
+  render = shlex.join([sys.executable, "-m", "gmap.card", *(["--hint", hint] if hint else []),
+                       *bd, "--", record["id"]])
+  # The whole card is read before the pager starts: less fed a slow pipe can
+  # open away from the top.
+  script = (f"card=$({render} 2>&1); printf '%s\\n' \"$card\""
             f" | {shlex.join([pager, *options])};"
-            f" {shlex.join(back)} >/dev/null 2>&1; exec {shlex.join(details)}")
-  return ["-c", str(Path(root).resolve()), "sh", "-c", script]
+            f' {shlex.join(back)} >/dev/null 2>&1; exec "$@"')
+  return ["-c", str(Path(root).resolve()), "sh", "-c", script, "gmap-card", *details]
 
 
 def wheel_down():
@@ -745,7 +764,7 @@ class Sidebar:
     self.quick, quick_warnings = harnesses.load_quick(self.key_map, self.registry)
     self.harness_warnings = [*self.harness_warnings, *quick_warnings]
     keys = self.key_map
-    self.help = help_line(keys, self.registry)
+    self.help = help_line(keys, self.registry, getattr(self, "quick", {}).values())
     self.picker_help = picker_help(keys, self.registry)
     self.agent_help = agent_help(keys)
     self.key_lines = keys_lines(keys, self.registry, getattr(self, "warmup", True),
@@ -1508,6 +1527,14 @@ class Sidebar:
       # stays the final line (and final argument).
       details = details_lines(row["record"]) if row else []
       key, command = None, [*PLACEHOLDER, *details, self.placeholder]
+      if row and row["record"].get("id"):
+        # The bead's card (gmap.card) in the pane, unfocused; v focuses it.
+        pane = os.environ.get("TMUX_PANE")
+        back = nested("select-pane", "-t", pane) if pane else ["true"]
+        try:
+          command = reader_command(self.root, row["record"], back, command, self.no_session_hint())
+        except ValueError:
+          pass  # No less: the plain details.
     viewing = command if row and not key else None
     if key != self.shown or viewing != getattr(self, "_viewing", None):
       try:
@@ -1541,8 +1568,16 @@ class Sidebar:
     pane = os.environ.get("TMUX_PANE")
     back = nested("select-pane", "-t", pane) if pane else ["true"]
     details = [*PLACEHOLDER, *details_lines(record), self.placeholder]
+    hint = self.no_session_hint()
+    session = row and record is row["record"] and row["session"]
+    if session and row["state"] != sessions.UNKNOWN:
+      # A row with a session: q puts its terminal back in the pane.
+      entry = self.registry.get(session.get("harness"), {})
+      agent = entry.get("label") or session.get("harness") or "agent"
+      details, hint = nested("attach-session", "-t", session["name"]), (
+        f"{agent} session: {row['state']} · q returns to it · Enter focuses it")
     try:
-      self.respawn_viewer(*reader_command(self.root, record, back, details))
+      self.respawn_viewer(*reader_command(self.root, record, back, details, hint))
       sessions.tmux("select-pane", "-t", self.viewer)
     except (OSError, ValueError) as exc:
       self.message = str(exc)
@@ -1553,6 +1588,11 @@ class Sidebar:
     # The pane shows neither a session nor details: the next show respawns it.
     self.shown, self._viewing = None, "read"
     self.message = ""
+
+  def no_session_hint(self):
+    """The card's line for a bead without an agent session."""
+    choices = " · ".join(f"{e['key']} {e['label']}" for e in self.registry.values())
+    return "No agent session" + (f" · start one: {choices}" if choices else "")
 
   def open(self):
     if getattr(self, "_bead_view", None) is not None:
@@ -2009,7 +2049,7 @@ class Sidebar:
       if self.picker
       else [f"{getattr(self, 'key_map', harnesses.ACTIONS)['search']}{self.query}▏ Enter keep  Esc clear"]
       if getattr(self, "searching", False)
-      else [self.help]
+      else self.help
     )
     # Reserve the title, message/error lines and every footer line.
     body = max(height - len(footer) - 3, 0)

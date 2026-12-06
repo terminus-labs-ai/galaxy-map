@@ -106,7 +106,12 @@ if (data.get("fail") or ("update" in sys.argv and data.get("fail_update"))
 if "context" in sys.argv:
     print(json.dumps(dict(beads_dir=data.get("context", str(root / ".beads")), is_redirected=False)))
 elif "wisp" in sys.argv: print(json.dumps(dict(wisps=[dict(id=w["id"]) for w in data["wisps"]])))
-elif "show" in sys.argv: print(json.dumps([w for w in data["wisps"] if w["id"] == sys.argv[-1]]))
+elif "comments" in sys.argv:
+    print(json.dumps(data.get("comments", {}).get(sys.argv[sys.argv.index("comments") + 1], [])))
+elif "history" in sys.argv:
+    print(json.dumps(data.get("history", {}).get(sys.argv[sys.argv.index("history") + 1], [])))
+elif "show" in sys.argv:
+    print(json.dumps([r for r in data["wisps"] + data["records"] if r["id"] == sys.argv[-1]][:1]))
 elif "create" in sys.argv:
     title = sys.argv[sys.argv.index("create") + 1]
     labels = sys.argv[sys.argv.index("-l") + 1].split(",")

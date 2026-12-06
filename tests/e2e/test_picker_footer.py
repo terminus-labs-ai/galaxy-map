@@ -110,7 +110,8 @@ for line in sys.stdin:
         sessions.tmux("set-environment", "-g", "XDG_CONFIG_HOME", config)  # The sidebar's env.
         pid, fd = self.frontend_pty()
         work = self.state("Galaxy Map")
-        self.footer_has(work, r"enter\s*open", r"n\s*new", r"c\s*claude", r"q\s*quit")
+        self.footer_has(work, r"enter\s*select", r"n\s*open", r"v\s*details", r"c\s*claude", r"q\s*quit",
+                        lines=2)
         self.assertEqual(self.durable(), dict(records=[], wisps=[]))
 
         os.write(fd, b"n")
@@ -146,7 +147,7 @@ for line in sys.stdin:
 
         os.write(fd, b"c")
         normal = self.state("Galaxy Map")
-        self.footer_has(normal, r"enter\s*open", r"n\s*new", r"c\s*claude", r"q\s*quit")
+        self.footer_has(normal, r"enter\s*select", r"n\s*open", r"c\s*claude", r"q\s*quit", lines=2)
         def alive():
             session = sessions.inspect(self.root, "new-1")
             return session if session and session["state"] == "Alive" else None

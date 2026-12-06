@@ -137,5 +137,5 @@ class Spectre(Fixture):
         output = sessions.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", session["pane"])
         self.assertIn(repr(["--agent", "miranda",
                             "--session-id", "work-b"]), output)
-        self.assertIn("s Spectre", sidebar.HELP)
+        self.assertIn("s Spectre", " ".join(sidebar.HELP))
         self.assertIn("c / x / s           start Claude / Codex / Spectre", sidebar.KEYS)

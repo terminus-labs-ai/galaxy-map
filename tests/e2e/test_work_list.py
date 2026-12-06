@@ -195,7 +195,7 @@ class WorkListJourneys(Fixture):
         calls = [json.loads(line) for line in (self.root / "reads.log").read_text().splitlines()]
         self.assertTrue(all("--readonly" in call for call in calls))
         self.assertTrue(all(call[call.index("--db") + 1] == str(self.root / ".beads") for call in calls))
-        footer = styled_lines(self.screen(True))[-1]
+        footer = styled_lines(self.screen(True))[-2]  # The actions line; the harnesses follow.
         self.assertEqual(footer[0][:3], ("E", 2, False))
         self.assertEqual(footer[6][1:3], (None, False))
 

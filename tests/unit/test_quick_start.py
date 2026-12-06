@@ -84,7 +84,7 @@ harness = "devin"
         with ThreadPoolExecutor(2) as pool:
             bar = sidebar.Sidebar(self.root, self.viewer, runner=pool)
             bar.refresh()
-            self.assertIn("+                   new New", bar.key_lines)
+            self.assertIn("+                   New (a)", bar.key_lines)
             bar.actions[ord("+")]()
             self.assertEqual(bar.selected()["reason"], "starting…")  # At once, selected.
             deadline = time.monotonic() + 15
