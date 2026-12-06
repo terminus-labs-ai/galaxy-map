@@ -21,8 +21,8 @@ DEFAULT_PROMPT = (
   "Latest notes:\n"
   "{bead_notes}\n"
   "\n"
-  "State may be stale — run `bd show {bead_id}` to verify, read the area's"
-  " source NOW.md, and confirm your plan before acting."
+  "State may be stale — run `bd show {bead_id}` to verify"
+  " and confirm your plan before acting."
 )
 
 # FR 24: the paste budget in seconds when `paste_wait` is absent or unusable.
