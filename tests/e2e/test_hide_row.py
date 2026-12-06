@@ -248,7 +248,7 @@ class HideRowJourneys(Fixture):
         self.assert_preserved(before)
         os.write(fd, b"a")
         self.view(("Current B",), (self.title,), mode="all")
-        os.write(fd, b"a")
+        os.write(fd, b"aa")  # all -> open -> active
         self.view(("No active work. a shows all",), (self.title,))
         os.write(fd, b"n")
         self.frame("New: topic")

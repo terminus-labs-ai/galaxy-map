@@ -86,7 +86,7 @@ class ActiveFilterJourneys(Fixture):
             self.assertTrue(any(title in line and glyph in line for line in text.splitlines()), title)
         os.write(fd, b"a")
         self.assert_view("all", (*active, "Unstarted E"), ("Hidden idea",))
-        os.write(fd, b"a")
+        os.write(fd, b"aa")  # all -> open -> active
         self.assert_view("active", active, hidden)
         os.write(fd, b"a")
         self.assert_view("all", (*active, "Unstarted E"), ("Hidden idea",))

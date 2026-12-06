@@ -25,6 +25,7 @@ DEFAULTS = {
   "create": "+",
   "warmup": "w",
   "view": "v",
+  "search": "/",
 }
 
 

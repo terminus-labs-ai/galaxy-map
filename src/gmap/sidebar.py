@@ -72,9 +72,10 @@ KEYS = [
   "w                   Warmup: ON",
   "n                   pick topic and work to start",
   "r                   refresh",
-  "a                   show active / all",
+  "a                   show active / all / open",
   "h                   hide work unless Alive",
   "v                   read the bead; q closes",
+  "/                   search id/title; Esc clears",
   "Ctrl-d              close selected session",
   "q                   quit sidebar; work runs",
   "",
@@ -172,9 +173,10 @@ def keys_lines(keys, registry, warmup=True):
     f"{keys['warmup']:<{KEY_COLUMN}}{warmup_text(warmup)}",
     f"{keys['new']:<{KEY_COLUMN}}pick topic and work to start",
     f"{keys['refresh']:<{KEY_COLUMN}}refresh",
-    f"{keys['active']:<{KEY_COLUMN}}show active / all",
+    f"{keys['active']:<{KEY_COLUMN}}show active / all / open",
     f"{keys['hide']:<{KEY_COLUMN}}hide work unless Alive",
     f"{keys['view']:<{KEY_COLUMN}}read the bead; q closes",
+    f"{keys['search']:<{KEY_COLUMN}}search id/title; Esc clears",
     "Ctrl-d              close selected session",
     f"{keys['quit']:<{KEY_COLUMN}}quit sidebar; work runs",
     *KEYS[KEYS.index("") :],
@@ -217,6 +219,20 @@ def details_lines(record):
   ]
 
 
+PICKED = object()  # A read opened from the picker's harness step, not from a row.
+
+
+def esc_quits(pager):
+  """less's option binding a lone Esc to quit, when this less knows it
+  (--lesskey-content, less 6xx); older ones print "There is no ... option"."""
+  option = "--lesskey-content=\\e quit"
+  try:
+    probe = subprocess.run([pager, option, "--version"], capture_output=True, text=True, timeout=5)
+  except (OSError, subprocess.SubprocessError):
+    return []
+  return [] if "There is no" in probe.stdout + probe.stderr else [option]
+
+
 def reader_command(root, record, back, details):
   """The right pane's read of one bead: bd show and bd comments, rooted and
   read-only like every tracker read, in less with mouse-wheel scrolling.  On
@@ -228,8 +244,11 @@ def reader_command(root, record, back, details):
   bd = shlex.join(["/usr/bin/env", "-u", "BEADS_DIR", shutil.which("bd") or "bd",
                    "--readonly", "--sandbox", "--db", str(tracker.beads_dir(root))])
   work = shlex.quote(record["id"])
+  # The prompt line says how to leave; the id's prompt metacharacters are escaped.
+  prompt = re.sub(r"([?:.%\\])", r"\\\1", record["id"]) + " · q or Esc back · / search · wheel scrolls"
+  options = [*esc_quits(pager), "-R", "--mouse", "--wheel-lines=3", "-Ps" + prompt, "-Pm" + prompt]
   script = (f"{{ {bd} show -- {work}; echo; {bd} comments -- {work}; }} 2>&1"
-            f" | {shlex.quote(pager)} -R --mouse --wheel-lines=3;"
+            f" | {shlex.join([pager, *options])};"
             f" {shlex.join(back)} >/dev/null 2>&1; exec {shlex.join(details)}")
   return ["-c", str(Path(root).resolve()), "sh", "-c", script]
 
@@ -459,11 +478,16 @@ def work_key(row):
   )
 
 
-def work_rows(root, records, folders):
+def work_rows(root, records, folders, ledger=None):
   """One flat list of record rows; tiers depend on session state, so rows are
-  priority-sorted after the session probe (FR 1, FR 8)."""
+  priority-sorted after the session probe (FR 1, FR 8).  ledger, when read,
+  adds the unselected open records as `ledger` rows and marks every first-level
+  record `level1` (the open view)."""
   rows = []
-  for record in records:
+  level1 = tracker.first_level(ledger) if ledger is not None else set()
+  chosen = {record["id"] for record in records}
+  extra = [record for record in ledger or () if record["id"] not in chosen]
+  for record in [*records, *extra]:
     folder, reason = mapping.mapped(record, folders)
     rows.append(
       dict(
@@ -472,6 +496,8 @@ def work_rows(root, records, folders):
         reason=reason,
         session=None,
         state=sessions.NOT_STARTED,
+        ledger=record["id"] not in chosen,
+        level1=record["id"] in level1,
       )
     )
   return rows
@@ -669,6 +695,8 @@ class Sidebar:
     self.picker = None
     self.agent_choice = None
     self.confirm = None
+    self.query, self.searching = "", False  # The / search over the work list.
+    self.ledger = False  # a's third state: first-level open records of the ledger.
     self.warmup = True  # FR 31: per sidebar run, kept across refreshes.
     self._pastes = []  # FR 30: pending pastes of this run's starts, polled by run().
     self._tokens = set()  # FR 26: unknown-token warnings already shown this run.
@@ -725,6 +753,7 @@ class Sidebar:
       ord(keys["hide"]): self.hide,
       ord(keys["warmup"]): self.toggle_warmup,
       ord(keys["view"]): self.read,
+      ord(keys["search"]): self.search,
       4: self.ask_close,
     }
     for code, name in self.harness_keys.items():
@@ -735,13 +764,14 @@ class Sidebar:
     try:
       records = tracker.selected(self.root)
       folders, warnings = mapping.discover(self.root)
+      ledger = tracker.open_records(self.root) if self.wants_ledger() else None
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return
     selected = self.selected()
     warnings = [*getattr(self, "harness_warnings", ()), *warnings]
     self.error, self.message = "", "; ".join(warnings)
-    self.all_rows = self.unhidden(work_rows(self.root, records, folders))
+    self.all_rows = self.unhidden(work_rows(self.root, records, folders, ledger))
     self._synced = getattr(self, "_synced", 0) + 1
     self.reconcile_sessions(selected)
 
@@ -773,7 +803,31 @@ class Sidebar:
     """Background read: tracker and manifests (no tmux read)."""
     records = tracker.selected(self.root)
     folders, warnings = mapping.discover(self.root)
-    return work_rows(self.root, records, folders), warnings, synced
+    ledger = tracker.open_records(self.root) if self.wants_ledger() else None
+    return work_rows(self.root, records, folders, ledger), warnings, synced
+
+  def wants_ledger(self):
+    """The open view and a search cover unselected records too."""
+    return getattr(self, "ledger", False) or bool(getattr(self, "query", ""))
+
+  def load_ledger(self):
+    """Read the whole ledger now (entering the open view or a search) unless
+    the held rows already have it; later refreshes keep reading it."""
+    if any(row.get("level1") or row.get("ledger") for row in self.all_rows):
+      return
+    try:
+      ledger = tracker.open_records(self.root)
+      folders, _ = mapping.discover(self.root)
+    except (OSError, ValueError) as exc:
+      self.message = str(exc)
+      return
+    held = {row["record"]["id"]: row for row in self.all_rows}
+    level1 = tracker.first_level(ledger)
+    for row in held.values():
+      row["level1"] = row["record"]["id"] in level1
+    self.all_rows += self.unhidden([
+      row for row in work_rows(self.root, [], folders, ledger) if row["record"]["id"] not in held
+    ])
 
   def fetch_states(self, rows, warnings, synced):
     """Background read: one batched tmux read; the states apply on the loop."""
@@ -1328,13 +1382,24 @@ class Sidebar:
       self.update_origin = head != commit
 
   def filter_rows(self, selected):
+    if self.wants_ledger():
+      self.load_ledger()  # A tracker read begun before the ledger was wanted lacks it.
     self.all_rows.sort(key=work_key)
-    self.rows = [
-      row
-      for row in self.all_rows
-      if row["state"] in ("Alive", "Exited", sessions.UNKNOWN)
-      or not (self.active or row["record"]["status"] == "closed")
-    ]
+    query = getattr(self, "query", "").lower()
+    live = ("Alive", "Exited", sessions.UNKNOWN)
+    if query:  # A search covers every held row, the ledger's included.
+      self.rows = [row for row in self.all_rows
+                   if query in f"{row['record']['id']} {row['record'].get('title', '')}".lower()]
+    elif getattr(self, "ledger", False):  # Open view: first-level open records.
+      self.rows = [row for row in self.all_rows if row["state"] in live
+                   or (row.get("level1") and row["record"]["status"] != "closed")]
+    else:
+      self.rows = [
+        row
+        for row in self.all_rows
+        if not row.get("ledger") and (row["state"] in live
+        or not (self.active or row["record"]["status"] == "closed"))
+      ]
     choices = [i for i, row in enumerate(self.rows) if row["record"]]
     kept = [
       i
@@ -1345,9 +1410,43 @@ class Sidebar:
     if choices:
       self.select((kept or choices)[0])
 
+  def search(self):
+    """/: type to filter the list by id or title; Enter keeps the filter,
+    Esc clears it."""
+    self.searching, self.query = True, getattr(self, "query", "")
+
+  def search_key(self, key, character):
+    """A key while typing a search; False when not searching."""
+    if not getattr(self, "searching", False):
+      return False
+    selected = self.selected()
+    if key == 27:
+      self.searching, self.query = False, ""
+    elif key in (10, 13, curses.KEY_ENTER):
+      self.searching = False
+    elif key in (curses.KEY_BACKSPACE, 127, 8):
+      self.query = self.query[:-1]
+    elif key in (curses.KEY_DOWN, curses.KEY_UP):
+      self.move(1 if key == curses.KEY_DOWN else -1)
+      return True
+    elif character.isprintable() and character:
+      self.query += character
+      self.load_ledger()
+    else:
+      return True
+    self.filter_rows(selected)
+    return True
+
   def toggle_active(self):
     selected = self.selected()
-    self.active = not self.active
+    # a cycles active -> all (selected) -> open (first-level ledger records).
+    if self.active:
+      self.active = False
+    elif not getattr(self, "ledger", False):
+      self.ledger = True
+      self.load_ledger()
+    else:
+      self.active, self.ledger = True, False
     self.filter_rows(selected)
 
   def selected(self):
@@ -1372,7 +1471,10 @@ class Sidebar:
     if view is not None:
       # A read stays while the selection it was opened on stays (refreshes
       # re-select the same row); another selection replaces it.
-      if view[0] == (row and row["record"]["id"]):
+      # A read from the picker stays while the picker still offers that bead.
+      picker = getattr(self, "picker", None) or {}
+      offered = picker.get("step") == "harness" and (picker.get("record") or {}).get("id")
+      if view[0] == (PICKED if offered == view[1] else row and row["record"]["id"]):
         return
       self._bead_view = None
     session = row and row["session"]
@@ -1427,8 +1529,11 @@ class Sidebar:
     except (OSError, ValueError) as exc:
       self.message = str(exc)
       return
-    self._bead_view = (row and row["record"]["id"], record["id"])
-    self.shown = self._viewing = None  # The pane no longer shows a session or details.
+    picker = getattr(self, "picker", None) or {}
+    picked = picker.get("step") == "harness" and picker.get("record") is record
+    self._bead_view = (PICKED if picked else row and row["record"]["id"], record["id"])
+    # The pane shows neither a session nor details: the next show respawns it.
+    self.shown, self._viewing = None, "read"
     self.message = ""
 
   def open(self):
@@ -1458,6 +1563,11 @@ class Sidebar:
       self.choose_agent(row["record"], "work", harness)
       return
     try:
+      if "gmap:show" not in row["record"].get("labels", []):
+        # A ledger row (open view or search) is selected as the picker does.
+        tracker.select(self.root, row["record"]["id"])
+        row["record"].setdefault("labels", []).append("gmap:show")
+        row["ledger"] = False
       row["session"] = self.briefed(sessions.launch(
         self.root, row["record"], row["folder"], harness, agent, **self.warmup_off()
       ))
@@ -1690,8 +1800,10 @@ class Sidebar:
     if key == 27:
       if picker["step"] == "topic":
         self.picker = None
+        self.show()
       elif picker["step"] in ("harness", "title"):
         picker["step"] = "record"
+        self.show()  # A read opened from this step goes with it.
       else:
         if picker.get("loading") is not None:
           picker["loading"].cancel()  # FR 18: Esc while loading abandons the read.
@@ -1837,6 +1949,8 @@ class Sidebar:
       if self.agent_choice
       else self.picker_help[self.picker["step"]]
       if self.picker
+      else [f"{getattr(self, 'key_map', harnesses.ACTIONS)['search']}{self.query}▏ Enter keep  Esc clear"]
+      if getattr(self, "searching", False)
       else [self.help]
     )
     # Reserve the title, message/error lines and every footer line.
@@ -1856,8 +1970,11 @@ class Sidebar:
     if not (self.agent_choice or self.picker):
       # FR 31: the title ends with the warmup toggle's effective key and state.
       keys = getattr(self, "key_map", harnesses.ACTIONS)
-      title = ("Galaxy Map: " + ("active" if self.active else "all")
+      view = "active" if self.active else "open" if getattr(self, "ledger", False) else "all"
+      title = ("Galaxy Map: " + view
                + warmup_suffix(keys, getattr(self, "warmup", True)))
+      if getattr(self, "query", "") and not getattr(self, "searching", False):
+        title += f" · {keys['search']}{self.query}"
       # FR 5: the update hint follows the warmup segment on the main title.
       if getattr(self, "update_installed", False) or getattr(self, "update_origin", False):
         title += update_suffix(keys)
@@ -1935,7 +2052,9 @@ class Sidebar:
     if not (self.keys or self.picker or self.agent_choice or self.error) and not any(
       row["record"] for row in self.rows
     ):
-      empty = "No active work. a shows all" if self.active else tracker.NONE_SELECTED
+      empty = ("No active work. a shows all" if self.active else tracker.NONE_SELECTED)
+      if getattr(self, "query", ""):
+        empty = f'No match for "{self.query}". Esc clears' + (", a shows all" if self.active else "")
       for y, line in enumerate(textwrap.wrap(empty, max(width - 1, 1)), len(drawn) + 1):
         if y >= height - 2:
           break
@@ -2068,6 +2187,8 @@ class Sidebar:
         continue
       if self.picker_key(key):
         continue
+      if self.search_key(code, key if isinstance(key, str) else chr(key) if 32 <= key < 127 else ""):
+        continue
       key = code
       if key == ord(keys["quit"]):
         if getattr(self, "_writes", None):
@@ -2079,6 +2200,9 @@ class Sidebar:
         self.toggle_keys()
       elif key == 27:
         self.keys = False
+        if getattr(self, "query", ""):  # Esc also drops a kept search.
+          self.query = ""
+          self.filter_rows(self.selected())
       elif key in actions:
         # FR 16/21: registry and key warnings stay until a refresh has none.
         self.message = "; ".join(getattr(self, "harness_warnings", ()))

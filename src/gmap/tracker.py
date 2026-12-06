@@ -125,6 +125,24 @@ def candidates(root, label):
                          "--status", "open,in_progress,blocked,deferred", "--sort", "updated"))
 
 
+def open_records(root):
+  """Every active non-decision record of the ledger, selected or not: the
+  open view and the / search read them (each record carries its parent)."""
+  return validate(read(root, "list", "--flat", "--limit", "0", "--exclude-type", "decision",
+                       "--status", "open,in_progress,blocked,deferred", "--sort", "updated"))
+
+
+def first_level(records):
+  """IDs of the records one level below a root: children of a record that
+  has no parent among them, and lone records (no parent, no children).  The
+  roots themselves (area epics) and deeper descendants are left out."""
+  parent = {r["id"]: r.get("parent") for r in records}
+  parents = set(parent.values())
+  return {work for work, up in parent.items()
+          if (up in parent and parent[up] not in parent)
+          or (up not in parent and work not in parents)}
+
+
 def select(root, work_id):
     """Add gmap:show without changing any other record fields."""
     verify(root)

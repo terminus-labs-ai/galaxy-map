@@ -149,9 +149,10 @@ and icon legend.
 | n | Pick a topic and work record, then a harness |
 | w | Toggle the warmup briefing for this sidebar run (the title shows `w Warmup: ON` or `OFF`) |
 | r | Refresh the tracker and manifests |
-| a | Toggle active sessions / all selected work |
+| a | Cycle active sessions → all selected work → open: first-level open beads of the whole ledger (children of a root such as an area epic, and lone beads; no roots, no subtasks) |
 | h | Hide the selected row unless its session is Alive |
 | v | Read the selected bead in the right pane (no session) |
+| / | Search by id or title across the whole ledger; Enter keeps the filter, Esc clears it |
 | Ctrl-d | Close the selected row's tmux session after a y confirmation |
 | ? | Toggle the keys panel and icon legend |
 | q | Detach this frontend client and quit its sidebar |
@@ -184,12 +185,18 @@ restore its row.
 Press v to read the selected bead in the right pane: `bd show` and `bd comments`,
 rooted and read-only like every other tracker read, in `less` with mouse-wheel
 scrolling (`less` must be on PATH). The pane takes focus, so arrows, PgUp/PgDn,
-`/` search and the wheel work at once; q there closes the reader, returns focus
-to the sidebar and leaves the bead's details in the pane. Reading starts no
+`/` search and the wheel work at once; its prompt line says so. q (or Esc,
+where `less` supports `--lesskey-content`) closes the reader, returns focus to
+the sidebar and leaves the bead's details in the pane. Reading starts no
 session, writes no label and changes nothing in the tracker. The read stays
 while that row stays selected (refreshes keep it) and gives way when you select
 another row or start a harness; Enter refocuses it. In the picker's harness
-step, v reads the chosen record before you decide to launch it.
+step, v reads the chosen record before you decide to launch it: q returns to
+that step, where c or x launches it, and Esc out of the step closes the read.
+
+The open view and a search also list beads without `gmap:show` (read once on
+entering them, then on every refresh while they last). c or x on such a row
+adds `gmap:show` and launches, as the picker does; v reads it without either.
 
 Press Ctrl-d on a row with a session to close it. The footer asks
 `Close session for <work_id> · "<title>"?` (a long title ends in …) above
@@ -352,7 +359,7 @@ in the same config file:
 | `up` | `k` | Move selection up |
 | `refresh` | `r` | Refresh the tracker and manifests |
 | `new` | `n` | Open the picker |
-| `active` | `a` | Toggle active / all view |
+| `active` | `a` | Cycle active / all / open view |
 | `hide` | `h` | Hide the selected row |
 | `quit` | `q` | Quit the sidebar |
 | `help` | `?` | Toggle the keys panel |
@@ -360,6 +367,7 @@ in the same config file:
 | `create` | `+` | Create a new record |
 | `warmup` | `w` | Toggle the warmup briefing for this sidebar run |
 | `view` | `v` | Read the bead in the right pane |
+| `search` | `/` | Search the ledger by id or title |
 
 Arrows, Enter, Esc, Ctrl-d and the mouse are fixed and cannot be remapped.
 

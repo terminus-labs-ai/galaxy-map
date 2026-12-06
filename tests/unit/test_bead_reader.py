@@ -64,8 +64,11 @@ class BeadReader(Fixture):
         database = str(self.root.resolve() / ".beads")
         for part in ("--readonly --sandbox --db " + database + " show -- work-b",
                      "--readonly --sandbox --db " + database + " comments -- work-b",
-                     "-R --mouse --wheel-lines=3", "-u BEADS_DIR"):
+                     "-R --mouse --wheel-lines=3", "-u BEADS_DIR",
+                     "'-Pswork-b · q or Esc back · / search · wheel scrolls'"):
             self.assertIn(part, script)
+        dotted = sidebar.reader_command(self.root, dict(id="beads-10.1"), ["true"], ["true"])[4]
+        self.assertIn("-Psbeads-10\\.1 · q", dotted)  # less prompt metacharacters escaped.
         self.assertTrue(script.endswith("true >/dev/null 2>&1; exec echo x"), script)
 
     def test_v_reads_the_selected_bead_without_session_or_write(self):
@@ -102,6 +105,39 @@ class BeadReader(Fixture):
             "display", "-p", "-t", self.viewer, "#{alternate_on}") == "1"))
         sessions.tmux("send-keys", "-t", self.viewer, "q")
         self.assertTrue(self.wait(lambda: self.screen()[:len(WORK_B)] == WORK_B), self.screen())
+
+    def test_esc_returns_the_pane_to_the_details_too(self):
+        if not sidebar.esc_quits(shutil.which("less")):
+            self.skipTest("this less cannot bind a lone Esc")
+        bar = self.bar()
+        self.select(bar, "work-b")
+        bar.read()
+        self.assertTrue(self.wait(lambda: "work-b · q or Esc back" in "\n".join(self.screen())),
+                        self.screen())  # The prompt line says how to leave.
+        sessions.tmux("send-keys", "-t", self.viewer, "Escape")
+        self.assertTrue(self.wait(lambda: self.screen()[:len(WORK_B)] == WORK_B), self.screen())
+
+    def test_leaving_the_picker_harness_step_closes_its_read(self):
+        bar = self.bar()
+        bar.open_picker()
+        bar.picker.update(step="harness", record=self.records[2])
+        bar.picker_key(ord("v"))
+        self.assertEqual(self.respawns(bar.show), [])  # A refresh keeps the read.
+        respawns = self.respawns(lambda: bar.picker_key(27))  # Esc: back to the bead list.
+        self.assertEqual(bar.picker["step"], "record")
+        self.assertEqual(len(respawns), 1, respawns)
+        self.assertNotIn("--mouse", " ".join(respawns[0]))
+        self.assertIsNone(bar._bead_view)
+
+    def test_a_picker_read_survives_with_no_row_selected_only_while_offered(self):
+        bar = self.bar()
+        bar.index = None  # An empty list: the picker read anchors to nothing.
+        bar.open_picker()
+        bar.picker.update(step="harness", record=self.records[2])
+        bar.picker_key(ord("v"))
+        self.assertEqual(self.respawns(bar.show), [])
+        bar.picker = None  # Closed some other way.
+        self.assertEqual(len(self.respawns(bar.show)), 1)
 
     def test_picker_harness_step_reads_without_label_or_launch(self):
         self.records[2]["labels"] = ["project:a"]  # work-c: not selected.

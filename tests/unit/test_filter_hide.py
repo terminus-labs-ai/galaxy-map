@@ -81,7 +81,7 @@ class ActiveFilter(Fixture):
         self.assertEqual(set(self.ids(bar)), {"work-a", "work-b", "work-unknown", "work-inactive"})
         self.assertRegex(self.frame(bar)[0], r"\ball\b")
         self.assertEqual(bar.selected()["record"]["id"], chosen)
-        drive(bar, "a")
+        drive(bar, "a", "a")  # all -> open -> active
         self.assertEqual(set(self.ids(bar)), {"work-a", "work-b", "work-unknown"})
         self.assertEqual(bar.selected()["record"]["id"], chosen)
         drive(bar, "a")
@@ -114,7 +114,7 @@ class ActiveFilter(Fixture):
         drive(bar, "a")
         self.assertEqual(set(self.ids(bar)), {"work-a", "work-b"})
         self.assertRegex(self.frame(bar)[0], r"\ball\b")
-        drive(bar, "a")
+        drive(bar, "a", "a")  # all -> open -> active
         self.assertEqual(bar.rows, [])
         self.assertIsNone(bar.selected())
         self.assertIn("No active work. a shows all", self.frame(bar))
