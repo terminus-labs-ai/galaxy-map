@@ -23,6 +23,7 @@ the starting row is removed and a red error shows) and B9a (q after choosing a
 harness while its write is pending completes the write and launches nothing).
 B6b, B7a, B8b and B10 belong to the unit layer.
 """
+from tests.timing import TIMING_SCALE  # noqa: E402
 import fcntl
 import json
 import os
@@ -39,7 +40,7 @@ import warnings
 from tests.fixtures import Fixture, back_to_sidebar
 from gmap import sessions
 
-REDRAW = 0.200  # The background-work frame bound (B1), seconds
+REDRAW = 0.200 * TIMING_SCALE  # The background-work frame bound (B1), seconds
 WRITE = 3  # The spec's slow substitute write, seconds
 DENIED = "picker write denied"
 STARTING = "starting…"

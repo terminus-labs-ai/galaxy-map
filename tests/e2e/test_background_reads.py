@@ -12,6 +12,7 @@ work is pending the header spinner changes at least every 150 ms; absent when
 idle) and B9 reads part (after q during a read, no bd process started by the
 sidebar remains).  B2, B4, B10 and the tick timeout belong to the unit layer.
 """
+from tests.timing import TIMING_SCALE  # noqa: E402
 import fcntl
 import json
 import os
@@ -32,12 +33,8 @@ from tests.fixtures import Fixture
 from gmap import sessions
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # FR 23
-REDRAW = 0.200  # B1 bound, seconds
-SPIN = 0.150  # B11 bound, seconds
-# Hosted CI runners (macOS especially) stall a process for longer than the bound;
-# CI checks the spinner keeps moving with a looser gap, local runs keep B11.
-if os.environ.get("CI"):
-    SPIN = 0.300
+REDRAW = 0.200 * TIMING_SCALE  # B1 bound, seconds
+SPIN = 0.150 * TIMING_SCALE  # B11 bound, seconds
 READ = 3  # The spec's slow substitute read, seconds
 
 TRACKER = r'''import json, os, pathlib, sys, time
