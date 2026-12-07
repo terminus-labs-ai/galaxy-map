@@ -6,14 +6,14 @@ A terminal cockpit for running several coding agents at once, Claude Code, Codex
 
 It is for people who already use Beads and run more than one agent session in parallel. Galaxy Map never runs tasks for you: it starts native terminals, shows their state and leaves the work to you and the agent.
 
-![Galaxy Map: the work list on the left, a live Claude Code session for the selected bead on the right](docs/screenshot.png)
+![Galaxy Map: the work list on the left, a live Claude Code session for the selected bead on the right](https://raw.githubusercontent.com/terminus-labs-ai/galaxy-map/main/docs/screenshot.png)
 
 ## Quickstart
 
 Requires Python 3.12+, [Beads](https://github.com/gastownhall/beads) (`bd`), tmux, [uv](https://docs.astral.sh/uv/) and at least one agent CLI (`claude`, `codex`, `hermes` or your own) on PATH. Linux and macOS. Claude Code, Codex and Spectre work out of the box; Hermes takes one config table ([Example: Hermes Agent](#example-hermes-agent)).
 
 ~~~bash
-uv tool install git+https://github.com/terminus-labs-ai/galaxy-map.git
+uv tool install galaxy-map   # or: pipx install galaxy-map
 cd <your-tracker-root>   # the folder that holds .beads
 gmap
 ~~~
@@ -743,7 +743,7 @@ The file to edit is `~/.claude/settings.json`. Devin reads user-level hooks from
    gmap hooks
    ~~~
 
-   It prints a JSON object `{"hooks": {...}}` with entries for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `PreToolUse` (matcher `AskUserQuestion|ask_user_question`) and `Stop`. Every command holds the absolute, shell-quoted path of the gmap you ran; run `gmap hooks` again after moving your gmap install. It writes no file and works from any directory. Install gmap as a tool (`uv tool install git+https://github.com/terminus-labs-ai/galaxy-map.git`) rather than running it through `uvx`: a `uvx` gmap lives in uv's cache, and its path changes when the cache is pruned or the package is refreshed, which makes every hook fail silently. The tool's executable at `~/.local/bin/gmap` survives upgrades and cache prunes.
+   It prints a JSON object `{"hooks": {...}}` with entries for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `PreToolUse` (matcher `AskUserQuestion|ask_user_question`) and `Stop`. Every command holds the absolute, shell-quoted path of the gmap you ran; run `gmap hooks` again after moving your gmap install. It writes no file and works from any directory. Install gmap as a tool (`uv tool install galaxy-map`) rather than running it through `uvx`: a `uvx` gmap lives in uv's cache, and its path changes when the cache is pruned or the package is refreshed, which makes every hook fail silently. The tool's executable at `~/.local/bin/gmap` survives upgrades and cache prunes.
 
 2. Merge its output into `~/.claude/settings.json`, keeping any hooks you already have. If the file has no `"hooks"` key, add gmap's `"hooks"` object as it is. If it has one, add each gmap event entry to that event's list, next to your existing entries for that event; do not replace the lists.
 
