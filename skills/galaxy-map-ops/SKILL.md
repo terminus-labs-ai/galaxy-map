@@ -7,7 +7,7 @@ description: Operate Galaxy Map (gmap) as the cross-topic work-session board - l
 
 Galaxy Map (`gmap`) shows live Beads work across a tracker root and runs one managed native terminal (tmux) per work record. It is a board and launcher, not a task runner: it never runs turns, answers prompts, or closes work.
 
-Repo: `github.com/terminus-labs-ai/galaxy-map` (install or update: `uv tool install --force git+https://github.com/terminus-labs-ai/galaxy-map@main`; the command is `gmap` in `~/.local/bin`). Its `README.md` is the reference for every command and config table. This skill is only about *using* it.
+Repo: `github.com/terminus-labs-ai/galaxy-map` (install from PyPI: `uv tool install galaxy-map`; update: `uv tool upgrade galaxy-map`; the command is `gmap` in `~/.local/bin`). Its `README.md` is the reference for every command and config table. This skill is only about *using* it.
 
 ## Prerequisites
 
