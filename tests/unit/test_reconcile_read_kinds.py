@@ -315,6 +315,37 @@ class ReconcileReadKinds(TestCase):
         self.assertTrue(all(tick == sidebar.RECONCILE_TICK_MS for tick in screen.ticks), screen.ticks)
         self.assertFalse(any(ch in SPINNER for frame in screen.frames for ch in line(frame, 0)))
 
+    # -- Beads change outside the sidebar: the tracker is re-read every ----
+    # [sidebar] tracker_seconds, and when a session's turn ends.
+    def active(self, activity):
+        session, state, reason = self.session("work-a", "Alive")
+        self.states["work-a"] = (dict(session, activity=activity), state, reason)
+
+    def test_tracker_is_re_read_on_its_cadence(self):
+        bar = self.settled()
+        tracker = self.tracker_read.call_count
+        self.drive(bar, self.due, DRAIN)  # A reconciliation alone: tmux only.
+        self.assertEqual(self.tracker_read.call_count, tracker)
+        self.clock.advance(sidebar.TRACKER_SECONDS)
+        self.records[0]["status"] = "closed"
+        self.drive(bar, DRAIN, DRAIN)
+        self.assertEqual(self.tracker_read.call_count, tracker + 1)
+        self.assertEqual(next(r for r in bar.all_rows if r["record"]["id"] == "work-a")
+                         ["record"]["status"], "closed")
+
+    def test_a_turn_ending_re_reads_the_tracker(self):
+        self.active("running")
+        bar = self.settled()
+        tracker = self.tracker_read.call_count
+        self.active("running")
+        self.drive(bar, self.due, DRAIN)  # Still running: tmux only.
+        self.assertEqual(self.tracker_read.call_count, tracker)
+        self.active("idle")  # The Stop hook ended the turn.
+        self.drive(bar, self.due, DRAIN)
+        self.assertEqual(self.tracker_read.call_count, tracker + 1)
+        self.drive(bar, self.due, DRAIN)  # Idle stays idle: no further read.
+        self.assertEqual(self.tracker_read.call_count, tracker + 1)
+
 
 class ReconcileCadence(TestCase):
     """FR 13: the reconciliation cadence is user-configured."""
@@ -339,3 +370,10 @@ class ReconcileCadence(TestCase):
                      "[sidebar]\nreconcile_seconds = true\n", "[sidebar\n"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 self.cadence(text)
+
+    def test_tracker_seconds_allows_zero_to_turn_it_off(self):
+        with patch("gmap.sessions.config_path") as path:
+            path.return_value.read_text.return_value = "[sidebar]\ntracker_seconds = 0\n"
+            self.assertEqual(sidebar.reconcile_seconds("tracker_seconds", 30, off=True), 0)
+            path.return_value.read_text.return_value = "[sidebar]\n"
+            self.assertEqual(sidebar.reconcile_seconds("tracker_seconds", 30, off=True), 30)

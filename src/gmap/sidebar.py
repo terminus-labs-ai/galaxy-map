@@ -22,6 +22,7 @@ from gmap import card, harnesses, links, mapping, sessions, tracker, update
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
 RECONCILE_SECONDS = 5  # FR 13 default; config [sidebar] reconcile_seconds.
+TRACKER_SECONDS = 30  # Default; config [sidebar] tracker_seconds, 0 turns it off.
 ORIGIN_CHECK_SECONDS = 900  # FR 4: a git install's ls-remote cadence.
 RECONCILE_TICK_MS = 1000  # Bounded key-read timeout so an idle loop still ticks.
 BUSY_TICK_MS = 100  # FR 23: key-read timeout while background work is pending.
@@ -288,18 +289,20 @@ def wheel_down():
   return getattr(curses, "BUTTON5_PRESSED", curses.REPORT_MOUSE_POSITION)
 
 
-def reconcile_seconds():
-  """FR 13: the user-configured reconciliation cadence, read fresh."""
+def reconcile_seconds(field="reconcile_seconds", default=RECONCILE_SECONDS, off=False):
+  """FR 13: the user-configured reconciliation cadence, read fresh; with
+  `off`, 0 is allowed (the tracker re-read's "never")."""
   path = sessions.config_path()
   try:
     config = tomllib.loads(path.read_text())
   except OSError:
-    return RECONCILE_SECONDS
+    return default
   except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
     raise ValueError(f"sidebar config: cannot parse {path}") from exc
-  value = config.get("sidebar", {}).get("reconcile_seconds", RECONCILE_SECONDS)
-  if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-    raise ValueError(f"sidebar config: invalid reconcile_seconds in {path}")
+  value = config.get("sidebar", {}).get(field, default)
+  if (isinstance(value, bool) or not isinstance(value, (int, float))
+      or value < 0 or (value == 0 and not off)):
+    raise ValueError(f"sidebar config: invalid {field} in {path}")
   return value
 
 
@@ -466,6 +469,13 @@ def short_id(work_id, folder):
   if prefix and work_id.startswith(prefix + "-") and len(work_id) > len(prefix) + 1:
     return work_id[len(prefix) + 1 :]
   return work_id
+
+
+def turn_ended(row, session, state):
+  """A live session left running: its Stop hook (or exit) ended a turn."""
+  if row["state"] != "Alive" or (row.get("session") or {}).get("activity") != "running":
+    return False
+  return state != "Alive" or (session or {}).get("activity") in ("idle", "question")
 
 
 def tier(row):
@@ -748,6 +758,10 @@ class Sidebar:
     self._tokens = set()  # FR 26: unknown-token warnings already shown this run.
     self._results = {}  # Launch links FR 8: result file name -> when first seen.
     self.reconcile_seconds = reconcile_seconds()
+    # Beads change outside the sidebar (agents, intake, a shell): re-read the
+    # tracker on this cadence, and when a session's turn ends (apply_read).
+    self.tracker_seconds = reconcile_seconds("tracker_seconds", TRACKER_SECONDS, off=True)
+    self._tracker_due = time.monotonic() + (self.tracker_seconds or 0)
     self._reconcile = time.monotonic() + self.reconcile_seconds
     self._held_rows = (
       None  # None = no held read; dict = held states; False = held read failed
@@ -830,6 +844,7 @@ class Sidebar:
     """FR 17: the tracker+discovery read (startup, r, post-write); at most
     one at a time, and a request while one runs schedules exactly one
     follow-up.  Its rows then get their own tmux-state read (collect)."""
+    self._tracker_due = time.monotonic() + (getattr(self, "tracker_seconds", 0) or 0)
     if self._read is None:
       self._read = self.runner.submit(self.fetch, (self._synced, self._epoch))
     else:
@@ -1231,8 +1246,11 @@ class Sidebar:
         row for row in self.unhidden(rows) if row["record"]["id"] not in ids
       ] + starts
     held = {row["record"]["id"]: row for row in self.all_rows}
+    ended = False
     for work_id, session, state, reason in states:
       row = held.get(work_id)
+      if warnings is None and row is not None and turn_ended(row, session, state):
+        ended = True
       start = row and row.get("starting")
       if start:
         if start["launched"] is None or tag is None or tag < start["launched"]:
@@ -1244,6 +1262,8 @@ class Sidebar:
         if reason:
           row["reason"] = reason
     self.filter_rows(selected)
+    if ended:  # The agent may have changed its bead: read the tracker.
+      self.request_read()
 
   def reading(self):
     """A background read of either kind, a queued write, a write-dependent
@@ -1370,6 +1390,8 @@ class Sidebar:
       if time.monotonic() >= deadline:
         self._reconcile = time.monotonic() + self.reconcile_seconds
         self.request_states()  # B12: tmux state only, no bd process.
+      if getattr(self, "tracker_seconds", 0) and time.monotonic() >= self._tracker_due:
+        self.request_read()
       return
     held = getattr(self, "_held_rows", None)
     if modal:
