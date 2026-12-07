@@ -1524,8 +1524,11 @@ class Sidebar:
       if selected and self.rows[i]["record"]["id"] == selected["record"]["id"]
     ]
     self.index = None
+    follow = getattr(self, "follow", True)
     if choices:
       self.select((kept or choices)[0])
+      if kept:  # A refresh that keeps the selection keeps a wheel-scrolled view.
+        self.follow = follow
 
   def with_children(self, rows):
     """Each expanded row is followed by its children, one level: the held
@@ -2202,8 +2205,9 @@ class Sidebar:
     )
     # Reserve the title, message/error lines and every footer line.
     body = max(height - len(footer) - 3, 0)
-    if self.follow:
-      self.top = max(0, (self.index or 0) - body + 1)
+    if self.follow:  # Scroll only as far as the selection needs to be seen.
+      index = self.index or 0
+      self.top = min(max(self.top, index - body + 1), index)
     self.top = min(max(self.top, 0), max(0, len(self.rows) - body))
     # Row 0 is the title; record rows start immediately below it.
     first = 1
