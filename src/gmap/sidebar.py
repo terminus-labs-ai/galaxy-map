@@ -553,7 +553,24 @@ def clipped(text, width):
   return result
 
 
-def topic_cell(row):
+# The open view's status order inside a topic: work in hand first.
+STATUS_ORDER = ("in_progress", "blocked", "open", "deferred", "pinned", "hooked", "closed")
+
+
+def topic_key(row):
+  """Topic (unfiled last), status in STATUS_ORDER, then the ID with its
+  numbers compared as numbers (pau-91 before pau-148)."""
+  record, folder = row["record"], row["folder"]
+  status = record.get("status")
+  return (folder is None, folder["name"].lower() if folder else "",
+          STATUS_ORDER.index(status) if status in STATUS_ORDER else len(STATUS_ORDER),
+          [(0, int(part), "") if part.isdigit() else (1, 0, part)
+           for part in re.split(r"(\d+)", record["id"]) if part])
+
+
+def topic_cell(row, tail=False):
+  if tail:
+    return " " * TOPIC_CELLS  # Grouped: the topic heads its group only.
   name = mapping.text(row["folder"]["name"] if row["folder"] else "unfiled")
   if cells(name) > TOPIC_CELLS:
     name = clipped(name, TOPIC_CELLS - 1) + "…"
@@ -651,7 +668,7 @@ class Palette:
         break
 
 
-def row_draw(palette, screen, y, row, id_width, limit, selected):
+def row_draw(palette, screen, y, row, id_width, limit, selected, tail=False):
   """Draw one work row: gray topic, colored session and bead icons, gray short
   ID, bold title, gray reason. Truncation drops the reason first, then ends
   the title with an ellipsis; the icon and ID columns never shift (FR 1-7)."""
@@ -672,7 +689,7 @@ def row_draw(palette, screen, y, row, id_width, limit, selected):
   short = mapping.text(short_id(record["id"], row["folder"]))
   title = mapping.text(record["title"])
   reason = mapping.text(row["reason"]) if row["reason"] else ""
-  topic = topic_cell(row)
+  topic = topic_cell(row, tail)
   fixed = TOPIC_CELLS + 6 + id_width
   if cells(title) > limit - fixed:
     title, reason = clipped(title, max(limit - fixed - 1, 0)) + "…", ""
@@ -1427,9 +1444,11 @@ class Sidebar:
     if query:  # A search covers every held row, the ledger's included.
       self.rows = [row for row in self.all_rows
                    if query in f"{row['record']['id']} {row['record'].get('title', '')}".lower()]
-    elif getattr(self, "ledger", False):  # Open view: first-level open records.
-      self.rows = [row for row in self.all_rows if row["state"] in live
-                   or (row.get("level1") and row["record"]["status"] != "closed")]
+    elif getattr(self, "ledger", False):  # Open view: first-level open records,
+      # grouped by topic, then by status, then by ID.
+      self.rows = sorted((row for row in self.all_rows if row["state"] in live
+                          or (row.get("level1") and row["record"]["status"] != "closed")),
+                         key=topic_key)
     else:
       self.rows = [
         row
@@ -1437,6 +1456,10 @@ class Sidebar:
         if not row.get("ledger") and (row["state"] in live
         or not (self.active or row["record"]["status"] == "closed"))
       ]
+    # The open view names each topic once, on its group's first row.
+    self._tails = {index for index in range(1, len(self.rows))
+                   if getattr(self, "ledger", False) and not query
+                   and self.rows[index]["folder"] == self.rows[index - 1]["folder"]}
     choices = [i for i, row in enumerate(self.rows) if row["record"]]
     kept = [
       i
@@ -2146,6 +2169,7 @@ class Sidebar:
           id_width,
           width - 1,
           self.top + y - first == self.index,
+          self.top + y - first in getattr(self, "_tails", ()),
         )
     if not (self.keys or self.picker or self.agent_choice or self.error) and not any(
       row["record"] for row in self.rows

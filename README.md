@@ -149,7 +149,7 @@ and icon legend.
 | n | Pick a topic and work record, then a harness |
 | w | Toggle the warmup briefing for this sidebar run (the title shows `w Warmup: ON` or `OFF`) |
 | r | Refresh the tracker and manifests |
-| a | Cycle active sessions → show (all gmap:show work) → open: first-level open beads of the whole ledger (children of a root such as an area epic, and lone beads; no roots, no subtasks) |
+| a | Cycle active sessions → show (all gmap:show work) → open: first-level open beads of the whole ledger (children of a root such as an area epic, and lone beads; no roots, no subtasks), grouped by topic (named once per group, unfiled last), then by status (in progress, blocked, open, deferred), then by ID |
 | h | Hide the selected row unless its session is Alive |
 | v | Read the selected bead in the right pane (no session) |
 | / | Search by id or title across the whole ledger; Enter keeps the filter, Esc clears it |
