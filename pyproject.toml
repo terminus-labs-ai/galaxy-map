@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "galaxy-map"
 version = "0.1.0"
-description = "Terminal cockpit for running Claude Code, Codex and Spectre sessions bound to Beads tasks"
+description = "Terminal cockpit for running Claude Code, Codex, Hermes Agent and Spectre sessions bound to Beads tasks"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
