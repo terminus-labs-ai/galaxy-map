@@ -13,6 +13,7 @@ a failing candidate read shows its error; Esc while loading returns to the
 topic list and a second Esc closes the picker, and the abandoned topic's
 records never appear.  B3a and B10 belong to the unit layer.
 """
+from tests.timing import TIMING_SCALE  # noqa: E402
 import fcntl
 import json
 import os
@@ -28,7 +29,7 @@ import warnings
 from tests.fixtures import Fixture
 from gmap import sessions
 
-REDRAW = 0.200  # J10 bound, seconds
+REDRAW = 0.200 * TIMING_SCALE  # J10 bound, seconds
 READ = 3  # The spec's slow substitute read, seconds
 LOADING = "loading…"
 

@@ -51,7 +51,10 @@ def back_to_sidebar(root, timeout=8):
 
 class Fixture(TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="gmap-test-", dir=os.path.realpath(tempfile.gettempdir()))
+        # ignore_cleanup_errors: a pane process killed by kill-server can still be
+        # writing under root while the directory is removed.
+        self.temp = tempfile.TemporaryDirectory(prefix="gmap-test-", dir=os.path.realpath(tempfile.gettempdir()),
+                                                ignore_cleanup_errors=True)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "root"
         self.root.mkdir()

@@ -165,6 +165,30 @@ class PlatformLaunch(Fixture):
         self.assertEqual(bar.message, "Closed session for work-a")
         self.assertIsNone(sessions.inspect(self.root, "work-a"))
 
+    # gmap-153 --------------------------------------------------------------
+    def test_reservation_reads_owned_at_every_tmux_step(self):
+        """A concurrent unlocked reader (inspect) must never observe the
+        reserved session with missing or partial ownership tags: the session
+        and every tag go in one tmux call.  The probe runs the real inspect
+        after every tmux call launch makes; inspect's own list-panes read
+        goes through subprocess.run, not sessions.tmux, so it cannot
+        re-enter the probe."""
+        errors = []
+        real = sessions.tmux
+
+        def probe(*args, **kwargs):
+            result = real(*args, **kwargs)
+            try:
+                sessions.inspect(self.root, "work-a")
+            except ValueError as exc:
+                errors.append(str(exc))
+            return result
+
+        with patch.object(sessions, "tmux", probe):
+            session = self.start(warmup=False)
+        self.assertIsNotNone(session)
+        self.assertEqual(errors, [])
+
     # AC2 -----------------------------------------------------------------
     def test_unsupported_platform_fails_before_any_tmux_session(self):  # AC2-r2
         self.platform("plan9")

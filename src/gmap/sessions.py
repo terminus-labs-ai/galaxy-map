@@ -955,6 +955,10 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
       "SR2_SCOPE_UNIT=" + unit,
     ]
   # Reserve before launching. Failure leaves evidence; never blindly retry.
+  # The session and its ownership tags go in one tmux invocation: a
+  # concurrent unlocked reader (inspect) can run between calls, and a
+  # session it sees without the tags reads as foreign (gmap-153).
+  reserved = "=" + name + ":"
   pane = tmux(
     "new-session",
     "-d",
@@ -967,16 +971,25 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
     "#{pane_id}",
     "sleep",
     "86400",
+    *[
+      part
+      for key, value in dict(
+        root=json.dumps(str(root)),
+        work=json.dumps(record["id"]),
+        harness=harness,
+        workspace=json.dumps(str(cwd)),
+        ready="unknown",
+      ).items()
+      for part in (";", "set-option", "-p", "-t", reserved, "@gmap-" + key, value)
+    ],
+    ";",
+    "set-option",
+    "-w",
+    "-t",
+    reserved,
+    "remain-on-exit",
+    "on",
   )
-  for key, value in dict(
-    root=json.dumps(str(root)),
-    work=json.dumps(record["id"]),
-    harness=harness,
-    workspace=json.dumps(str(cwd)),
-    ready="unknown",
-  ).items():
-    tmux("set-option", "-p", "-t", pane, "@gmap-" + key, value)
-  tmux("set-option", "-w", "-t", pane, "remain-on-exit", "on")
   # Amendment 3 (gmap-152): the pane is still the sleep placeholder here, so
   # the pause precedes the respawn step; @gmap-ready stays "unknown" until the
   # respawn that succeeded.  On the fork failure the attempt is retried on the
