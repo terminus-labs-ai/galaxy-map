@@ -1,11 +1,13 @@
-"""gmap-41: the right pane shows the selected bead's details when its row has
-no active session; an active session still wins; selection changes update it.
+"""gmap-41: the right pane shows the selected bead when its row has no active
+session (its card, gmap.card, with the plain details as the pane's fallback
+command); an active session still wins; selection changes update it.
 
 Boundaries substituted: the tracker (fixture `bd`), the native harnesses
 (fixture executables), tmux (a private socket server) and the curses terminal
 (the scripted Screen).  Expected strings are spelled out here, never read from
 gmap.sidebar.
 """
+import json
 import sys
 import time
 from pathlib import Path
@@ -49,13 +51,19 @@ class RightPaneDetails(Fixture):
         return [list(call.args) for call in tmux.call_args_list if call.args[0] == "respawn-pane"]
 
     def pane(self, expected):
-        """The viewer pane's visible lines once they start with expected."""
-        deadline = time.monotonic() + 5
+        """The card for expected's work ID once the viewer shows it: its band
+        line, then whether the no-session hint is on screen."""
+        deadline, band = time.monotonic() + 5, f"{expected[0]} ▏"
         while True:
             lines = sessions.tmux("capture-pane", "-p", "-t", self.viewer).splitlines()
-            if lines[:len(expected)] == expected or time.monotonic() >= deadline:
-                return lines[:len(expected)]
+            top = lines[0].lstrip() if lines else ""
+            if top.startswith(band) or time.monotonic() >= deadline:
+                return top[:len(band)], any(
+                    "No agent session · start one: c Claude · x Codex · s Spectre" in line for line in lines)
             time.sleep(.03)
+
+    def shows(self, expected):
+        self.assertEqual(self.pane(expected), (f"{expected[0]} ▏", True))
 
     def reads(self):
         return (self.root / "reads.log").read_text().splitlines()
@@ -66,7 +74,7 @@ class RightPaneDetails(Fixture):
         self.assertEqual(len(respawns), 1, respawns)
         self.assertEqual(respawns[0][-len(WORK_D):], WORK_D)
         # The real viewer command prints every line, start hint last.
-        self.assertEqual(self.pane(WORK_D), WORK_D)
+        self.shows(WORK_D)
         self.assertIsNone(bar.shown)  # Details are not a terminal Enter can focus.
         bar.open()
         self.assertEqual(bar.message, "No managed terminal to open")
@@ -96,13 +104,13 @@ class RightPaneDetails(Fixture):
     def test_switching_between_session_less_rows_updates_the_pane(self):
         bar = self.bar()
         self.select(bar, "work-b")
-        self.assertEqual(self.pane(WORK_B), WORK_B)
+        self.shows(WORK_B)
         respawns = self.select(bar, "work-d")
         self.assertEqual(len(respawns), 1, respawns)
-        self.assertEqual(self.pane(WORK_D), WORK_D)
+        self.shows(WORK_D)
         respawns = self.select(bar, "work-b")
         self.assertEqual(len(respawns), 1, respawns)
-        self.assertEqual(self.pane(WORK_B), WORK_B)
+        self.shows(WORK_B)
         # Re-selecting the row already shown does not respawn the pane.
         self.assertEqual(self.select(bar, "work-b"), [])
 
@@ -116,14 +124,20 @@ class RightPaneDetails(Fixture):
         self.assertEqual(len(respawns), 1, respawns)
         self.assertNotIn("attach-session", respawns[0])
         self.assertEqual(respawns[0][-len(WORK_B):], WORK_B)
-        self.assertEqual(self.pane(WORK_B), WORK_B)
+        self.shows(WORK_B)
 
-    def test_details_issue_no_tracker_reads(self):
+    def test_details_read_the_tracker_only_read_only_from_the_pane(self):
         bar = self.bar()
-        before = self.reads()
-        for work_id in ("work-b", "work-d", "work-b", "work-a", "work-d"):
-            self.select(bar, work_id)
-        self.assertEqual(self.reads(), before)
+        before = len(self.reads())
+        with patch("gmap.tracker.invoke", wraps=sidebar.tracker.invoke) as invoke:
+            for work_id in ("work-b", "work-d", "work-b", "work-a", "work-d"):
+                self.select(bar, work_id)
+        self.assertEqual(invoke.call_count, 0)  # The sidebar itself reads nothing.
+        self.shows(WORK_D)
+        reads = [json.loads(line) for line in self.reads()[before:]]
+        self.assertTrue(reads)
+        self.assertTrue(all(r[:2] == ["--readonly", "--sandbox"] for r in reads), reads)
+        self.assertEqual({r[r.index("--json") + 1] for r in reads}, {"show", "comments", "history"})
 
     def test_notes_summary_is_the_latest_paragraph_cut_to_300_characters(self):
         self.records[-1]["notes"] = "Old paragraph.\n\n" + "x" * 400
@@ -144,5 +158,7 @@ class RightPaneDetails(Fixture):
         bar = self.bar()
         respawns = self.select(bar, "work-d")
         lines = respawns[0][-len(WORK_D) - 1:]
-        self.assertEqual(lines[2:4], ["Status: blocked", "Opened: 2026-11-02 · Updated: 2026-12-06"])
+        expected = [sidebar.card.local(t) for t in ("2026-11-02T09:15:00Z", "2026-12-06T21:00:00Z")]
+        self.assertEqual(lines[2:4], ["Status: blocked", "Opened: {} · Updated: {}".format(*expected)])
+        self.assertRegex(expected[0], r"^2026-11-0[12] \d\d:\d\d$")  # Local time, to the minute.
 

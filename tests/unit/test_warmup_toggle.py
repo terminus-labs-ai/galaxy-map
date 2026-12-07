@@ -62,7 +62,7 @@ IDLE_CLI = ("import os, time\nprint(\"booting\", flush=True)\ntime.sleep(1)\n"
 NEVER_IDLE_CLI = 'import os\nprint("working", flush=True)\n' + READ_STDIN
 
 # FR 14/22: today's help line, unchanged by the toggle.
-HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
+HELP = "c Claude x Codex s Spectre"  # The footer's last line: its harnesses.
 TITLE_ON = "Galaxy Map: active · w Warmup: ON"
 TITLE_OFF = "Galaxy Map: active · w Warmup: OFF"
 START_LINE = "c / x / s           start Claude / Codex / Spectre"
@@ -220,7 +220,7 @@ class WarmupToggle(Fixture):
         self.config(PRESETS + '[harness.wren]\nkey = "w"\ncommand = ["wren"]\n')
         bar = sidebar.Sidebar(self.root, self.viewer)
         frames = self.press(bar, "q")
-        self.assertEqual(frames[0][-3], 'keys: warmup = "w" takes harness wren\'s key; wren skipped. '
+        self.assertEqual(frames[0][-4], 'keys: warmup = "w" takes harness wren\'s key; wren skipped. '
                                         "Change the default for warmup or [harness.wren].key")
         self.assertNotIn("wren", bar.registry)
 
@@ -268,7 +268,7 @@ class WarmupToggle(Fixture):
         self.executable("claude", ARGV_RECORDER)
         bar = self.bar(select="work-b")
         frames = self.press(bar, "c", "q")
-        self.assertEqual(frames[-1][-3], TOKEN)
+        self.assertEqual(frames[-1][-4], TOKEN)
         self.assertEqual((bar.message, self.stderr), (TOKEN, ""))
         self.assertEqual(self.argv("work-b"), ["--model", "opus", "Brief work-b {bead_foo}"])
         ids = [row["record"]["id"] for row in bar.rows]
@@ -284,7 +284,7 @@ class WarmupToggle(Fixture):
         with patch("gmap.warmup.render", side_effect=ValueError("forced render failure")):
             frames = self.press(bar, "c", "q")
         warning = "warmup: forced render failure; launched without briefing"
-        self.assertEqual(frames[-1][-3], warning)
+        self.assertEqual(frames[-1][-4], warning)
         self.assertEqual((bar.message, self.stderr), (warning, ""))
         self.assertEqual(self.argv("work-a"), ["--model", "opus"])
 

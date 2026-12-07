@@ -12,7 +12,7 @@ import threading
 import time
 import warnings
 
-from tests.fixtures import Fixture
+from tests.fixtures import Fixture, back_to_sidebar
 from gmap import sessions
 
 
@@ -205,6 +205,7 @@ for line in sys.stdin:
         os.write(fd, b"\r")
         self.state("Galaxy Map")
         first = self.assert_native("work-a", "miranda", "a")
+        back_to_sidebar(self.root)
         os.write(fd, b"j")
         self.until(lambda: "work-b Current B" in self.screen() and
                    re.search(r"\x1b\[[0-9;]*7[0-9;]*m[^\n]*work-b", self.screen(styled=True)),
@@ -219,6 +220,7 @@ for line in sys.stdin:
         self.state("Galaxy Map")
         # Sorted roster: Miranda up twice selects EDI.
         second = self.assert_native("work-b", "edi", "b")
+        back_to_sidebar(self.root)
         before = self.launches()
         os.write(fd, b"s")
         self.chooser()
@@ -250,6 +252,7 @@ for line in sys.stdin:
         os.write(fd, b"\r")
         self.state("Galaxy Map")
         self.assert_native("work-c", "miranda", "a")
+        back_to_sidebar(self.root)
         expected = json.loads(json.dumps(self.original_data))
         expected["records"][2]["labels"].append("gmap:show")
         self.assertEqual(self.durable(), expected)
@@ -291,6 +294,7 @@ for line in sys.stdin:
         # row is work-b (in_progress sorts first), as j2 establishes.
         self.state("Galaxy Map")
         self.assert_native("work-b", "miranda", "b")
+        back_to_sidebar(self.root)
         os.write(fd, b"j")  # Move the selection to work-a, as j2 does.
         self.until(lambda: "work-a Current A" in self.screen() and
                    re.search(r"\x1b\[[0-9;]*7[0-9;]*m[^\n]*work-a",
@@ -301,6 +305,7 @@ for line in sys.stdin:
         os.write(fd, b"\r")
         self.state("Galaxy Map")
         self.assert_native("work-a", "tali", "a")
+        back_to_sidebar(self.root)
         # The sidebar holds the root controller, so a CLI start is rejected
         # while it runs; the launches stay untouched either way.
         self.cli("start", "work-a", "--harness", "spectre", "--agent", "diego", ok=False)

@@ -65,7 +65,7 @@ class PickerFooter(Fixture):
         self.has(text, r"id", r"title", r"filter", r"\+\s*create", r"esc\s*back",
                  r"enter", r"q\s*quit")
         self.navigation(text)
-        self.assertNotIn(sidebar.HELP, text)
+        self.assertNotIn(sidebar.HELP[0], text)
 
     def title_footer(self, text):
         self.has(text, r"printable|type|text", r"backspace", r"enter\s*create", r"esc\s*back")
@@ -77,7 +77,7 @@ class PickerFooter(Fixture):
 
     def test_normal_work_footer_and_first_row_focus_are_preserved(self):
         screen = self.run_keys("q")
-        self.assertEqual(screen.frames[0][-1], sidebar.HELP)
+        self.assertEqual(screen.frames[0][-2:], sidebar.HELP)
         self.assertEqual(screen.focus[0], [1])  # Flat list: the first row sits right below the title.
         self.assertEqual(self.writes(), [])
 
@@ -86,7 +86,7 @@ class PickerFooter(Fixture):
         text = self.footer(screen)
         self.navigation(text)
         self.has(text, r"enter", r"esc\s*(cancel|back)", r"q\s*quit")
-        self.assertNotIn(sidebar.HELP, text)
+        self.assertNotIn(sidebar.HELP[0], text)
         self.assertNotRegex(text.lower(), r"c\s*claude|\+\s*create")
         self.assertEqual(self.writes(), [])
 
@@ -116,7 +116,7 @@ class PickerFooter(Fixture):
         screen = self.run_keys("n", 10, 10, "q")
         self.has(self.footer(screen), r"c\s*claude", r"x\s*codex", r"s\s*spectre",
                  r"esc\s*back", r"q\s*quit")
-        self.assertNotIn(sidebar.HELP, self.footer(screen))
+        self.assertNotIn(sidebar.HELP[0], self.footer(screen))
         self.assertNotRegex(self.footer(screen).lower(), r"\+\s*create|n\s*new")
         self.assertEqual(self.writes(), [])
 
@@ -126,7 +126,7 @@ class PickerFooter(Fixture):
         self.record_footer(self.footer(screen, 4))
         self.navigation(self.footer(screen, 5))
         self.has(self.footer(screen, 5), r"esc\s*(back|cancel)")
-        self.assertEqual(screen.frames[6][-1], sidebar.HELP)
+        self.assertEqual(screen.frames[6][-2:], sidebar.HELP)
         self.assertEqual(screen.focus[6], screen.focus[0])
         self.assertEqual(self.bar.selected()["record"]["id"], before)
         self.assertEqual(self.writes(), [])
@@ -136,13 +136,13 @@ class PickerFooter(Fixture):
             with self.subTest(title=title):
                 screen = self.run_keys("n", 10, "+", *title, 10, 27, 27, "q")
                 self.record_footer(self.footer(screen, 4 + len(title)))
-                self.assertEqual(screen.frames[-1][-1], sidebar.HELP)
+                self.assertEqual(screen.frames[-1][-2:], sidebar.HELP)
         self.assertEqual(self.writes(), [])
 
     def test_successful_launch_restores_work_footer_and_only_selection_label_write(self):
         mapping = (self.root / "a/.gmap.yaml").read_text()
         screen = self.run_keys("n", 10, 10, "c", "q")
-        self.assertEqual(screen.frames[-1][-1], sidebar.HELP)
+        self.assertEqual(screen.frames[-1][-2:], sidebar.HELP)
         self.assertIsNotNone(sessions.inspect(self.root, "work-c"))
         self.assertEqual(self.bar.selected()["record"]["id"], "work-c")
         self.assertEqual(len(self.writes()), 1)
@@ -154,7 +154,7 @@ class PickerFooter(Fixture):
     def test_failed_launch_restores_work_footer_without_extra_tracker_write(self):
         with patch("gmap.sessions.shutil.which", return_value=None):
             screen = self.run_keys("n", 10, 10, "c", "q")
-        self.assertEqual(screen.frames[-1][-1], sidebar.HELP)
+        self.assertEqual(screen.frames[-1][-2:], sidebar.HELP)
         self.assertIn("native harness unavailable", " ".join(screen.frames[-1]))
         self.assertIsNone(sessions.inspect(self.root, "work-c"))
         self.assertEqual(len(self.writes()), 1)
@@ -174,7 +174,7 @@ class PickerFooter(Fixture):
         self.assertNotIn("gmap:show", next(r for r in records if r["id"] == "work-c")["labels"])
         self.has(self.footer(screen), r"c\s*claude", r"x\s*codex", r"s\s*spectre",
                  r"esc\s*back", r"q\s*quit")
-        self.assertNotIn(sidebar.HELP, self.footer(screen))
+        self.assertNotIn(sidebar.HELP[0], self.footer(screen))
 
     def test_complete_footers_fit_normal_width_and_small_frames_stay_bounded(self):
         keys = ("n", 10, "+", 27, 10, 27, 27, 27, "q")
@@ -182,7 +182,7 @@ class PickerFooter(Fixture):
             with self.subTest(width=width):
                 screen = self.run_keys(*keys, width=width)
                 self.assertFalse(screen.overflow, "a write ran past the window width")
-                self.assertEqual(screen.frames[-1][-1], sidebar.HELP[:width - 1])
+                self.assertEqual(screen.frames[-1][-2:], [line[:width - 1] for line in sidebar.HELP])
                 if width == sidebar.WIDTH:
                     for cut, visible in zip(screen.cut_frames, screen.frames):
                         self.assertTrue(all(len(line) <= 57 for line in visible[-4:]), visible[-4:])

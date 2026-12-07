@@ -145,11 +145,11 @@ and icon legend.
 | Up/Down or k/j, mouse click | Select a record and show its terminal |
 | Mouse wheel | Scroll the sidebar list and the agent window |
 | Enter | Focus the native terminal |
-| c / x / s | Start Claude / Codex, or choose a Spectre agent |
+| c / x / s | Start Claude / Codex, or choose a Spectre agent; the session takes the focus (not while a paste briefing is pending) |
 | n | Pick a topic and work record, then a harness |
 | w | Toggle the warmup briefing for this sidebar run (the title shows `w Warmup: ON` or `OFF`) |
 | r | Refresh the tracker and manifests |
-| a | Cycle active sessions → show (all gmap:show work) → open: first-level open beads of the whole ledger (children of a root such as an area epic, and lone beads; no roots, no subtasks) |
+| a | Cycle active sessions → show (all gmap:show work) → open: first-level open beads of the whole ledger (children of a root such as an area epic, and lone beads; no roots, no subtasks), grouped by topic (named once per group, unfiled last), then by status (in progress, blocked, open, deferred), then by ID |
 | h | Hide the selected row unless its session is Alive |
 | v | Read the selected bead in the right pane (no session) |
 | / | Search by id or title across the whole ledger; Enter keeps the filter, Esc clears it |
@@ -164,6 +164,14 @@ reads run no tracker command and never wait behind a running Refresh. A
 failed reconciliation keeps the previous rows and shows the error, as a failed
 Refresh does. While the topic picker, agent chooser, keys panel or close prompt
 is open, automatic results are held and applied when it closes.
+
+Beads also change outside the sidebar: an agent closes its bead, an intake
+triages one, you edit one in a shell. So the tracker is also re-read whenever
+a session's turn ends, that is, a live session whose activity was running
+turns idle or question, or exits; the `Stop` hook in
+[Activity hooks](#activity-hooks) is what reports a turn's end. To also catch
+changes made outside sessions, set `tracker_seconds` under `[sidebar]` (for
+example 30) for a background re-read on that cadence; it is off by default.
 
 When a newer gmap is available, the main title ends with
 ` · Update: <quit key>, gmap` after the warmup segment — quit the sidebar and
@@ -182,17 +190,29 @@ prompt closes, when one is open). Hiding leaves native sessions, panes,
 processes and history intact. Select the bead again through the picker to
 restore its row.
 
-Press v to read the selected bead in the right pane: `bd show` and `bd comments`,
-rooted and read-only like every other tracker read, in `less` with mouse-wheel
-scrolling (`less` must be on PATH). The pane takes focus, so arrows, PgUp/PgDn,
-`/` search and the wheel work at once; its prompt line says so. q (or Esc,
-where `less` supports `--lesskey-content`) closes the reader, returns focus to
-the sidebar and leaves the bead's details in the pane. Reading starts no
-session, writes no label and changes nothing in the tracker. The read stays
-while that row stays selected (refreshes keep it) and gives way when you select
-another row or start a harness; Enter refocuses it. In the picker's harness
-step, v reads the chosen record before you decide to launch it: q returns to
-that step, where c or x launches it, and Esc out of the step closes the read.
+The bead's card is what the right pane shows for a row without a session: a
+band colored by status (id, status, priority, type, area, age), a box with the
+title, author, assignee, parent, last update, tags and the latest comment, a
+line saying there is no agent session and which keys start one, then the
+description (and close reason), notes, the conversation (each comment with
+its author and time) and a timeline of tracker events from `bd history
+--events`, grouped by minute and actor, with gmap's own labels left out. The
+card is read by `python -m gmap.card` from `bd show`, `bd comments` and `bd
+history`, rooted and read-only like every other tracker read, in the pane's
+process (the sidebar itself reads nothing), and shown in `less` (`less` must
+be on PATH) with mouse-wheel scrolling.
+
+Press v to focus the card: arrows, PgUp/PgDn, `/` search and the wheel work at
+once, and its prompt line says so. q (or Esc Esc, where `less` supports
+`--lesskey-content`) closes it and returns focus to the sidebar. On a row with
+a session, v shows the card in place of the terminal, its line names the
+session's agent and state (`Claude session: Idle`), and q puts the terminal
+back. Reading starts no session, writes no label and changes nothing in the
+tracker. A read stays while that row stays selected (refreshes keep it) and
+gives way when you select another row or start a harness; Enter refocuses it.
+In the picker's harness step, v reads the chosen record before you decide to
+launch it: q returns to that step, where c or x launches it, and Esc out of the
+step closes the read.
 
 The open view and a search also list beads without `gmap:show` (read once on
 entering them, then on every refresh while they last). c or x on such a row
@@ -257,7 +277,7 @@ keeps the same bead ID distinct across vault roots; tmux-unsafe ID characters
 are percent-encoded. Existing owned sessions remain discoverable through their
 pane ownership labels. Internal frontend and lock identities retain their names.
 
-The right pane shows the selected work's session when it has one. When it has none (or its session state is Unknown), the pane shows that bead's details instead: ID, title, status, assignee and a notes summary (the latest notes paragraph, cut to 300 characters), followed by the start hint. The details come from the records the sidebar already holds, so selecting work reads nothing extra from the tracker; they follow the selection, not the mouse pointer.
+The right pane shows the selected work's session when it has one. When it has none (or its session state is Unknown), the pane shows that bead's card (above). The pane's fallback, run when the card is closed with q or `less` is missing, is the plain details from the records the sidebar already holds: ID, title, status, opened and updated times, assignee and a notes summary (the latest notes paragraph, cut to 300 characters), followed by the start hint. The pane follows the selection, not the mouse pointer.
 
 From the native terminal, return to the sidebar with the native tmux keys
 Ctrl-b then ; (last pane), Ctrl-b then an arrow key, or a mouse click on the

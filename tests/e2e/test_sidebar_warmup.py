@@ -23,7 +23,7 @@ import time
 import warnings
 from pathlib import Path
 
-from tests.fixtures import Fixture
+from tests.fixtures import Fixture, back_to_sidebar
 from gmap import sessions, sidebar
 
 CLAUDE = '[harness.claude]\ncommand = ["claude", "--model", "opus"]\n[harness.codex]\n'
@@ -50,7 +50,7 @@ IDLE_CLI = ("import os, time\nprint(\"booting\", flush=True)\ntime.sleep(2)\n"
             'print("ready> ", end="", flush=True)\n' + READ_STDIN)
 NEVER_IDLE_CLI = 'import os\nprint("working", flush=True)\n' + READ_STDIN
 # FR 14/22: today's help line, whatever the toggle says.
-HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
+HELP = "c Claude x Codex s Spectre"  # The footer's last line: its harnesses.
 TITLE_ON = "Galaxy Map: show · w Warmup: ON"
 TITLE_OFF = "Galaxy Map: show · w Warmup: OFF"
 BRIEF_A = (
@@ -213,6 +213,7 @@ class SidebarWarmup(Fixture):
         session = self.until(lambda: self.alive("work-a"), "work-a start")
         self.wait_output(session, "NATIVE")
         self.assertEqual(json.loads(self.argv_log.read_text()), ["--model", "opus", BRIEF_A])
+        back_to_sidebar(self.root)
         os.write(fd, b"w")
         self.until(lambda: self.title() == TITLE_OFF, "warmup OFF")
         os.write(fd, b"j")  # Alive work-a now sorts first; work-b is below it.
@@ -221,6 +222,7 @@ class SidebarWarmup(Fixture):
         session = self.until(lambda: self.alive("work-b"), "work-b start")
         self.wait_output(session, "NATIVE")
         self.assertEqual(json.loads(self.argv_log.read_text()), ["--model", "opus"])
+        back_to_sidebar(self.root)
         os.write(fd, b"q")
         self.assertEqual(self.wait_exit(pid), 0)
 

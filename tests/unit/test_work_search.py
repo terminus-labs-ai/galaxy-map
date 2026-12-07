@@ -90,3 +90,23 @@ class WorkSearch(Fixture):
         drive(bar, "a")
         self.assertTrue(bar.active)
         self.assertFalse(any(row.get("ledger") for row in bar.rows))
+    def test_open_view_groups_by_topic_then_status_then_id(self):
+        self.records += [
+            dict(id="work-10", title="Ten", status="open", labels=["project:a"]),
+            dict(id="work-9", title="Nine", status="open", labels=["project:a"]),
+            dict(id="work-e", title="Busy", status="in_progress", labels=["project:a"]),
+            dict(id="loose-1", title="Loose", status="open", labels=[]),
+        ]
+        self.save()
+        bar = sidebar.Sidebar(self.root, self.viewer)
+        frames = drive(bar, "a", "a")
+        # a: in_progress, then open by number (9 before 10), then deferred; b; unfiled last.
+        self.assertEqual(self.ids(bar), ["work-e", "work-9", "work-10", "work-a", "work-c",
+                                         "work-b", "loose-1"])
+        rows = [line for line in frames[-1][1:8]]
+        self.assertTrue(rows[0].startswith("a "), rows)
+        self.assertTrue(all(line.startswith(" " * 10) for line in rows[1:5]), rows)
+        self.assertTrue(rows[5].startswith("b "), rows)
+        self.assertTrue(rows[6].startswith("unfiled"), rows)
+        drive(bar, "a")  # Back to active: no group blanks remain.
+        self.assertEqual(bar._tails, set())

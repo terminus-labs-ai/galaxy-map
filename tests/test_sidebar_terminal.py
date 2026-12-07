@@ -9,7 +9,7 @@ import threading
 import time
 from unittest.mock import patch
 import warnings
-from fixtures import Fixture
+from fixtures import Fixture, back_to_sidebar
 from gmap import sessions, sidebar
 
 
@@ -110,9 +110,11 @@ class SidebarTerminal(Fixture):
         os.write(fd, b"x")  # Start Codex for the selected first row: in_progress work-b sorts first.
         second = self.until(lambda: self.alive("work-b"), "work-b start")
         self.until(lambda: self.displayed() == [second["name"]], "work-b displayed")
+        back_to_sidebar(self.root)
         os.write(fd, b"jc")  # Keyboard selection, then Start Claude.
         first = self.until(lambda: self.alive("work-a"), "work-a start")
         self.until(lambda: self.displayed() == [first["name"]], "work-a displayed")
+        back_to_sidebar(self.root)
         self.assertEqual(sessions.inspect(self.root, "work-b"), second)
         viewer = self.panes()[1][0]
         os.write(fd, b"\r")  # Enter focuses the native terminal.
@@ -155,9 +157,10 @@ class SidebarTerminal(Fixture):
         self.save()
         os.write(fd, b"q")
         self.assertEqual(self.wait_exit(pid), 0)
-        names = sessions.tmux("list-sessions", "-F", "#{session_name}").split()
-        self.assertNotIn(self.frontend, names)
-        self.assertIn("unrelated", names)
+        # The client exits first; tmux removes the frontend session a moment later.
+        self.until(lambda: self.frontend not in
+                   sessions.tmux("list-sessions", "-F", "#{session_name}").split(), "frontend removed")
+        self.assertIn("unrelated", sessions.tmux("list-sessions", "-F", "#{session_name}").split())
         self.assertEqual(self.displayed(), [])
         with sessions.controller(self.root):
             pass  # Quit released the root controller.
@@ -169,6 +172,7 @@ class SidebarTerminal(Fixture):
         self.until(lambda: self.displayed() == [first["name"]], "association restored")
         os.write(fd, b"jc")  # Re-selecting work-b and Start reuse its native process.
         self.until(lambda: self.displayed() == [second["name"]], "work-b restored")
+        back_to_sidebar(self.root)
         self.assertEqual(sessions.inspect(self.root, "work-a"), first)
         self.assertEqual(sessions.inspect(self.root, "work-b"), second)
         self.assertEqual(len(sessions.tmux("list-sessions").splitlines()), 4)

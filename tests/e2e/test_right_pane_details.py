@@ -93,10 +93,13 @@ class RightPaneJourney(Fixture):
         return sessions.tmux("capture-pane", "-p", "-J", "-t", pane)
 
     def viewer_lines(self, expected):
+        """The viewer showing expected's bead: its card (band, then the
+        no-session line) for a row without a session."""
         def match():
-            lines = self.capture(self.viewer).splitlines()[:len(expected)]
-            return lines == expected and lines
-        return self.until(match, f"viewer shows {expected}")
+            lines = self.capture(self.viewer).splitlines()
+            return (bool(lines) and lines[0].lstrip().startswith(f"{expected[0]} ▏")
+                    and any(line.strip().startswith("○ No agent session") for line in lines) and expected)
+        return self.until(match, f"viewer shows {expected[0]}'s card")
 
     def viewer_attached(self):
         clients = sessions.tmux("list-clients", "-F", "#{session_id}").split()
