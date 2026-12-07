@@ -1,14 +1,14 @@
 # Galaxy Map
 
-A terminal cockpit for running several coding agents at once, each bound to a task in your [Beads](https://github.com/gastownhall/beads) tracker.
+A terminal cockpit for running several coding agents at once, Claude Code, Codex, [Hermes Agent](https://github.com/NousResearch/hermes-agent) or any other terminal agent, each bound to a task in your [Beads](https://github.com/gastownhall/beads) tracker.
 
-`gmap` opens a tmux session with a sidebar listing the work you picked. Each row is a bead; selecting it shows that bead's own Claude Code, Codex or Spectre terminal on the right, so you can switch between agents in one keystroke while the others keep running. The sidebar shows which agents are working, idle, waiting or asking you something.
+`gmap` opens a tmux session with a sidebar listing the work you picked. Each row is a bead; selecting it shows that bead's own agent terminal on the right, so you can switch between agents in one keystroke while the others keep running. The sidebar shows which agents are working, idle, waiting or asking you something.
 
 It is for people who already use Beads and run more than one agent session in parallel. Galaxy Map never runs tasks for you: it starts native terminals, shows their state and leaves the work to you and the agent.
 
 ## Quickstart
 
-Requires Python 3.12+, [Beads](https://github.com/gastownhall/beads) (`bd`), tmux, [uv](https://docs.astral.sh/uv/) and at least one harness (`claude`, `codex` or `sr2-spectre`) on PATH. Linux and macOS.
+Requires Python 3.12+, [Beads](https://github.com/gastownhall/beads) (`bd`), tmux, [uv](https://docs.astral.sh/uv/) and at least one agent CLI (`claude`, `codex`, `hermes` or your own) on PATH. Linux and macOS. Claude Code, Codex and Spectre work out of the box; Hermes takes one config table ([Example: Hermes Agent](#example-hermes-agent)).
 
 ~~~bash
 uv tool install git+https://github.com/terminus-labs-ai/galaxy-map.git
@@ -404,6 +404,31 @@ inject = "argv"
 
 This gives Devin the key `d` and the command `devin --`. With `inject = "argv"`, a fresh start appends the [warmup briefing](#warmup-briefing) (and a [launch link](#launch-links)'s prompt) as the final argument, after the trailing `"--"`, so it becomes Devin's initial prompt. The `idle` pattern matches when the screen's bottom line is the Devin prompt. Until you tune `idle` against your live panes, Devin rows always show Running (the default when no `idle` is set or the pattern never matches).
 
+### Example: Hermes Agent
+
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) has no built-in preset, so add one table to `~/.config/gmap/config.toml`:
+
+~~~toml
+[harness.hermes]
+key = "e"
+command = ["hermes"]
+~~~
+
+That is enough: press `e` on a row to start Hermes on that bead, or run `gmap start <work-id> --harness hermes`. Without an `idle` pattern, Hermes rows always show Running.
+
+To get Idle and Question states and a warmup briefing, add a prompt pattern and paste injection. Hermes's `-q` flag runs one query and exits, so the briefing is pasted into the interactive session instead of passed as an argument:
+
+~~~toml
+[harness.hermes]
+key = "e"
+label = "Hermes"
+command = ["hermes"]
+idle = "^> ?$"      # Hermes's input line; check it against your own pane
+inject = "paste"    # needs the idle pattern above
+~~~
+
+The `idle` value is a starting point taken from Hermes's documented layout, not tested against every Hermes version or theme. If rows stay Running while Hermes waits for you, open the pane, look at its bottom line and adjust the regex. To use `h` as the key instead, remap hide first (see [Key remapping](#key-remapping)).
+
 ### Key remapping
 
 The sidebar's single-character actions are remappable through a `[keys]` table
@@ -435,7 +460,7 @@ hide = "H"
 
 [harness.hermes]
 key = "h"
-command = ["hermes"]
+command = ["hermes"]   # see Example: Hermes Agent for the full table
 ~~~
 
 ### Quick start: `[quick.<name>]`
