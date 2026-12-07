@@ -91,8 +91,8 @@ elif "wisp" in argv:
     print(json.dumps(dict(wisps=[])))
 elif "list" in argv:
     data = json.loads((root / "data.json").read_text())
-    label = argv[argv.index("--label") + 1]
-    records = [r for r in data["records"] if label in r["labels"]]
+    label = argv[argv.index("--label") + 1] if "--label" in argv else None  # None: the children read.
+    records = [r for r in data["records"] if label is None or label in r["labels"]]
     if "--status" in argv:
         records = [r for r in records if r["status"] in argv[argv.index("--status") + 1].split(",")]
     print(json.dumps(sorted(records, key=lambda r: r.get("updated_at", ""), reverse=True)))

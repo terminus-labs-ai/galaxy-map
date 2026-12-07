@@ -545,6 +545,15 @@ def work_rows(root, records, folders, ledger=None, children=None):
   return rows
 
 
+def children_of(root):
+  """tracker.children, or none when that read fails: the ▸ markers are an
+  aid, and a failed read must not cost the work list."""
+  try:
+    return tracker.children(root)
+  except (OSError, ValueError, subprocess.SubprocessError):
+    return {}
+
+
 def child_key(record):
   """Children under their parent: status in STATUS_ORDER, then the ID."""
   status = record.get("status")
@@ -851,7 +860,7 @@ class Sidebar:
       records = tracker.selected(self.root)
       folders, warnings = mapping.discover(self.root)
       ledger = tracker.open_records(self.root) if self.wants_ledger() else None
-      children = tracker.children(self.root)
+      children = children_of(self.root)
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return
@@ -892,7 +901,7 @@ class Sidebar:
     records = tracker.selected(self.root)
     folders, warnings = mapping.discover(self.root)
     ledger = tracker.open_records(self.root) if self.wants_ledger() else None
-    children = tracker.children(self.root)
+    children = children_of(self.root)
     return work_rows(self.root, records, folders, ledger, children), warnings, synced
 
   def wants_ledger(self):
@@ -907,7 +916,7 @@ class Sidebar:
     try:
       ledger = tracker.open_records(self.root)
       folders, _ = mapping.discover(self.root)
-      children = tracker.children(self.root)
+      children = children_of(self.root)
     except (OSError, ValueError) as exc:
       self.message = str(exc)
       return

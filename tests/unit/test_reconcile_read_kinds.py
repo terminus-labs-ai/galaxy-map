@@ -264,7 +264,8 @@ class ReconcileReadKinds(TestCase):
         self.states["work-a"] = self.session("work-a", "Exited")
         self.drive(bar, "r", DRAIN)  # FakeRunner fails a job that reads both kinds.
         self.assertEqual(self.runner.submitted - jobs, 2, "one tracker job, then one tmux-state job")
-        self.assertEqual(self.counts(), (tracker + 1, discover + 1, tmux + 1, bd))
+        # The tracker job also lists every bead's parent (the ▸ markers): one bd.
+        self.assertEqual(self.counts(), (tracker + 1, discover + 1, tmux + 1, bd + 1))
         self.assertEqual(self.shown_states(bar)["work-a"], "Exited")
 
     def test_reconciliation_during_a_tmux_read_schedules_exactly_one_follow_up(self):
