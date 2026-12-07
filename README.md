@@ -1,14 +1,30 @@
 # Galaxy Map
 
-Selected live Beads work and persistent native Claude Code, Codex or Spectre terminals.
-Run on the tracker host from a root containing a real .beads directory.
+A terminal cockpit for running several coding agents at once, each bound to a task in your [Beads](https://github.com/gastownhall/beads) tracker.
 
-Like bd, gmap uses `BEADS_DIR` as the Beads client directory when it is set and non-empty, and the root's own `.beads` otherwise. It must be a real directory, not a symlink. gmap passes it to bd as `--db` and verifies bd reports it as the effective directory; no other `BEADS_*` or `BD_*` variable reaches bd. `BEADS_DIR` applies to every root, as it does for bd.
+`gmap` opens a tmux session with a sidebar listing the work you picked. Each row is a bead; selecting it shows that bead's own Claude Code, Codex or Spectre terminal on the right, so you can switch between agents in one keystroke while the others keep running. The sidebar shows which agents are working, idle, waiting or asking you something.
+
+It is for people who already use Beads and run more than one agent session in parallel. Galaxy Map never runs tasks for you: it starts native terminals, shows their state and leaves the work to you and the agent.
+
+## Quickstart
+
+Requires Python 3.12+, [Beads](https://github.com/gastownhall/beads) (`bd`), tmux, [uv](https://docs.astral.sh/uv/) and at least one harness (`claude`, `codex` or `sr2-spectre`) on PATH. Linux and macOS.
+
+~~~bash
+uv tool install git+https://github.com/terminus-labs-ai/galaxy-map.git
+cd <your-tracker-root>   # the folder that holds .beads
+gmap
+~~~
+
+Install it as a tool rather than through `uvx`: the activity hooks store gmap's path, and a `uvx` path breaks when uv prunes its cache (see [Activity hooks](#activity-hooks)). To upgrade, run `uv tool upgrade galaxy-map`.
 
 ## Setup
 
-Requires Python 3.12+, Beads, tmux and the installed native harnesses on PATH.
-For Spectre, sr2-spectre must be on PATH.
+Run gmap on the tracker host from a root containing a real .beads directory.
+
+Like bd, gmap uses `BEADS_DIR` as the Beads client directory when it is set and non-empty, and the root's own `.beads` otherwise. It must be a real directory, not a symlink. gmap passes it to bd as `--db` and verifies bd reports it as the effective directory; no other `BEADS_*` or `BD_*` variable reaches bd. `BEADS_DIR` applies to every root, as it does for bd.
+
+For development, install from a clone instead:
 
 ~~~bash
 python3 -m venv .venv
