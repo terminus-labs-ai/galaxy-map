@@ -39,6 +39,7 @@ SESSION_ICONS = {
 ACTIVITY_ICONS = {
   "idle": ("□", curses.COLOR_YELLOW),
   "question": ("!", curses.COLOR_RED),
+  "waiting": ("⧗", curses.COLOR_CYAN),  # A shell or monitor will wake it; sorts with running.
 }
 BEAD_ICONS = {
   "open": ("○", None),
@@ -82,7 +83,7 @@ KEYS = [
   "q                   quit sidebar; work runs",
   "",
   "Icons  ▶ Running  □ Idle  ! Question  ■ Exited",
-  "       · Not started  ? Unknown",
+  "       ⧗ Waiting  · Not started  ? Unknown",
   "       ○ open  ◐ in_progress  ● blocked",
   "       ‖ deferred  ✓ closed  ▪ pinned",
   "       ◇ hooked  - any other status",
@@ -477,7 +478,7 @@ def turn_ended(row, session, state):
   """A live session left running: its Stop hook (or exit) ended a turn."""
   if row["state"] != "Alive" or (row.get("session") or {}).get("activity") != "running":
     return False
-  return state != "Alive" or (session or {}).get("activity") in ("idle", "question")
+  return state != "Alive" or (session or {}).get("activity") in ("idle", "question", "waiting")
 
 
 def tier(row):

@@ -59,7 +59,7 @@ KEYS = [
     "q                   quit sidebar; work runs",
     "",
     "Icons  ▶ Running  □ Idle  ! Question  ■ Exited",
-    "       · Not started  ? Unknown",
+    "       ⧗ Waiting  · Not started  ? Unknown",
     "       ○ open  ◐ in_progress  ● blocked",
     "       ‖ deferred  ✓ closed  ▪ pinned",
     "       ◇ hooked  - any other status",

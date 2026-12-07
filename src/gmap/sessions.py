@@ -701,6 +701,11 @@ def _bottom_line(screen_text):
   return ""
 
 
+# The @gmap-activity values a hook may set; "waiting": the turn ended with only
+# shells or monitors in the background, so the session wakes by itself.
+HOOK_VALUES = ("running", "idle", "question", "waiting")
+
+
 def classify_activity(harness, screen_text, registry=None):
   """FR 28-29/17-18: pure over the captured screen — "idle" when its bottom
   non-blank line matches the harness's waiting-for-input signature, "question"
@@ -822,7 +827,7 @@ def status(root, work_id):
     return None, NOT_STARTED, ""
   if session["state"] == "Alive":
     # FR 5: a valid hook value wins and the pane is not captured.
-    if session["hook"] in ("running", "idle", "question"):
+    if session["hook"] in HOOK_VALUES:
       session["activity"] = session["hook"]
     else:
       _enrich(session, _load_registry())
@@ -857,7 +862,7 @@ def status_all(root, work_ids):
       pane = view[0]["pane"]
       if pane in verdicts:
         continue
-      if view[0]["hook"] in ("running", "idle", "question"):
+      if view[0]["hook"] in HOOK_VALUES:
         verdicts[pane] = view[0]["activity"] = view[0]["hook"]
       else:
         verdicts[pane] = _enrich(view[0], registry)["activity"]

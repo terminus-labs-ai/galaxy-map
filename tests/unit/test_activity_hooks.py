@@ -32,7 +32,10 @@ WRITES = [
     ("Stop", '{"background_tasks":[{"type":"workflow"}]}', "running"),
     ("Stop", '{"background_tasks":[{"type":"teammate"}]}', "running"),
     ("Stop", '{"background_tasks":[{"type":"shell"},{"type":"subagent"}]}', "running"),
-    ("Stop", '{"background_tasks":[{"type":"shell"},{"type":"monitor"}]}', "idle"),
+    ("Stop", '{"background_tasks":[{"type":"shell"},{"type":"monitor"}]}', "waiting"),
+    ("Stop", '{"background_tasks":[{"type":"monitor"}]}', "waiting"),
+    ("Stop", '{"background_tasks":[{"type":"other"}]}', "idle"),
+    ("Stop", '{"last_assistant_message":"Proceed?","background_tasks":[{"type":"shell"}]}', "question"),
     ("Stop", "", "idle"),
     ("Stop", '{"background_tasks":"x"}', "idle"),
     # A turn that ends by asking: the last paragraph is a short question (FR 29 rule).
