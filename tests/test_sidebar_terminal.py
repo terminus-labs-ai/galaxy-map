@@ -157,9 +157,10 @@ class SidebarTerminal(Fixture):
         self.save()
         os.write(fd, b"q")
         self.assertEqual(self.wait_exit(pid), 0)
-        names = sessions.tmux("list-sessions", "-F", "#{session_name}").split()
-        self.assertNotIn(self.frontend, names)
-        self.assertIn("unrelated", names)
+        # The client exits first; tmux removes the frontend session a moment later.
+        self.until(lambda: self.frontend not in
+                   sessions.tmux("list-sessions", "-F", "#{session_name}").split(), "frontend removed")
+        self.assertIn("unrelated", sessions.tmux("list-sessions", "-F", "#{session_name}").split())
         self.assertEqual(self.displayed(), [])
         with sessions.controller(self.root):
             pass  # Quit released the root controller.
