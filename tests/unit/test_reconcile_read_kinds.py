@@ -321,12 +321,22 @@ class ReconcileReadKinds(TestCase):
         session, state, reason = self.session("work-a", "Alive")
         self.states["work-a"] = (dict(session, activity=activity), state, reason)
 
-    def test_tracker_is_re_read_on_its_cadence(self):
+    def test_tracker_cadence_is_off_by_default(self):
         bar = self.settled()
+        tracker = self.tracker_read.call_count
+        self.clock.advance(3600)
+        self.drive(bar, DRAIN, self.due, DRAIN)  # Reconciliations: tmux only.
+        self.assertEqual(self.tracker_read.call_count, tracker)
+
+    def test_tracker_is_re_read_on_its_cadence(self):
+        with patch("gmap.sidebar.reconcile_seconds",
+                   side_effect=lambda field="reconcile_seconds", default=5, off=False:
+                   30 if field == "tracker_seconds" else 5):
+            bar = self.settled()  # [sidebar] tracker_seconds = 30
         tracker = self.tracker_read.call_count
         self.drive(bar, self.due, DRAIN)  # A reconciliation alone: tmux only.
         self.assertEqual(self.tracker_read.call_count, tracker)
-        self.clock.advance(sidebar.TRACKER_SECONDS)
+        self.clock.advance(30)
         self.records[0]["status"] = "closed"
         self.drive(bar, DRAIN, DRAIN)
         self.assertEqual(self.tracker_read.call_count, tracker + 1)

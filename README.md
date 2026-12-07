@@ -166,11 +166,12 @@ Refresh does. While the topic picker, agent chooser, keys panel or close prompt
 is open, automatic results are held and applied when it closes.
 
 Beads also change outside the sidebar: an agent closes its bead, an intake
-triages one, you edit one in a shell. So the tracker is also re-read in the
-background every `tracker_seconds` (default 30; 0 turns it off, also under
-`[sidebar]`), and whenever a session's turn ends, that is, a live session
-whose activity was running turns idle or question, or exits. The `Stop` hook
-in [Activity hooks](#activity-hooks) is what reports a turn's end.
+triages one, you edit one in a shell. So the tracker is also re-read whenever
+a session's turn ends, that is, a live session whose activity was running
+turns idle or question, or exits; the `Stop` hook in
+[Activity hooks](#activity-hooks) is what reports a turn's end. To also catch
+changes made outside sessions, set `tracker_seconds` under `[sidebar]` (for
+example 30) for a background re-read on that cadence; it is off by default.
 
 When a newer gmap is available, the main title ends with
 ` · Update: <quit key>, gmap` after the warmup segment — quit the sidebar and

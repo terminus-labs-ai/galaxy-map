@@ -22,7 +22,7 @@ from gmap import card, harnesses, links, mapping, sessions, tracker, update
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
 RECONCILE_SECONDS = 5  # FR 13 default; config [sidebar] reconcile_seconds.
-TRACKER_SECONDS = 30  # Default; config [sidebar] tracker_seconds, 0 turns it off.
+TRACKER_SECONDS = 0  # Off by default (reads stay on r and writes); config [sidebar] tracker_seconds.
 ORIGIN_CHECK_SECONDS = 900  # FR 4: a git install's ls-remote cadence.
 RECONCILE_TICK_MS = 1000  # Bounded key-read timeout so an idle loop still ticks.
 BUSY_TICK_MS = 100  # FR 23: key-read timeout while background work is pending.
