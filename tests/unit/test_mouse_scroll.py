@@ -50,7 +50,8 @@ class MouseRun(Fixture):
         screen = Screen(list(keys) + [curses.KEY_MOUSE] * len(events) + [ord("q")],
                         height)
         mouse = patch("gmap.sidebar.curses.getmouse",
-                      side_effect=[(0, 0, event_y, 0, state) for state, event_y in events])
+                      side_effect=[item for state, event_y in events
+                                   for item in ((0, 0, event_y, 0, state), curses.error())])
         with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
                 patch("gmap.sidebar.curses.curs_set"), mouse, \
                 patch("gmap.sidebar.subprocess.run", side_effect=self.record):
@@ -152,7 +153,8 @@ class WheelOverlay(MouseRun):
         from test_sidebar_keys import Screen as _Screen
         screen = _Screen(screen_keys, 20)
         mouse = patch("gmap.sidebar.curses.getmouse",
-                      side_effect=[(0, 0, y, 0, s) for s, y in events])
+                      side_effect=[item for s, y in events
+                                   for item in ((0, 0, y, 0, s), curses.error())])
         with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
                 patch("gmap.sidebar.curses.curs_set"), mouse, \
                 patch("gmap.sidebar.subprocess.run", side_effect=self.record):

@@ -166,3 +166,19 @@ class SidebarKeys(Fixture):
         frames = self.run_keys("s", curses.KEY_MOUSE, "q", mouse_y=2)
         self.assertIsNone(self.bar.agent_choice)
         self.assertIn("EDI", frames[1][2])
+
+    def test_one_key_mouse_takes_every_queued_event(self):
+        """A click's press and release arrive in one read: ncurses returns one
+        KEY_MOUSE for both.  Each queued event acts now, not a click late."""
+        queue = [(0, 0, 1, 0, curses.BUTTON1_PRESSED), (0, 0, 2, 0, curses.BUTTON1_PRESSED)]
+        def getmouse():
+            if not queue:
+                raise curses.error("no event")
+            return queue.pop(0)
+        screen = Screen([curses.KEY_MOUSE, ord("q")], self.height())
+        with patch("gmap.sidebar.curses.mousemask"), patch("gmap.sidebar.curses.mouseinterval"), \
+                patch("gmap.sidebar.curses.curs_set"), \
+                patch("gmap.sidebar.curses.getmouse", side_effect=getmouse):
+            self.bar.run(screen)
+        self.assertEqual(queue, [])
+        self.assertEqual(self.bar.selected()["record"]["id"], "work-a")  # Row 2, the second event.

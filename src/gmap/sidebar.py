@@ -2047,6 +2047,27 @@ class Sidebar:
     self.warmup = not self.warmup
     self.key_lines = keys_lines(self.key_map, self.registry, self.warmup)
 
+  def mouse(self, row_y, state):
+    """One mouse event: the wheel scrolls, a left press or click selects."""
+    if state & (curses.BUTTON4_PRESSED | wheel_down()):
+      step = curses.KEY_UP if state & curses.BUTTON4_PRESSED else curses.KEY_DOWN
+      if self.agent_choice is not None:
+        self.agent_key(step)
+      elif self.picker is not None:
+        self.picker_key(step)
+      elif self.keys:
+        pass  # The keys panel has no scrollable list.
+      else:
+        self.wheel(-1 if step == curses.KEY_UP else 1)
+    elif state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
+      self.keys = False
+      if self.agent_choice is not None:
+        self.agent_click(row_y)
+      elif self.picker is not None:
+        self.picker_click(row_y)
+      else:
+        self.click(row_y)
+
   def click(self, y):
     if y >= 1:
       self.select(self.top + y - 1)
@@ -2312,28 +2333,17 @@ class Sidebar:
         continue
       if code == curses.KEY_MOUSE:
         # Read the event before picker_key: wheel-up (0x10000) would feed \x10 as filter text.
-        try:
-          _, _, row_y, _, state = curses.getmouse()
-        except curses.error:
-          continue
-        if state & (curses.BUTTON4_PRESSED | wheel_down()):
-          step = curses.KEY_UP if state & curses.BUTTON4_PRESSED else curses.KEY_DOWN
-          if self.agent_choice is not None:
-            self.agent_key(step)
-          elif self.picker is not None:
-            self.picker_key(step)
-          elif self.keys:
-            pass  # The keys panel has no scrollable list.
-          else:
-            self.wheel(-1 if step == curses.KEY_UP else 1)
-        elif state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
-          self.keys = False
-          if self.agent_choice is not None:
-            self.agent_click(row_y)
-          elif self.picker is not None:
-            self.picker_click(row_y)
-          else:
-            self.click(row_y)
+        # One KEY_MOUSE can stand for several queued events (a click's press and
+        # release arrive in one read): take them all, or the rest wait for the
+        # next input and a click acts one click late.
+        events = []
+        for _ in range(16):  # ncurses queues at most 16 (EV_MAX).
+          try:
+            events.append(curses.getmouse())
+          except curses.error:
+            break
+        for _, _, row_y, _, state in events:
+          self.mouse(row_y, state)
         continue
       if self.agent_choice is not None and self.agent_key(code):
         continue
