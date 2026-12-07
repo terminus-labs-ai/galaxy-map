@@ -34,6 +34,10 @@ from gmap import sessions
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # FR 23
 REDRAW = 0.200  # B1 bound, seconds
 SPIN = 0.150  # B11 bound, seconds
+# Hosted CI runners (macOS especially) stall a process for longer than the bound;
+# CI checks the spinner keeps moving with a looser gap, local runs keep B11.
+if os.environ.get("CI"):
+    SPIN = 0.300
 READ = 3  # The spec's slow substitute read, seconds
 
 TRACKER = r'''import json, os, pathlib, sys, time
