@@ -1,0 +1,10 @@
+{
+  "name": "galaxy-map",
+  "description": "Agent skill for operating Galaxy Map (gmap): launch, inspect and dispatch native harness sessions bound to Beads work.",
+  "version": "0.1.0",
+  "author": { "name": "Terminus Labs" },
+  "homepage": "https://github.com/terminus-labs-ai/galaxy-map",
+  "repository": "https://github.com/terminus-labs-ai/galaxy-map",
+  "license": "MIT",
+  "keywords": ["beads", "tmux", "sessions", "skills"]
+}

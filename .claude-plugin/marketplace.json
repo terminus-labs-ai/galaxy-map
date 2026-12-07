@@ -1,0 +1,12 @@
+{
+  "name": "galaxy-map",
+  "owner": { "name": "Terminus Labs" },
+  "description": "Galaxy Map agent skills.",
+  "plugins": [
+    {
+      "name": "galaxy-map",
+      "source": "./",
+      "description": "Agent skill for operating Galaxy Map (gmap): launch, inspect and dispatch native harness sessions bound to Beads work."
+    }
+  ]
+}

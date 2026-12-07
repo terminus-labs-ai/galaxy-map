@@ -33,6 +33,25 @@ closure or other labels on existing records.
 Duplicate or conflicting mappings are Unfiled and cannot launch. Symlinks and
 nested tracker roots are excluded; invalid manifests produce warnings.
 
+## Agent skill
+
+`skills/galaxy-map-ops` teaches a coding agent to use gmap: start and check sessions, emit `gmap://start/` launch links, and dispatch a new session from a request such as "fire a new gmap session for ...".
+
+Claude Code (as a plugin from this repository's marketplace):
+
+~~~text
+/plugin install galaxy-map --marketplace terminus-labs-ai/galaxy-map
+~~~
+
+On older Claude Code versions, run `/plugin marketplace add terminus-labs-ai/galaxy-map`, then `/plugin install galaxy-map@galaxy-map`.
+
+Codex or any other harness that reads Agent Skills folders: copy the folder into its skills directory, for example:
+
+~~~bash
+git clone --depth 1 https://github.com/terminus-labs-ai/galaxy-map.git /tmp/galaxy-map
+cp -r /tmp/galaxy-map/skills/galaxy-map-ops ~/.codex/skills/
+~~~
+
 ## Commands
 
 ~~~bash
