@@ -172,7 +172,7 @@ and icon legend.
 | h | Hide the selected row unless its session is Alive |
 | v | Read the selected bead in the right pane (no session) |
 | / | Search by id or title across the whole ledger; Enter keeps the filter, Esc clears it |
-| → / ← or click ▸ | Show or hide the selected bead's children (one level) under it: a row with children shows ▸ in the topic column's last cell, ▾ when open. Children sort by status, then ID; closed ones are gray; a child with a session shows its state. ← from a child closes its parent's list |
+| → / ← | Show or hide the selected bead's children (one level) under it: a row with children shows ▸ in the topic column's last cell, ▾ when open. Children sort by status, then ID; closed ones are gray; a child with a session shows its state. ← from a child closes its parent's list |
 | Ctrl-d | Close the selected row's tmux session after a y confirmation |
 | ? | Toggle the keys panel and icon legend |
 | q | Detach this frontend client and quit its sidebar |

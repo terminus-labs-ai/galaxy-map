@@ -17,7 +17,7 @@ from fixtures import Fixture  # noqa: E402
 from tests.unit.test_activity_detect import SessionFixture  # noqa: E402
 from gmap import sessions  # noqa: E402
 
-VALID = ("running", "idle", "question")
+VALID = ("running", "idle", "question", "waiting")
 
 # AC1: (event, stdin, value FR 1 writes) on an owned pane whose option starts unset.
 WRITES = [
