@@ -47,3 +47,7 @@ must not be edited by feature C. G accepts direct builds independently.
 Assign any new shared helper/configuration owner in the feature task contract.
 All tmux tests use private sockets and deterministic process substitutes; clean
 up only those fixture servers. The real harness/SSH check needs no paid model turn.
+
+## Releases
+
+A push to `main` that changes `src/` or `pyproject.toml` tags the next patch version, creates its GitHub release and publishes it to PyPI (`.github/workflows/publish.yml`). Docs, tests and CI changes release nothing. The version comes from the Git tag through setuptools-scm, so never write a version into `pyproject.toml`. For a minor or major bump, create the release by hand (`gh release create v0.2.0 --target main --generate-notes`); the workflow publishes it.
