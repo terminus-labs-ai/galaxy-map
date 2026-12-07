@@ -51,15 +51,15 @@ IDLE_CLI = ("import os, time\nprint(\"booting\", flush=True)\ntime.sleep(2)\n"
 NEVER_IDLE_CLI = 'import os\nprint("working", flush=True)\n' + READ_STDIN
 # FR 14/22: today's help line, whatever the toggle says.
 HELP = "Enter open n New c Claude x Codex s Spectre ? Keys q Quit"
-TITLE_ON = "Galaxy Map: all · w Warmup: ON"
-TITLE_OFF = "Galaxy Map: all · w Warmup: OFF"
+TITLE_ON = "Galaxy Map: show · w Warmup: ON"
+TITLE_OFF = "Galaxy Map: show · w Warmup: OFF"
 BRIEF_A = (
     "New gmap session for work-a — status: open, assignee: liara.\n"
     "Current A\n"
     "Labels: gmap:show, project:a\n"
     "\n"
-    "State may be stale — run `bd show work-a` to verify, read the area's"
-    " source NOW.md, and confirm your plan before acting."
+    "State may be stale — run `bd show work-a` to verify"
+    " and confirm your plan before acting."
 )
 
 
@@ -197,7 +197,7 @@ class SidebarWarmup(Fixture):
         pid, fd = self.frontend_pty()
         self.until(lambda: "Galaxy Map" in self.screen(), "second sidebar ready")
         os.write(fd, b"a")
-        self.until(lambda: "Galaxy Map: all" in self.screen(), "second sidebar on all")
+        self.until(lambda: "Galaxy Map: show" in self.screen(), "second sidebar on all")
         self.assertEqual(self.title(), TITLE_ON)
         self.assertEqual(self.footer(), HELP)
         os.write(fd, b"q")

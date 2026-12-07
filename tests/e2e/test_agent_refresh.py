@@ -302,7 +302,7 @@ class AgentRefreshJourneys(Fixture):
         # This 'a' is the first PTY write since launch — nothing was keyed for
         # the reconciliation above.
         os.write(fd, b"a")
-        self.view(mode="all")
+        self.view(mode="show")
         self.quit(pid, fd)
 
 

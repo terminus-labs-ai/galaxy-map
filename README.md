@@ -79,6 +79,13 @@ On Linux, start runs the harness in a systemd user scope (systemd-run must be
 on PATH) capped by `memory_max` (default 6G) and `memory_swap_max` (default 0)
 under `[scope]` in `~/.config/gmap/config.toml`, read fresh on each start;
 close stops that scope after killing the tmux session.
+systemd-run and systemctl get the user bus spelled out (`XDG_RUNTIME_DIR`, default
+`/run/user/<uid>`, and `DBUS_SESSION_BUS_ADDRESS`, default `unix:path=<that dir>/bus`;
+values already set win), so gmap also starts work when it runs outside a login
+session: from a system service, a web terminal, or a tmux server one of those
+started. That directory exists only while the user is logged in or has
+lingering enabled (`loginctl enable-linger <user>`); without it every start fails
+with `Failed to connect to user scope bus`.
 `[scope]` limits apply on Linux only: on macOS, start never reads `[scope]`
 and runs the harness directly with `GMAP_SESSION=<session name>` set.
 On macOS, close reads the pane's descendants (`ps -axo pid=,ppid=`) and the
@@ -106,7 +113,7 @@ keep running. Starts use the same operations as gmap start.
 Each fresh sidebar starts in active mode, showing only Alive, Exited and Unknown
 sessions. Press a to toggle all selected work; the header shows active or all.
 All mode omits closed work without a session.
-The choice is not persisted. An empty active list shows `No active work. a shows all`;
+The choice is not persisted. An empty active list shows `No active work. a: show / open`;
 n still opens the picker and launches work from that empty list.
 
 The sidebar shows a flat work list across topics. Each row has a ten-cell gray
@@ -142,8 +149,10 @@ and icon legend.
 | n | Pick a topic and work record, then a harness |
 | w | Toggle the warmup briefing for this sidebar run (the title shows `w Warmup: ON` or `OFF`) |
 | r | Refresh the tracker and manifests |
-| a | Toggle active sessions / all selected work |
+| a | Cycle active sessions → show (all gmap:show work) → open: first-level open beads of the whole ledger (children of a root such as an area epic, and lone beads; no roots, no subtasks) |
 | h | Hide the selected row unless its session is Alive |
+| v | Read the selected bead in the right pane (no session) |
+| / | Search by id or title across the whole ledger; Enter keeps the filter, Esc clears it |
 | Ctrl-d | Close the selected row's tmux session after a y confirmation |
 | ? | Toggle the keys panel and icon legend |
 | q | Detach this frontend client and quit its sidebar |
@@ -172,6 +181,22 @@ returns and the error shows in red (after the picker, keys panel or close
 prompt closes, when one is open). Hiding leaves native sessions, panes,
 processes and history intact. Select the bead again through the picker to
 restore its row.
+
+Press v to read the selected bead in the right pane: `bd show` and `bd comments`,
+rooted and read-only like every other tracker read, in `less` with mouse-wheel
+scrolling (`less` must be on PATH). The pane takes focus, so arrows, PgUp/PgDn,
+`/` search and the wheel work at once; its prompt line says so. q (or Esc,
+where `less` supports `--lesskey-content`) closes the reader, returns focus to
+the sidebar and leaves the bead's details in the pane. Reading starts no
+session, writes no label and changes nothing in the tracker. The read stays
+while that row stays selected (refreshes keep it) and gives way when you select
+another row or start a harness; Enter refocuses it. In the picker's harness
+step, v reads the chosen record before you decide to launch it: q returns to
+that step, where c or x launches it, and Esc out of the step closes the read.
+
+The open view and a search also list beads without `gmap:show` (read once on
+entering them, then on every refresh while they last). c or x on such a row
+adds `gmap:show` and launches, as the picker does; v reads it without either.
 
 Press Ctrl-d on a row with a session to close it. The footer asks
 `Close session for <work_id> · "<title>"?` (a long title ends in …) above
@@ -334,13 +359,15 @@ in the same config file:
 | `up` | `k` | Move selection up |
 | `refresh` | `r` | Refresh the tracker and manifests |
 | `new` | `n` | Open the picker |
-| `active` | `a` | Toggle active / all view |
+| `active` | `a` | Cycle active / show / open view |
 | `hide` | `h` | Hide the selected row |
 | `quit` | `q` | Quit the sidebar |
 | `help` | `?` | Toggle the keys panel |
 | `confirm` | `y` | Confirm the close prompt |
 | `create` | `+` | Create a new record |
 | `warmup` | `w` | Toggle the warmup briefing for this sidebar run |
+| `view` | `v` | Read the bead in the right pane |
+| `search` | `/` | Search the ledger by id or title |
 
 Arrows, Enter, Esc, Ctrl-d and the mouse are fixed and cannot be remapped.
 
@@ -354,6 +381,34 @@ hide = "H"
 key = "h"
 command = ["hermes"]
 ~~~
+
+### Quick start: `[quick.<name>]`
+
+A quick entry binds one key on the work list to "create a record here and
+start on it". The key creates a record in the entry's topic and starts the
+entry's harness on it, with warmup and the entry's prompt. The row shows at
+once, selected, and the session takes the focus, so the agent can ask its first
+question. Entries are named freely, and each needs its own key.
+
+~~~toml
+[quick.new]
+key = "+"                    # required; free on the work list (+ creates only inside the picker)
+topic = "inbox"              # required; folder with a .gmap.yaml, relative to the root
+harness = "claude"           # required; a configured harness without an agent roster
+label = "New"                # optional; Keys panel text (default: the name, capitalized)
+title = "New (describing…)"  # optional; the record's title until the agent rewrites it
+type = "task"                # optional; bd issue type
+assignee = "me"              # optional; default: [tracker] assignee, else unassigned
+labels = ["needs-triage"]    # optional; added to the topic label, gmap:show and gmap:session
+prompt = """
+Ask me what this is about, then rewrite the title and description.
+"""                          # optional; at most 4000 characters
+~~~
+
+The record gets the topic's label, `gmap:show`, `gmap:session` and `labels`.
+Something that sweeps the topic (a triage bot, say) can recognize records a
+session is still working on by `gmap:session`. An invalid entry, or one whose
+key is already bound to an action or a harness, is skipped with a warning.
 
 ### Action-wins clash rule
 
@@ -431,7 +486,7 @@ Body:
 Latest notes:
 {bead_notes}
 
-State may be stale — run `bd show {bead_id}` to verify, read the area's source NOW.md, and confirm your plan before acting.
+State may be stale — run `bd show {bead_id}` to verify and confirm your plan before acting.
 ~~~
 
 ### Tokens
@@ -621,6 +676,7 @@ The file to edit is `~/.claude/settings.json`. Devin reads user-level hooks from
 
 - Sessions started before installation keep screen-text detection until they are restarted: a harness reads its hooks when the session starts.
 - Codex and spctr are unaffected: they keep screen-text detection.
+- Stop: a turn whose last message ends in a short question (its last paragraph: at most 3 lines and 240 characters, no code, ending in `?`; trailing Markdown emphasis is ignored) shows Question, the same rule screen detection uses; any other finished turn shows Idle. Claude passes that message as `last_assistant_message`.
 - Esc: Claude runs no hook when you interrupt a turn with Esc, so the row stays Running (`▶`) until you send the next prompt.
 - A Claude row stays Running after its turn ends while background subagents are still working.
 

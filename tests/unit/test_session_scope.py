@@ -190,6 +190,34 @@ class SessionScope(Fixture):
         self.assertIn("SR2_SCOPE_UNIT=" + expected_unit, argv)
         self.assertEqual(argv[argv.index("SR2_SCOPE_UNIT=" + expected_unit) + 1], native)
 
+    def test_launch_and_probe_reach_the_user_bus_without_a_login_environment(self):
+        # A gmap started by a system service or a web terminal has no
+        # XDG_RUNTIME_DIR / DBUS_SESSION_BUS_ADDRESS, and the pane inherits the
+        # tmux server's environment anyway: both are passed explicitly.
+        self.config_limits()
+        runtime = f"/run/user/{os.getuid()}"
+        for key in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"):
+            if key in os.environ:
+                self.addCleanup(os.environ.__setitem__, key, os.environ.pop(key))
+        self.wait_output(self.start(), "NATIVE")
+        for call in (self.fake_calls("systemd-run")[0], self.fake_calls("systemctl")[0]):
+            self.assertEqual(call["env"]["XDG_RUNTIME_DIR"], runtime, call["prog"])
+            self.assertEqual(call["env"]["DBUS_SESSION_BUS_ADDRESS"],
+                             f"unix:path={runtime}/bus", call["prog"])
+
+    def test_a_set_user_bus_environment_wins(self):
+        self.config_limits()
+        for key, value in (("XDG_RUNTIME_DIR", "/tmp/rt"),
+                           ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/rt/custom")):
+            old = os.environ.get(key)
+            os.environ[key] = value
+            self.addCleanup(lambda k=key, o=old: os.environ.pop(k) if o is None
+                            else os.environ.__setitem__(k, o))
+        self.wait_output(self.start(), "NATIVE")
+        env = self.fake_calls("systemd-run")[0]["env"]
+        self.assertEqual((env["XDG_RUNTIME_DIR"], env["DBUS_SESSION_BUS_ADDRESS"]),
+                         ("/tmp/rt", "unix:path=/tmp/rt/custom"))
+
     def test_unit_name_follows_fr2_for_dotted_work_id(self):
         # A real identity for a dotted work ID contains "%2E" (see
         # sessions.identity); FR 2 must escape that to "_2E". Derive the
@@ -473,10 +501,11 @@ class SessionScope(Fixture):
         with patch("subprocess.run", side_effect=fake_run):
             result = sessions.systemctl("show", "-p", "ActiveState", "--value", "u.scope")
         # Pinned kwargs: check=False (non-zero returncode never raises here),
-        # timeout=10 (the shared timeout).
+        # timeout=10 (the shared timeout), env carrying the user bus.
         self.assertEqual(captured, [(
             ["systemctl", "--user", "show", "-p", "ActiveState", "--value", "u.scope"],
-            dict(capture_output=True, text=True, check=False, timeout=10),
+            dict(env={**os.environ, **sessions.user_bus_env()},
+                 capture_output=True, text=True, check=False, timeout=10),
         )])
         # The fake exits 1 on an unknown subcommand (argv[1:3] is neither
         # stop, reset-failed nor a *.scope show), proving check=False: the
@@ -568,7 +597,9 @@ class SessionScope(Fixture):
                    entry[0][:3] == ["systemctl", "--user", "reset-failed"]]
         self.assertEqual(helpers, [
             (["systemctl", "--user", "stop", unit],
-             dict(capture_output=True, text=True, check=False, timeout=10)),
+             dict(env={**os.environ, **sessions.user_bus_env()},
+                  capture_output=True, text=True, check=False, timeout=10)),
             (["systemctl", "--user", "reset-failed", unit],
-             dict(capture_output=True, text=True, check=False, timeout=10)),
+             dict(env={**os.environ, **sessions.user_bus_env()},
+                  capture_output=True, text=True, check=False, timeout=10)),
         ])

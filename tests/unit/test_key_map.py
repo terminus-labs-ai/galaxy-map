@@ -24,6 +24,8 @@ DEFAULTS = {
   "confirm": "y",
   "create": "+",
   "warmup": "w",
+  "view": "v",
+  "search": "/",
 }
 
 

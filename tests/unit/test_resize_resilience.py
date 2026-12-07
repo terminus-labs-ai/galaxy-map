@@ -116,7 +116,7 @@ class ResizeLoop(TestCase):
     marked = self.frames_containing(screen.frames, "tmux:")
     self.assertTrue(marked, "the resize failure never reached the drawn frame")
     self.assertTrue(all(position >= 1 for position in marked))
-    self.assertTrue(self.frames_containing(screen.frames, "Galaxy Map: all"))
+    self.assertTrue(self.frames_containing(screen.frames, "Galaxy Map: show"))
 
   def test_resize_nonzero_exit_keeps_the_loop(self):
     """AC1 (non-zero exit): a check=True failure — the exact path

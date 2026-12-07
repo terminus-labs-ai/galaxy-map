@@ -35,6 +35,15 @@ WRITES = [
     ("Stop", '{"background_tasks":[{"type":"shell"},{"type":"monitor"}]}', "idle"),
     ("Stop", "", "idle"),
     ("Stop", '{"background_tasks":"x"}', "idle"),
+    # A turn that ends by asking: the last paragraph is a short question (FR 29 rule).
+    ("Stop", '{"last_assistant_message":"Done the 15 imports.\\n\\nDelete the other 10?"}', "question"),
+    ("Stop", '{"last_assistant_message":"**Proceed?**"}', "question"),
+    ("Stop", '{"last_assistant_message":"Proceed?\\n\\nDone."}', "idle"),
+    ("Stop", '{"last_assistant_message":"Done."}', "idle"),
+    ("Stop", '{"last_assistant_message":"a?\\nb?\\nc?\\nd?"}', "idle"),
+    ("Stop", '{"last_assistant_message":"Run `make`?\\n\\n```\\nmake?\\n```"}', "idle"),
+    ("Stop", '{"last_assistant_message":7}', "idle"),
+    ("Stop", '{"last_assistant_message":"Proceed?","background_tasks":[{"type":"subagent"}]}', "running"),
 ]
 
 

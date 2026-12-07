@@ -127,7 +127,7 @@ class SidebarKeys(Fixture):
         self.bar.toggle_keys()
         screen = Screen([], self.height())
         self.bar.draw(screen)
-        self.assertRegex(screen.text(0), r"Galaxy Map.*\ball\b")
+        self.assertRegex(screen.text(0), r"Galaxy Map.*\bshow\b")
         self.assertEqual({attr for ch, attr in screen.cells[0] if ch != " "}, {curses.A_BOLD})
         self.assertEqual([screen.text(y) for y in range(1, 1 + len(sidebar.KEYS))], sidebar.KEYS)
         # Without colour support no colour pair is used anywhere below the title (FR 7).
