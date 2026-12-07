@@ -700,7 +700,7 @@ The file to edit is `~/.claude/settings.json`. Devin reads user-level hooks from
    gmap hooks
    ~~~
 
-   It prints a JSON object `{"hooks": {...}}` with entries for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `PreToolUse` (matcher `AskUserQuestion|ask_user_question`) and `Stop`. Every command holds the absolute, shell-quoted path of the gmap you ran; run `gmap hooks` again after moving your gmap install. It writes no file and works from any directory.
+   It prints a JSON object `{"hooks": {...}}` with entries for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `PreToolUse` (matcher `AskUserQuestion|ask_user_question`) and `Stop`. Every command holds the absolute, shell-quoted path of the gmap you ran; run `gmap hooks` again after moving your gmap install. It writes no file and works from any directory. Install gmap as a tool (`uv tool install git+https://github.com/terminus-labs-ai/galaxy-map.git`) rather than running it through `uvx`: a `uvx` gmap lives in uv's cache, and its path changes when the cache is pruned or the package is refreshed, which makes every hook fail silently. The tool's executable at `~/.local/bin/gmap` survives upgrades and cache prunes.
 
 2. Merge its output into `~/.claude/settings.json`, keeping any hooks you already have. If the file has no `"hooks"` key, add gmap's `"hooks"` object as it is. If it has one, add each gmap event entry to that event's list, next to your existing entries for that event; do not replace the lists.
 
