@@ -54,6 +54,7 @@ KEYS = [
     "h                   hide work unless Alive",
     "v                   read the bead; q closes",
     "/                   search id/title; Esc clears",
+    "→ / ← or click ▸    show / hide children",
     "Ctrl-d              close selected session",
     "q                   quit sidebar; work runs",
     "",

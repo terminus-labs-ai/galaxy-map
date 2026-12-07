@@ -69,8 +69,8 @@ elif "context" in argv:
 elif "wisp" in argv:
     print(json.dumps(dict(wisps=[])))
 elif "list" in argv:
-    label = argv[argv.index("--label") + 1]
-    print(json.dumps([r for r in data["records"] if label in r["labels"]]))
+    label = argv[argv.index("--label") + 1] if "--label" in argv else None  # None: the children read.
+    print(json.dumps([r for r in data["records"] if label is None or label in r["labels"]]))
 else:
     print("unexpected tracker command", file=sys.stderr)
     sys.exit(5)

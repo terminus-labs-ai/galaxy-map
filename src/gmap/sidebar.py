@@ -77,6 +77,7 @@ KEYS = [
   "h                   hide work unless Alive",
   "v                   read the bead; q closes",
   "/                   search id/title; Esc clears",
+  "→ / ← or click ▸    show / hide children",
   "Ctrl-d              close selected session",
   "q                   quit sidebar; work runs",
   "",
@@ -188,6 +189,7 @@ def keys_lines(keys, registry, warmup=True, quick=()):
     f"{keys['hide']:<{KEY_COLUMN}}hide work unless Alive",
     f"{keys['view']:<{KEY_COLUMN}}read the bead; q closes",
     f"{keys['search']:<{KEY_COLUMN}}search id/title; Esc clears",
+    "→ / ← or click ▸    show / hide children",
     *[f"{entry['key']:<{KEY_COLUMN}}{entry['label']} ({entry['topic']})"[: WIDTH - 1] for entry in quick],
     "Ctrl-d              close selected session",
     f"{keys['quit']:<{KEY_COLUMN}}quit sidebar; work runs",
@@ -517,7 +519,7 @@ def work_key(row):
   )
 
 
-def work_rows(root, records, folders, ledger=None):
+def work_rows(root, records, folders, ledger=None, children=None):
   """One flat list of record rows; tiers depend on session state, so rows are
   priority-sorted after the session probe (FR 1, FR 8).  ledger, when read,
   adds the unselected open records as `ledger` rows and marks every first-level
@@ -537,9 +539,32 @@ def work_rows(root, records, folders, ledger=None):
         state=sessions.NOT_STARTED,
         ledger=record["id"] not in chosen,
         level1=record["id"] in level1,
+        children=sorted((children or {}).get(record["id"], ()), key=child_key),
       )
     )
   return rows
+
+
+def children_of(root):
+  """tracker.children, or none when that read fails: the ▸ markers are an
+  aid, and a failed read must not cost the work list."""
+  try:
+    return tracker.children(root)
+  except (OSError, ValueError, subprocess.SubprocessError):
+    return {}
+
+
+def child_key(record):
+  """Children under their parent: status in STATUS_ORDER, then the ID."""
+  status = record.get("status")
+  return (STATUS_ORDER.index(status) if status in STATUS_ORDER else len(STATUS_ORDER),
+          id_parts(record["id"]))
+
+
+def id_parts(work_id):
+  """The ID with its numbers compared as numbers (pau-91 before pau-148)."""
+  return [(0, int(part), "") if part.isdigit() else (1, 0, part)
+          for part in re.split(r"(\d+)", work_id) if part]
 
 
 def cells(text):
@@ -574,17 +599,20 @@ def topic_key(row):
   status = record.get("status")
   return (folder is None, folder["name"].lower() if folder else "",
           STATUS_ORDER.index(status) if status in STATUS_ORDER else len(STATUS_ORDER),
-          [(0, int(part), "") if part.isdigit() else (1, 0, part)
-           for part in re.split(r"(\d+)", record["id"]) if part])
+          id_parts(record["id"]))
 
 
-def topic_cell(row, tail=False):
-  if tail:
-    return " " * TOPIC_CELLS  # Grouped: the topic heads its group only.
-  name = mapping.text(row["folder"]["name"] if row["folder"] else "unfiled")
-  if cells(name) > TOPIC_CELLS:
-    name = clipped(name, TOPIC_CELLS - 1) + "…"
-  return name + " " * (TOPIC_CELLS - cells(name))
+def topic_cell(row, tail=False, expanded=None):
+  """The topic, blank when tail; a child row's tree glyph, or a parent's
+  ▸ / ▾ (expanded), takes the cell's last column, so no column shifts."""
+  if row.get("child"):
+    return " " * (TOPIC_CELLS - 1) + row["child"]
+  room = TOPIC_CELLS if expanded is None else TOPIC_CELLS - 2
+  name = "" if tail else mapping.text(row["folder"]["name"] if row["folder"] else "unfiled")
+  if cells(name) > room:
+    name = clipped(name, room - 1) + "…"
+  name += " " * (room - cells(name))  # Grouped: the topic heads its group only.
+  return name if expanded is None else name + " " + ("▾" if expanded else "▸")
 
 
 def footer_segments(text):
@@ -678,7 +706,7 @@ class Palette:
         break
 
 
-def row_draw(palette, screen, y, row, id_width, limit, selected, tail=False):
+def row_draw(palette, screen, y, row, id_width, limit, selected, tail=False, expanded=None):
   """Draw one work row: gray topic, colored session and bead icons, gray short
   ID, bold title, gray reason. Truncation drops the reason first, then ends
   the title with an ellipsis; the icon and ID columns never shift (FR 1-7)."""
@@ -699,7 +727,7 @@ def row_draw(palette, screen, y, row, id_width, limit, selected, tail=False):
   short = mapping.text(short_id(record["id"], row["folder"]))
   title = mapping.text(record["title"])
   reason = mapping.text(row["reason"]) if row["reason"] else ""
-  topic = topic_cell(row, tail)
+  topic = topic_cell(row, tail, expanded)
   fixed = TOPIC_CELLS + 6 + id_width
   if cells(title) > limit - fixed:
     title, reason = clipped(title, max(limit - fixed - 1, 0)) + "…", ""
@@ -714,7 +742,7 @@ def row_draw(palette, screen, y, row, id_width, limit, selected, tail=False):
     (" ", None),
     (short + " " * (id_width - cells(short)), "gray"),
     (" ", None),
-    (title, "bold"),
+    (title, "gray" if row.get("child") and record["status"] == "closed" else "bold"),
   ]
   if reason:
     segments.append((" ", None))
@@ -807,6 +835,8 @@ class Sidebar:
       curses.KEY_DOWN: lambda: self.move(1),
       ord(keys["up"]): lambda: self.move(-1),
       curses.KEY_UP: lambda: self.move(-1),
+      curses.KEY_RIGHT: lambda: self.expand(True),
+      curses.KEY_LEFT: lambda: self.expand(False),
       10: self.open,
       13: self.open,
       curses.KEY_ENTER: self.open,
@@ -830,13 +860,14 @@ class Sidebar:
       records = tracker.selected(self.root)
       folders, warnings = mapping.discover(self.root)
       ledger = tracker.open_records(self.root) if self.wants_ledger() else None
+      children = children_of(self.root)
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return
     selected = self.selected()
     warnings = [*getattr(self, "harness_warnings", ()), *warnings]
     self.error, self.message = "", "; ".join(warnings)
-    self.all_rows = self.unhidden(work_rows(self.root, records, folders, ledger))
+    self.all_rows = self.unhidden(work_rows(self.root, records, folders, ledger, children))
     self._synced = getattr(self, "_synced", 0) + 1
     self.reconcile_sessions(selected)
 
@@ -870,7 +901,8 @@ class Sidebar:
     records = tracker.selected(self.root)
     folders, warnings = mapping.discover(self.root)
     ledger = tracker.open_records(self.root) if self.wants_ledger() else None
-    return work_rows(self.root, records, folders, ledger), warnings, synced
+    children = children_of(self.root)
+    return work_rows(self.root, records, folders, ledger, children), warnings, synced
 
   def wants_ledger(self):
     """The open view and a search cover unselected records too."""
@@ -884,6 +916,7 @@ class Sidebar:
     try:
       ledger = tracker.open_records(self.root)
       folders, _ = mapping.discover(self.root)
+      children = children_of(self.root)
     except (OSError, ValueError) as exc:
       self.message = str(exc)
       return
@@ -892,7 +925,8 @@ class Sidebar:
     for row in held.values():
       row["level1"] = row["record"]["id"] in level1
     self.all_rows += self.unhidden([
-      row for row in work_rows(self.root, [], folders, ledger) if row["record"]["id"] not in held
+      row for row in work_rows(self.root, [], folders, ledger, children)
+      if row["record"]["id"] not in held
     ])
 
   def fetch_states(self, rows, warnings, synced):
@@ -1477,6 +1511,7 @@ class Sidebar:
         if not row.get("ledger") and (row["state"] in live
         or not (self.active or row["record"]["status"] == "closed"))
       ]
+    self.rows = self.with_children(self.rows)
     # The open view names each topic once, on its group's first row.
     self._tails = {index for index in range(1, len(self.rows))
                    if getattr(self, "ledger", False) and not query
@@ -1490,6 +1525,41 @@ class Sidebar:
     self.index = None
     if choices:
       self.select((kept or choices)[0])
+
+  def with_children(self, rows):
+    """Each expanded row is followed by its children, one level: the held
+    row of a child that has one (its session state), else a fresh row."""
+    expanded = getattr(self, "expanded", set())
+    if not expanded:
+      return rows
+    held = {row["record"]["id"]: row for row in self.all_rows}
+    out = []
+    for row in rows:
+      out.append(row)
+      kids = row["children"] if row["record"]["id"] in expanded and not row.get("child") else ()
+      for n, record in enumerate(kids):
+        base = held.get(record["id"]) or dict(
+          record=record, folder=row["folder"], reason="", session=None,
+          state=sessions.NOT_STARTED, ledger=False, level1=False, children=[])
+        out.append(dict(base, child="└" if n == len(kids) - 1 else "├",
+                        parent=row["record"]["id"]))
+    return out
+
+  def expand(self, opened):
+    """→ opens the selected row's children, ← closes them (from a child too:
+    the selection returns to its parent)."""
+    row = self.selected()
+    if row is None:
+      return
+    parent = row.get("parent") if row.get("child") else row["record"]["id"]
+    if row.get("child") and opened:
+      return
+    if not row.get("child") and not row.get("children"):
+      return
+    self.expanded = getattr(self, "expanded", set())
+    (self.expanded.add if opened else self.expanded.discard)(parent)
+    target = next((r for r in self.rows if r["record"]["id"] == parent and not r.get("child")), row)
+    self.filter_rows(target)
 
   def search(self):
     """/: type to filter the list by id or title; Enter keeps the filter,
@@ -2047,7 +2117,7 @@ class Sidebar:
     self.warmup = not self.warmup
     self.key_lines = keys_lines(self.key_map, self.registry, self.warmup)
 
-  def mouse(self, row_y, state):
+  def mouse(self, row_y, state, x=0):
     """One mouse event: the wheel scrolls, a left press or click selects."""
     if state & (curses.BUTTON4_PRESSED | wheel_down()):
       step = curses.KEY_UP if state & curses.BUTTON4_PRESSED else curses.KEY_DOWN
@@ -2066,11 +2136,15 @@ class Sidebar:
       elif self.picker is not None:
         self.picker_click(row_y)
       else:
-        self.click(row_y)
+        self.click(row_y, x)
 
-  def click(self, y):
+  def click(self, y, x=0):
     if y >= 1:
       self.select(self.top + y - 1)
+      if x == TOPIC_CELLS - 1 and self.index == self.top + y - 1:  # The ▸ / ▾.
+        row = self.selected()
+        if row.get("children") and not row.get("child"):
+          self.expand(row["record"]["id"] not in getattr(self, "expanded", ()))
 
   def picker_click(self, y):
     """Select and confirm the picker choice at screen row y."""
@@ -2221,6 +2295,8 @@ class Sidebar:
           width - 1,
           self.top + y - first == self.index,
           self.top + y - first in getattr(self, "_tails", ()),
+          None if row.get("child") or not row.get("children")
+          else row["record"]["id"] in getattr(self, "expanded", ()),
         )
     if not (self.keys or self.picker or self.agent_choice or self.error) and not any(
       row["record"] for row in self.rows
@@ -2342,8 +2418,8 @@ class Sidebar:
             events.append(curses.getmouse())
           except curses.error:
             break
-        for _, _, row_y, _, state in events:
-          self.mouse(row_y, state)
+        for _, x, row_y, _, state in events:
+          self.mouse(row_y, state, x)
         continue
       if self.agent_choice is not None and self.agent_key(code):
         continue

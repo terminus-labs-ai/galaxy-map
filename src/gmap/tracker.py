@@ -132,6 +132,18 @@ def open_records(root):
                          "--status", "open,in_progress,blocked,deferred", "--sort", "updated"))
 
 
+def children(root):
+    """Parent ID -> its children's records, every status: the sidebar's
+    expand markers and expanded rows.  One read of the whole ledger."""
+    # ponytail: reads every record each refresh; filter by the shown parents if ledgers grow huge.
+    by_parent = {}
+    for record in validate(read(root, "list", "--all", "--flat", "--limit", "0",
+                                "--exclude-type", "decision")):
+        if record.get("parent"):
+            by_parent.setdefault(record["parent"], []).append(record)
+    return by_parent
+
+
 def first_level(records):
     """IDs of the records one level below a root: children of a record that
     has no parent among them, and lone records (no parent, no children).  The
