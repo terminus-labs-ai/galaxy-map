@@ -1,6 +1,7 @@
 {
   "name": "galaxy-map",
   "owner": { "name": "Terminus Labs" },
+  "description": "Galaxy Map agent skills.",
   "plugins": [
     {
       "name": "galaxy-map",
