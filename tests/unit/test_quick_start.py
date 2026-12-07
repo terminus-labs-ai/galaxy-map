@@ -92,8 +92,15 @@ harness = "devin"
             while time.monotonic() < deadline:
                 bar.collect()
                 created = next((r for r in self.durable() if r["title"] == "New problem"), None)
-                if created and sessions.inspect(self.root, created["id"]):
-                    break
+                if created:
+                    launched = sessions.inspect(self.root, created["id"])
+                    # The launch reserves the pane with a sleep placeholder and
+                    # pauses before the respawn; wait until the pane actually
+                    # carries the launch prompt, not merely until it exists.
+                    if launched and "Ask what the problem is." in sessions.tmux(
+                        "display", "-p", "-t", launched["pane"], "#{pane_start_command}"
+                    ):
+                        break
                 time.sleep(.05)
             self.assertIsNotNone(created)
             self.assertEqual(created["issue_type"], "bug")
