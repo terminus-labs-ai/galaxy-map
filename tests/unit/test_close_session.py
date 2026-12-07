@@ -41,7 +41,8 @@ BASE_KEYS = ["Keys (? or Esc closes)",
              "       ⧗ Waiting  · Not started  ? Unknown",
              "       ○ open  ◐ in_progress  ● blocked",
              "       ‖ deferred  ✓ closed  ▪ pinned",
-             "       ◇ hooked  - any other status"]
+             "       ◇ hooked  - any other status",
+             "       ⚑ P0 (red)  ⚑ P1 (yellow; ⚐ without color)"]
 CTRL_D_LINE = re.compile(r"^Ctrl[-+ ]?[dD]\s{2,}close selected session$")
 CLOSED = re.compile(r"(?i)\b(clos(e|ed|ing)|kill(ed)?|ended|stopped)\b")
 NOT_FOUND = re.compile(r"(?i)(not found|no longer|gone|missing|disappeared|no (such|managed )?"

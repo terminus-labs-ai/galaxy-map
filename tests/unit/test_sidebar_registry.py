@@ -63,6 +63,7 @@ KEYS = [
     "       ○ open  ◐ in_progress  ● blocked",
     "       ‖ deferred  ✓ closed  ▪ pinned",
     "       ◇ hooked  - any other status",
+    "       ⚑ P0 (red)  ⚑ P1 (yellow; ⚐ without color)",
 ]
 BAD_WARNING = "harness: bad: command is required"
 CLASH = ('keys: quit = "c" takes harness claude\'s key; claude skipped. '
@@ -217,7 +218,7 @@ class SidebarRegistry(Fixture):
     def test_overflowing_keys_line_lists_one_harness_per_line(self):  # AC6-r6
         self.config(PRESETS + DEVIN + GEMINI)
         bar = self.bar()
-        frames = self.press(bar, "?", "q")
+        frames = self.press(bar, "?", "q", height=34)
         overlay = self.overlay(frames[1])
         self.assertEqual(overlay, KEYS[:6] + [
             "c                   start Claude",

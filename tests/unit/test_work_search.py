@@ -104,9 +104,9 @@ class WorkSearch(Fixture):
         self.assertEqual(self.ids(bar), ["work-e", "work-9", "work-10", "work-a", "work-c",
                                          "work-b", "loose-1"])
         rows = [line for line in frames[-1][1:8]]
-        self.assertTrue(rows[0].startswith("a "), rows)
+        self.assertTrue(rows[0].startswith("  a "), rows)  # Two flag cells first.
         self.assertTrue(all(line.startswith(" " * 10) for line in rows[1:5]), rows)
-        self.assertTrue(rows[5].startswith("b "), rows)
-        self.assertTrue(rows[6].startswith("unfiled"), rows)
+        self.assertTrue(rows[5].startswith("  b "), rows)
+        self.assertTrue(rows[6].startswith("  unfiled"), rows)
         drive(bar, "a")  # Back to active: no group blanks remain.
         self.assertEqual(bar._tails, set())
