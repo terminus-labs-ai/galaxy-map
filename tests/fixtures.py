@@ -31,6 +31,24 @@ def pin_config_home():
     os.environ["XDG_CONFIG_HOME"] = str(FIXTURE_CONFIG_HOME)
 
 
+def back_to_sidebar(root, timeout=8):
+    """A start moves the focus to its session (as a user sees it): wait for
+    that, then select the sidebar again, as Ctrl-b ; does, so the next keys
+    written to the frontend reach the sidebar."""
+    deadline = time.monotonic() + timeout
+    frontend = "=" + sessions.identity(root, "\0sidebar")
+    while time.monotonic() < deadline:
+        rows = [r.split("\t") for r in sessions.tmux(
+            "list-panes", "-s", "-t", frontend, "-F",
+            "#{pane_id}\t#{pane_active}\t#{window_active}\t#{pane_start_command}").splitlines()]
+        sidebar = next(r for r in rows if "gmap.sidebar" in r[3])
+        if any(r[1] == r[2] == "1" and r is not sidebar for r in rows):
+            sessions.tmux("select-pane", "-t", sidebar[0])
+            return
+        time.sleep(.04)
+    raise AssertionError("the started session never took the focus")
+
+
 class Fixture(TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="gmap-test-", dir=os.path.realpath(tempfile.gettempdir()))

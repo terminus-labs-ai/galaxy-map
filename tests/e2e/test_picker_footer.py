@@ -9,7 +9,7 @@ import threading
 import time
 import warnings
 
-from tests.fixtures import Fixture
+from tests.fixtures import Fixture, back_to_sidebar
 from gmap import sessions
 
 
@@ -166,6 +166,7 @@ for line in sys.stdin:
                                    "project:a,gmap:show,gmap:session"]])
         self.assertTrue(all(call[call.index("--db") + 1] == str(self.root / ".beads")
                             for call in self.calls()))
+        back_to_sidebar(self.root)
         os.write(fd, b"q")
 
         def exited():

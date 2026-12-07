@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from tests.fixtures import Fixture
+from tests.fixtures import Fixture, back_to_sidebar
 from tests.e2e import test_spectre_choice as terminal
 from gmap import sessions
 
@@ -124,6 +124,7 @@ class ActiveFilterJourneys(Fixture):
             return work if work and work["state"] == "Alive" else None
         work = self.until(started, "filtered record launches after selection refresh")
         self.wait_output(work, "NATIVE")
+        back_to_sidebar(self.root)
         self.assertEqual(work["harness"], "claude")
         self.assertIn(str(self.root / "a"), sessions.output(work).replace("\n", ""))  # Long paths wrap.
         self.assert_view("active", ("Hidden idea",), ("Current A", "Current B"))

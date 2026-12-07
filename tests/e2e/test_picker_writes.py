@@ -36,7 +36,7 @@ import threading
 import time
 import warnings
 
-from tests.fixtures import Fixture
+from tests.fixtures import Fixture, back_to_sidebar
 from gmap import sessions
 
 REDRAW = 0.200  # The background-work frame bound (B1), seconds
@@ -344,6 +344,7 @@ class PickerWriteJourneys(Fixture):
         self.assertIn("gmap:show", self.labels("work-c"))
         self.until(lambda: self.showing("Hidden idea", absent=(STARTING,)), "the live row replaces it")
         self.assertEqual(sessions.inspect(self.root, "work-c")["state"], "Alive")
+        back_to_sidebar(self.root)
 
         # B6: a failing write launches nothing, removes the starting row, shows a red error.
         (self.root / "fail_write").write_text("")
@@ -386,6 +387,7 @@ class PickerWriteJourneys(Fixture):
                 session = self.until(lambda: sessions.inspect(self.root, "new-1"), "launched as new-1")
                 self.assertEqual(session["state"], "Alive")
                 self.until(lambda: self.showing(title, absent=(STARTING,)), "the live row replaces it")
+                back_to_sidebar(self.root)
             else:
                 self.until(lambda: self.showing(DENIED, absent=(title,)), "the starting row is removed",
                            timeout=WRITE + 3)

@@ -7,7 +7,7 @@ import termios
 import threading
 import time
 import warnings
-from fixtures import Fixture
+from fixtures import Fixture, back_to_sidebar
 from gmap import sessions, sidebar
 
 
@@ -157,6 +157,7 @@ class MouseScroll(Fixture):
         os.write(fd, b"c")
         first = self.until(lambda: self.alive("work-b"), "work-b start")
         self.until(lambda: self.displayed() == [first["name"]], "work-b displayed")
+        back_to_sidebar(self.root)
         self.until(lambda: self.panes()[0][1] == "1", "sidebar focus")
         time.sleep(1)
 

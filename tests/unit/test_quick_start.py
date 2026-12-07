@@ -104,3 +104,19 @@ harness = "devin"
             self.assertIsNotNone(session)
             pane = sessions.tmux("display", "-p", "-t", session["pane"], "#{pane_start_command}")
             self.assertIn("Ask what the problem is.", pane)
+
+    def test_c_start_takes_the_focus_unless_a_paste_is_pending(self):
+        from unittest.mock import patch
+        from tests.unit.test_filter_hide import drive
+        bar = sidebar.Sidebar(self.root, self.viewer)
+        drive(bar, "a")  # The show view: the fixture's work, no sessions yet.
+        bar.select(0)
+        with patch.object(bar, "open") as opened:
+            bar.actions[ord("c")]()
+        self.assertIsNotNone(bar.selected()["session"])
+        opened.assert_called_once_with()
+        row = bar.selected()
+        bar._pastes = [dict(session=row["session"]["name"])]
+        with patch.object(bar, "open") as opened:
+            bar.focus_started(row)
+        opened.assert_not_called()  # Focusing would cancel the briefing paste.

@@ -145,7 +145,7 @@ and icon legend.
 | Up/Down or k/j, mouse click | Select a record and show its terminal |
 | Mouse wheel | Scroll the sidebar list and the agent window |
 | Enter | Focus the native terminal |
-| c / x / s | Start Claude / Codex, or choose a Spectre agent |
+| c / x / s | Start Claude / Codex, or choose a Spectre agent; the session takes the focus (not while a paste briefing is pending) |
 | n | Pick a topic and work record, then a harness |
 | w | Toggle the warmup briefing for this sidebar run (the title shows `w Warmup: ON` or `OFF`) |
 | r | Refresh the tracker and manifests |

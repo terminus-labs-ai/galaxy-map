@@ -23,7 +23,7 @@ import time
 import warnings
 from pathlib import Path
 
-from tests.fixtures import Fixture
+from tests.fixtures import Fixture, back_to_sidebar
 from gmap import sessions, sidebar
 
 CLAUDE = '[harness.claude]\ncommand = ["claude", "--model", "opus"]\n[harness.codex]\n'
@@ -213,6 +213,7 @@ class SidebarWarmup(Fixture):
         session = self.until(lambda: self.alive("work-a"), "work-a start")
         self.wait_output(session, "NATIVE")
         self.assertEqual(json.loads(self.argv_log.read_text()), ["--model", "opus", BRIEF_A])
+        back_to_sidebar(self.root)
         os.write(fd, b"w")
         self.until(lambda: self.title() == TITLE_OFF, "warmup OFF")
         os.write(fd, b"j")  # Alive work-a now sorts first; work-b is below it.
@@ -221,6 +222,7 @@ class SidebarWarmup(Fixture):
         session = self.until(lambda: self.alive("work-b"), "work-b start")
         self.wait_output(session, "NATIVE")
         self.assertEqual(json.loads(self.argv_log.read_text()), ["--model", "opus"])
+        back_to_sidebar(self.root)
         os.write(fd, b"q")
         self.assertEqual(self.wait_exit(pid), 0)
 

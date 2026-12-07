@@ -1139,8 +1139,7 @@ class Sidebar:
         self._launched += 1
         row["session"], row["starting"]["launched"] = self.briefed(job.result()), self._launched
         self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
-        if row["starting"].get("focus") and self.selected() is row:
-          self.open()  # A quick start's session asks first: it takes the focus.
+        self.focus_started(row)
         self.report(row["starting"].get("request"), True,
                     f"started {row['record']['id']} ({row['starting']['launch'][0]})")
       elif isinstance(exc, (OSError, ValueError, subprocess.SubprocessError)):
@@ -1629,6 +1628,14 @@ class Sidebar:
     else:
       self.message = "No managed terminal to open"
 
+  def focus_started(self, row):
+    """A new session takes the focus, so its input is ready to type in;
+    not while its briefing paste is pending: focusing cancels it (FR 30)."""
+    name = (row.get("session") or {}).get("name")
+    if name and self.selected() is row and not any(
+        p["session"] == name for p in getattr(self, "_pastes", ())):
+      self.open()
+
   def start(self, harness, agent=None, row=None):
     self._bead_view = None  # A launched session takes the pane back.
     row = self.selected() if row is None else row
@@ -1656,6 +1663,7 @@ class Sidebar:
       self.filter_rows(row)
       if self.runner is not None:
         self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
+      self.focus_started(row)
     except ValueError as exc:
       self.message = str(exc)
 
@@ -1851,7 +1859,7 @@ class Sidebar:
     row = work_rows(self.root, [pending], folders)[0]
     row.update(state="Alive", reason="starting…", starting=dict(
       launch=(entry["harness"], None), reason=row["reason"], launched=None,
-      warmup=True, prompt=entry["prompt"], focus=True))
+      warmup=True, prompt=entry["prompt"]))
     self._bead_view = None
     self.all_rows.append(row)
     self.filter_rows(row)
