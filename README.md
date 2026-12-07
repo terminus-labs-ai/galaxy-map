@@ -154,6 +154,8 @@ Session icons: ▶ Running (green), □ Idle (yellow), ! Question (red),
 · Not started (gray), ? Unknown (red). Bead icons: ○ open, ◐ in_progress
 (cyan), ● blocked (red),
 ‖ deferred (gray), ✓ closed (gray), ▪ pinned, ◇ hooked (cyan), - other (gray).
+A ⚑ in the row's first cell marks priority: red P0, yellow P1 (⚐ on a
+monochrome terminal); P2 and below leave it blank.
 Gray uses color 8 on terminals with at least 16 colors, otherwise dim text.
 Monochrome terminals retain the glyphs, bold titles and reverse selection.
 Shortcut keys are green when colors are available. Press ? for the keys panel

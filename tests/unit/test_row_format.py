@@ -287,14 +287,15 @@ class WorkList(TestCase):
     def test_topic_column_pads_truncates_and_marks_unfiled(self):
         frames = self.render(self.mixed_rows())
         frame = frames[0]
-        expected = {"Strip slug title": "gmap      ", "Manifest prefix": "Llama Rou…",
-                    "Topic label keeps": "notes     ", "No folder at all": "unfiled   ",
-                    "Exact ten": "TenLetters", "Eleven cells": "ElevenCha…"}
+        # The first two cells hold the priority flag; the topic gets eight.
+        expected = {"Strip slug title": "  gmap    ", "Manifest prefix": "  Llama R…",
+                    "Topic label keeps": "  notes   ", "No folder at all": "  unfiled ",
+                    "Exact ten": "  TenLett…", "Eleven cells": "  ElevenC…"}
         for title, topic in expected.items():
             with self.subTest(title=title):
                 self.assertEqual(self.parse(frame, find(frame, title))["topic"], topic)
                 plain, y = self.plain(frames, title)
-                self.assertEqual({fg for fg, _, _ in self.colours(plain, y, 0, 10)}, {GRAY})
+                self.assertEqual({fg for fg, _, _ in self.colours(plain, y, 2, 10)}, {GRAY})
 
     # R3
     def test_each_session_state_and_bead_status_renders_glyph_and_colour(self):

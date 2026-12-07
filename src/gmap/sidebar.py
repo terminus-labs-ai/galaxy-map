@@ -41,6 +41,9 @@ ACTIVITY_ICONS = {
   "question": ("!", curses.COLOR_RED),
   "waiting": ("⧗", curses.COLOR_CYAN),  # A shell or monitor will wake it; sorts with running.
 }
+# P0 / P1 beads carry a flag in the row's first cells, carved from the topic column.
+PRIORITY_FLAGS = {0: curses.COLOR_RED, 1: curses.COLOR_YELLOW}
+FLAG_CELLS = 2
 BEAD_ICONS = {
   "open": ("○", None),
   "in_progress": ("◐", curses.COLOR_CYAN),
@@ -87,6 +90,7 @@ KEYS = [
   "       ○ open  ◐ in_progress  ● blocked",
   "       ‖ deferred  ✓ closed  ▪ pinned",
   "       ◇ hooked  - any other status",
+  "       ⚑ P0 (red)  ⚑ P1 (yellow; ⚐ without color)",
 ]
 AGENT_HELP = ["Up/Down Choose agent  Enter Launch  Esc Back  q Quit"]
 PLACEHOLDER = [
@@ -607,8 +611,8 @@ def topic_cell(row, tail=False, expanded=None):
   """The topic, blank when tail; a child row's tree glyph, or a parent's
   ▸ / ▾ (expanded), takes the cell's last column, so no column shifts."""
   if row.get("child"):
-    return " " * (TOPIC_CELLS - 1) + row["child"]
-  room = TOPIC_CELLS if expanded is None else TOPIC_CELLS - 2
+    return " " * (TOPIC_CELLS - FLAG_CELLS - 1) + row["child"]
+  room = TOPIC_CELLS - FLAG_CELLS - (0 if expanded is None else 2)
   name = "" if tail else mapping.text(row["folder"]["name"] if row["folder"] else "unfiled")
   if cells(name) > room:
     name = clipped(name, room - 1) + "…"
@@ -729,12 +733,15 @@ def row_draw(palette, screen, y, row, id_width, limit, selected, tail=False, exp
   title = mapping.text(record["title"])
   reason = mapping.text(row["reason"]) if row["reason"] else ""
   topic = topic_cell(row, tail, expanded)
+  flag_color = PRIORITY_FLAGS.get(record.get("priority"))
+  flag = " " if flag_color is None else "⚐" if flag_color == curses.COLOR_YELLOW and not palette.colors else "⚑"
   fixed = TOPIC_CELLS + 6 + id_width
   if cells(title) > limit - fixed:
     title, reason = clipped(title, max(limit - fixed - 1, 0)) + "…", ""
   elif fixed + cells(title) + (3 + cells(reason) if reason else 0) > limit:
     reason = ""
   segments = [
+    (flag + " " * (FLAG_CELLS - 1), flag_color),
     (topic, "gray"),
     (" ", None),
     (session_glyph, session_color),

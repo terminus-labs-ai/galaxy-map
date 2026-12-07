@@ -165,15 +165,15 @@ class WorkListJourneys(Fixture):
     def test_j1_flat_columns_states_colors_and_priority_without_toggles(self):
         self.open()
         expected = [
-            ("Alpha     ", "■", 3, "○", None, "exit", "E"),
-            ("VeryLongT…", "?", 1, "●", 1, "unknown", "U"),
-            ("Alpha     ", "▶", 2, "○", None, "alive", "Living"),
-            ("Third     ", "·", 8, "◇", 6, "hook", "Hooked"),
-            ("VeryLongT…", "·", 8, "◐", 6, "progress", "Progress"),
-            ("Alpha     ", "·", 8, "▪", None, "wrong-7777", "Mismatch"),
-            ("Third     ", "·", 8, "‖", 8, "defer", "Deferred"),
-            ("unfiled   ", "·", 8, "-", 8, "orphan", "Unmapped"),
-            ("Alpha     ", "·", 8, "○", None, "a-", "Bare"),
+            ("  Alpha   ", "■", 3, "○", None, "exit", "E"),
+            ("  VeryLon…", "?", 1, "●", 1, "unknown", "U"),
+            ("  Alpha   ", "▶", 2, "○", None, "alive", "Living"),
+            ("  Third   ", "·", 8, "◇", 6, "hook", "Hooked"),
+            ("  VeryLon…", "·", 8, "◐", 6, "progress", "Progress"),
+            ("  Alpha   ", "·", 8, "▪", None, "wrong-7777", "Mismatch"),
+            ("  Third   ", "·", 8, "‖", 8, "defer", "Deferred"),
+            ("  unfiled ", "·", 8, "-", 8, "orphan", "Unmapped"),
+            ("  Alpha   ", "·", 8, "○", None, "a-", "Bare"),
         ]
         self.assertNotIn("Done", self.screen())  # closed work without a session
         rows = self.rows()
@@ -189,7 +189,7 @@ class WorkListJourneys(Fixture):
             if title == "Unmapped":
                 self.assertEqual(text[26 + len(title):], " (no matching manifest)")
                 self.assertTrue(all(c[1] == 8 for c in row[27 + len(title):]))
-            self.assertTrue(all(c[1] == 8 for c in row[:10] + row[15:25]))
+            self.assertTrue(all(c[1] == 8 for c in row[2:10] + row[15:25]))
             self.assertTrue(all(c[1] is None and c[2] for c in row[26:26 + len(title)]))
         self.assertEqual((self.root / "data.json").read_text(), self.before)
         calls = [json.loads(line) for line in (self.root / "reads.log").read_text().splitlines()]
