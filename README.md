@@ -150,7 +150,7 @@ below the live rows. gmap never writes the label: Diego sets it with `bd update
 remains in the list.
 
 Session icons: ▶ Running (green), □ Idle (yellow), ! Question (red),
-■ Exited (yellow),
+⧗ Waiting (cyan: the turn ended with only shells or monitors in the background), ■ Exited (yellow),
 · Not started (gray), ? Unknown (red). Bead icons: ○ open, ◐ in_progress
 (cyan), ● blocked (red),
 ‖ deferred (gray), ✓ closed (gray), ▪ pinned, ◇ hooked (cyan), - other (gray).
@@ -719,6 +719,7 @@ The file to edit is `~/.claude/settings.json`. Devin reads user-level hooks from
 - Stop: a turn whose last message ends in a short question (its last paragraph: at most 3 lines and 240 characters, no code, ending in `?`; trailing Markdown emphasis is ignored) shows Question, the same rule screen detection uses; any other finished turn shows Idle. Claude passes that message as `last_assistant_message`.
 - Esc: Claude runs no hook when you interrupt a turn with Esc, so the row stays Running (`▶`) until you send the next prompt.
 - A Claude row stays Running after its turn ends while background subagents are still working.
+- A Claude turn that ends with only background shells or monitors left (a build, a `tail`, a watch) shows Waiting (`⧗`): the session will wake by itself when they report, so it sorts with Running rather than Idle. A question at the end of the turn still shows Question.
 
 ### Removal
 

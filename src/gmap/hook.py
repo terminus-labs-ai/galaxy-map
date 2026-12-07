@@ -20,6 +20,7 @@ EVENTS = {
 }
 ASK_TOOLS = ("AskUserQuestion", "ask_user_question")
 AGENT_TASK_TYPES = ("subagent", "workflow", "teammate")
+WAIT_TASK_TYPES = ("shell", "monitor")  # The turn ended; these wake the session later.
 
 
 def value(event, payload):
@@ -33,7 +34,13 @@ def value(event, payload):
       isinstance(task, dict) and task.get("type") in AGENT_TASK_TYPES for task in tasks
     ):
       return "running"
-    return "question" if asks(payload.get("last_assistant_message")) else "idle"
+    if asks(payload.get("last_assistant_message")):
+      return "question"
+    if isinstance(tasks, list) and any(
+      isinstance(task, dict) and task.get("type") in WAIT_TASK_TYPES for task in tasks
+    ):
+      return "waiting"
+    return "idle"
   return EVENTS.get(event)
 
 

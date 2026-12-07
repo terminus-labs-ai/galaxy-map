@@ -127,6 +127,18 @@ class QuestionRows(TestCase):
         self.assertEqual(unknown, ("?", RED))
         self.assertNotEqual(question[0], unknown[0])
 
+    def test_waiting_row_renders_cyan_hourglass_and_sorts_with_running(self):
+        records = [self.live("galaxy-map-3", "Idle one", "idle"),
+                   self.live("galaxy-map-2", "Waits on a monitor", "waiting"),
+                   self.live("galaxy-map-1", "Runs", "running")]
+        frames = self.render(records)
+        self.assertEqual(self.session_cell(frames, "Waits on a monitor"), ("⧗", curses.COLOR_CYAN))
+        order = [title for title in ("Runs", "Waits on a monitor", "Idle one")
+                 for y in range(len(frames[-1])) if title in rows.line(frames[-1], y)]
+        lines = [rows.line(frames[-1], y) for y in range(len(frames[-1]))]
+        at = {t: next(i for i, l in enumerate(lines) if t in l) for t in order}
+        self.assertLess(at["Waits on a monitor"], at["Idle one"])  # Tier 3 with running, above idle.
+
     def test_keys_panel_legend_lists_question(self):
         shown = "\n".join(sidebar.KEYS)
         self.assertIn("! Question", shown)
