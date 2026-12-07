@@ -6,6 +6,8 @@ A terminal cockpit for running several coding agents at once, Claude Code, Codex
 
 It is for people who already use Beads and run more than one agent session in parallel. Galaxy Map never runs tasks for you: it starts native terminals, shows their state and leaves the work to you and the agent.
 
+![Galaxy Map: the work list on the left, a live Claude Code session for the selected bead on the right](docs/screenshot.png)
+
 ## Quickstart
 
 Requires Python 3.12+, [Beads](https://github.com/gastownhall/beads) (`bd`), tmux, [uv](https://docs.astral.sh/uv/) and at least one agent CLI (`claude`, `codex`, `hermes` or your own) on PATH. Linux and macOS. Claude Code, Codex and Spectre work out of the box; Hermes takes one config table ([Example: Hermes Agent](#example-hermes-agent)).
