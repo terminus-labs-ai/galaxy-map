@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unittest
 from pathlib import Path
 
 from tests.fixtures import Fixture
@@ -274,6 +275,55 @@ class SessionScope(Fixture):
                 self.assertIn(str(self.config_dir / "gmap" / "config.toml"), str(caught.exception))
                 self.assertEqual(self.session_names(), before)
         self.assertIsNone(sessions.inspect(self.root, "work-a"))
+
+    # FR 3/4, direct on scope_limits --------------------------------------
+    # The launch-level test above marks one config; these pin each read
+    # error against sessions.scope_limits() itself, because the old code
+    # treated every OSError as a missing file and defaulted silently.
+    def test_scope_limits_missing_file_uses_defaults(self):
+        # FR 3: only a genuinely absent file may default.
+        (self.config_dir / "gmap" / "config.toml").unlink()
+        self.assertFalse((self.config_dir / "gmap" / "config.toml").exists())
+        self.assertEqual(sessions.scope_limits(), ("6G", "0"))
+
+    def test_scope_limits_valid_file_returns_configured_values(self):
+        self.config_limits("7G", "1G")
+        self.assertEqual(sessions.scope_limits(), ("7G", "1G"))
+
+    def test_scope_limits_directory_at_config_path_raises_naming_path(self):
+        # A directory where config.toml should be: read_text raises
+        # IsADirectoryError (an OSError subclass), which must not be mistaken
+        # for the file being absent.
+        config = self.config_dir / "gmap" / "config.toml"
+        config.unlink()
+        config.mkdir()
+        with self.assertRaises(ValueError) as caught:
+            sessions.scope_limits()
+        self.assertIn(str(config), str(caught.exception))
+
+    @unittest.skipIf(os.geteuid() == 0,
+                     "root reads a mode-000 file, so the unreadable case cannot fail")
+    def test_scope_limits_unreadable_file_raises_naming_path(self):
+        config = self.config_dir / "gmap" / "config.toml"
+        config.chmod(0o000)
+        self.addCleanup(config.chmod, 0o644)
+        with self.assertRaises(ValueError) as caught:
+            sessions.scope_limits()
+        self.assertIn(str(config), str(caught.exception))
+
+    def test_scope_limits_non_table_scope_raises_naming_path(self):
+        # FR 4: a non-table [scope] is an invalid config, not a missing one.
+        # Written raw with the key BEFORE any table header: fixture config()
+        # appends below [harness.claude], which would nest the key there
+        # instead of making the top-level scope value non-table.
+        path = self.config_dir / "gmap" / "config.toml"
+        for text in ('scope = "big"\n\n', "scope = 3\n\n", "scope = true\n\n",
+                     'scope = ["6G"]\n\n'):
+            with self.subTest(config=text):
+                path.write_text(text + "[harness.claude]\n")
+                with self.assertRaises(ValueError) as caught:
+                    sessions.scope_limits()
+                self.assertIn(str(path), str(caught.exception))
 
     # AC 4 ----------------------------------------------------------------
     def test_launch_fails_when_systemd_run_is_not_on_path(self):
