@@ -293,15 +293,23 @@ def config_path():
 
 
 def scope_limits():
-  """Return (memory_max, memory_swap_max) from the config file, read fresh."""
+  """Return (memory_max, memory_swap_max) from the config file, read fresh.
+  FR 3/4: a missing file may default; a file that cannot be read or parsed,
+  or a non-table [scope], raises ValueError naming the path.  Only
+  FileNotFoundError defaults -- IsADirectoryError and PermissionError are
+  OSError subclasses that must fail loudly, so their catch comes first."""
   path = config_path()
   try:
     config = tomllib.loads(path.read_text())
-  except OSError:
+  except FileNotFoundError:
     return "6G", "0"
+  except OSError as exc:
+    raise ValueError(f"scope config: cannot read {path}") from exc
   except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
     raise ValueError(f"scope config: cannot parse {path}") from exc
   scope = config.get("scope", {})
+  if not isinstance(scope, dict):
+    raise ValueError(f"scope config: invalid [scope] in {path}")
   values = {}
   for key, default in (("memory_max", "6G"), ("memory_swap_max", "0")):
     value = scope.get(key, default)
