@@ -11,8 +11,10 @@ AC8-r4: no idle → Running
 AC8-r5: preset override replaces idle only, keeps built-in question
 AC8-r6: bare presets produce identical results to the built-in signatures
 """
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 from unittest import TestCase
 
@@ -202,3 +204,78 @@ class BarePresetsUnchanged(TestCase):
                     sessions.classify_activity(harness, screen, self.registry),
                     sessions.classify_activity(harness, screen),
                 )
+
+
+class LoadedRegistry(TestCase):
+    """gmap-85: the real harnesses.load() merge drives classification.
+
+    Every case above hand-builds its registry dict; this one writes a config
+    file (per-test XDG_CONFIG_HOME, the test_session_scope.py:92 pattern),
+    loads it through harnesses.load() and classifies over the LOADED registry.
+    A merge that stopped copying ACTIVITY_SIGNATURES into idle/question would
+    still pass the hand-built cases but fails here."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="gmap-test-")
+        self.addCleanup(self.temp.cleanup)
+        self.config_dir = Path(self.temp.name) / "config"
+        (self.config_dir / "gmap").mkdir(parents=True)
+        # Claim XDG_CONFIG_HOME for this test only; restore whatever the
+        # package-level pin left (tests may re-pin it between tests).
+        prior = os.environ.get("XDG_CONFIG_HOME")
+        os.environ["XDG_CONFIG_HOME"] = str(self.config_dir)
+        self.addCleanup(lambda: os.environ.pop("XDG_CONFIG_HOME", None) if prior is None
+                        else os.environ.__setitem__("XDG_CONFIG_HOME", prior))
+        (self.config_dir / "gmap" / "config.toml").write_text(
+            "[harness.spectre]\n"
+            "idle = '^S> $'\n"
+            "\n"
+            "[harness.devin]\n"
+            'key = "d"\n'
+            'command = ["devin"]\n'
+            "idle = '^devin> $'\n"
+            "busy = 'Thinking'\n"
+            "question = '^devin> '\n"
+        )
+
+    def test_loaded_registry_merges_signatures_and_classifies(self):
+        from gmap import harnesses
+        _, registry, warnings = harnesses.load()
+        self.assertEqual(warnings, [])
+        # spectre: the configured idle replaced the preset's, and the built-in
+        # question signature survived the merge (value identity with
+        # ACTIVITY_SIGNATURES, not a dropped field).
+        self.assertEqual(registry["spectre"]["idle"].pattern, "^S> $")
+        self.assertEqual(
+            registry["spectre"]["question"].pattern,
+            sessions.ACTIVITY_SIGNATURES["spectre"]["question"].pattern)
+        self.assertIsNone(registry["spectre"]["busy"])
+        # devin: a new harness carries all three configured patterns.
+        self.assertEqual(registry["devin"]["idle"].pattern, "^devin> $")
+        self.assertEqual(registry["devin"]["question"].pattern, "^devin> ")
+        self.assertEqual(registry["devin"]["busy"].pattern, "Thinking")
+        # Classification over the LOADED registry, not a hand-built dict.
+        # devin: busy vetoes, a short question above its prompt asks, plain
+        # prompt output idles.
+        self.assertEqual(
+            sessions.classify_activity("devin", "Thinking…\ndevin> \n", registry),
+            "running")
+        self.assertEqual(
+            sessions.classify_activity(
+                "devin", "devin --session abc\n\nShould I proceed?\ndevin> \n", registry),
+            "question")
+        self.assertEqual(
+            sessions.classify_activity("devin", "done with the task\ndevin> \n", registry),
+            "idle")
+        # spectre: the built-in question pattern still asks under the
+        # configured idle, and the configured idle idles where the built-in
+        # one ("^>") no longer matches.
+        self.assertEqual(
+            sessions.classify_activity(
+                "spectre",
+                "sr2-spectre --session abc\n\nShall I update the README?\n\n> \nS> \n",
+                registry),
+            "question")
+        self.assertEqual(
+            sessions.classify_activity("spectre", "some output\nS> \n", registry),
+            "idle")
