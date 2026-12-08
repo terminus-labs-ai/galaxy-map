@@ -759,6 +759,17 @@ def row_draw(palette, screen, y, row, id_width, limit, selected, tail=False, exp
 
 
 class Sidebar:
+  @property
+  def message(self):
+    return self._message
+
+  @message.setter
+  def message(self, value):
+    # The message line shows a failure in red only while its text is the
+    # failure's; any later non-failure message clears the red (gmap-44).
+    self._message = value
+    self.failed = False
+
   def __init__(self, root, viewer, runner=None):
     """runner: an Executor for background reads (FR 16); None reads synchronously."""
     self.root, self.viewer, self.runner = root, viewer, runner
@@ -776,13 +787,13 @@ class Sidebar:
     self._launched = 0  # Completed launches; tags which tmux reads follow them.
     self._tags = {}  # tmux-state read job -> _launched when it was requested.
     self._failed = ""  # A write failure held while a modal is open (FR 22).
-    self.failure = ""  # The write failure shown in red on the message line.
+    self._message = ""  # The message line's content; failures set it red-flagged.
     self.saving = False  # q waits here for queued writes (FR 24).
     self.rows, self.index, self.shown, self.top = [], None, None, 0
     self.follow = True
     self.active = True
     self.all_rows = []
-    self.error = self.message = ""
+    self.error = ""
     self.keys = False
     self.picker = None
     self.agent_choice = None
@@ -950,7 +961,10 @@ class Sidebar:
     self.collect_writes()
     self.collect_launches()
     if getattr(self, "_failed", "") and not self.modal():
-      self.message = self.failure = self._failed  # FR 22: shown once no modal is open.
+      # FR 22: shown once no modal is open; the red flag rides with this
+      # assignment and clears on the next ordinary message (gmap-44).
+      self._message = self._failed
+      self.failed = True
       self._failed = ""
     job = getattr(self, "_tmux", None)
     if job is not None and job.done():
@@ -2327,7 +2341,7 @@ class Sidebar:
         )
       except curses.error:
         pass
-    if self.message and self.message == getattr(self, "failure", ""):
+    if self.message and getattr(self, "failed", False):
       palette.draw(screen, height - len(footer) - 2, [(self.message, "error")])
     else:
       put(height - len(footer) - 2, self.message)

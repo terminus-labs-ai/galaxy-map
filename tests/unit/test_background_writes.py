@@ -6,6 +6,8 @@ change, the queued write still runs, and the red error shows, after the
 modal closes when one is open.  B8: writes run one at a time in issue order,
 and a tracker read that started before a write completed never restores the
 hidden row.  B10: a sidebar without a runner hides synchronously, as before.
+gmap-44: the message line turns red while a failure is displayed and a later
+non-failure message with the identical text renders plain until the next failure.
 
 The step runner below runs submitted work only when the test says.  A begun
 job has already run its work on the "worker" but not yet reported, so it can
@@ -234,6 +236,36 @@ class BackgroundWrites(TestCase):
                 self.assertNotIn("work-a", self.ids(bar))
                 self.assertEqual(self.runner.pending, [])
 
+    # -- gmap-44: a non-failure message identical to a failure's text -------
+    def test_identical_text_after_a_failure_renders_plain_until_the_next_failure(self):
+        self.reset()
+        self.denied = {"work-a", "work-b", "work-c"}  # every hide write fails
+        self.hide.reset_mock()
+        bar = self.settled()
+        # A failed hide makes collect() display its failure in red; then an
+        # ordinary non-failure message whose text is identical to that
+        # failure's is assigned exactly as the production non-failure sites
+        # assign it; then a fresh failure with the identical text displays
+        # again.  Every transition runs through production code — no test
+        # statement touches the flag — and each frame is one production
+        # draw.  After the first undo work-b is selected and hidden, so a
+        # third failure with the same text follows the plain frame.
+        error = "denied work-a"
+        screen = self.drive(bar, "h", DRAIN,
+                            lambda s: setattr(bar, "message", error) or None,
+                            DRAIN, "h", "h", DRAIN, DRAIN)
+        self.assertEqual(self.hide.call_count, 3, "the three hides ran")
+        shown = [error in text(frame) for frame in screen.frames]
+        reds = [self.red(frame, error) for frame in screen.frames]
+        self.assertIn(error, text(screen.frames[2]), "the failure shows")
+        self.assertTrue(reds[2], "the failure renders red")
+        frames = [(i, red) for i, red in enumerate(reds) if shown[i]]
+        self.assertEqual([red for _, red in frames[:4]], [True, True, False, False],
+                         "the first frames show the failure in red and the next frames, "
+                         "drawing the identical text of the non-failure assignment, are "
+                         "not red: assigning an ordinary message cleared the failure state")
+        fresh = next((i for i, red in frames if red and i > frames[3][0]), None)
+        self.assertIsNotNone(fresh, "a fresh failure renders red again")
     # -- B10: no runner keeps the synchronous hide -------------------------
     def test_sidebar_without_runner_hides_synchronously(self):
         for failing in (False, True):
