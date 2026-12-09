@@ -69,7 +69,7 @@ class FrontendLifecycleJourneys(Fixture):
         self.addCleanup(stop)
         return pid, fd, output
 
-    def until(self, check, what, timeout=8):
+    def until(self, check, what, timeout=30):  # gmap-157: slow-CI headroom; macOS suites ran 600-705s vs ubuntu 381s, and j5 hit the old 8s ceiling on "usable sidebar selected".
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:

@@ -27,6 +27,70 @@ class Picker(Fixture):
     def calls(self):
         return [json.loads(line) for line in (self.root / "reads.log").read_text().splitlines()]
 
+    def logged_calls(self):
+        # gmap-157: same as calls() without caching, so a snapshot taken before
+        # a read can be compared against the full log afterwards.
+        return self.calls()
+
+    def candidate_calls(self, before):
+        """The candidate-read invocations appended to reads.log after the
+        snapshot index `before`.  gmap-157: "--label" + "project:a" is the
+        candidates signature — neither the context verify, the open_records /
+        children list reads, nor any write call carries both."""
+        return [call for call in self.logged_calls()[before:]
+                if "--label" in call and "project:a" in call]
+
+    def only_candidates_call(self, calls):
+        """Exactly one candidates invocation from `calls` or a loud failure —
+        never a silent fallback to the raw last line of the shared log."""
+        if len(calls) != 1:
+            self.fail(f"expected exactly one candidate read after the snapshot, "
+                      f"got {len(calls)}: {calls}")
+        return calls[0]
+
+    def assert_candidates_argv(self, call):
+        self.assertIn("--readonly", call)
+        self.assertIn("--sandbox", call)
+        self.assertEqual(call[call.index("--db") + 1], str(self.root / ".beads"))
+        self.assertEqual(call[call.index("list"):], ["list", "--flat", "--limit", "0", "--label",
+                                                   "project:a", "--exclude-type", "decision",
+                                                   "--status",
+                                                   "open,in_progress,blocked,deferred", "--sort", "updated"])
+
+    def test_candidate_read_survives_interloping_background_read(self):
+        # gmap-157 regression (Requirement 1.2): trailing reads logged by
+        # unrelated reads after the candidates "list" line — the verify
+        # "context" shape seen in the CI failures plus list reads without the
+        # candidates signature — must not affect the assertion. The fixed
+        # selection passes; the old raw-last-call selection is demonstrated to
+        # fail under the identical noise (non-vacuity). Deterministic on
+        # Linux: the noise is authored through the real fake-bd child, not
+        # raced or slept on.
+        self.records.append(dict(id="solo", title="solo", status="open",
+                                 labels=["project:z"], updated_at="2026-10-09"))
+        self.save()
+        before = len(self.logged_calls())
+        with patch.dict(os.environ, {"BEADS_DB": "/foreign", "BD_TEST": "foreign"}):
+            tracker.candidates(self.root, "project:a")  # The read under test.
+            for _ in range(3):  # Noise: real sidebar-shaped background reads,
+                tracker.read(self.root, "list", "--all")  # logged, never matching "--label".
+            tracker.verify(self.root)  # The exact CI interloper: a trailing
+                                       # "--json context" verify line.
+        calls = self.candidate_calls(before)
+        self.assertEqual(len(calls), 1)  # Exactly the read under test; every noise line filtered out.
+        trailing = self.logged_calls()[-1]
+        # The fixed selection ignores the trailing noise and inspects THIS read.
+        call = self.only_candidates_call(calls)
+        self.assert_candidates_argv(call)
+        # Non-vacuity: under the same noise the OLD shape, self.calls()[-1],
+        # was this unrelated trailing verify line, and its call.index("list")
+        # raised exactly the CI failure: ValueError: 'list' is not in list.
+        self.assertEqual(self.logged_calls()[-1], trailing)
+        self.assertIn("context", trailing)
+        self.assertNotIn("list", trailing)
+        with self.assertRaises(ValueError):
+            trailing.index("list")  # The old line 59 blow-up, reproduced.
+
     def test_topics_sorted_escape_and_records_marked(self):
         before = self.bar.selected()["record"]["id"]
         frames = self.run_keys("n", 27, "n", 10, 27, 27, "q")
@@ -46,20 +110,21 @@ class Picker(Fixture):
         self.records.append(dict(id="dec", title="dec", status="open", issue_type="decision",
                                  labels=["project:a"], updated_at="2026-10-10"))
         self.save()
+        before = len(self.logged_calls())  # Snapshot: ignore lines any background read appends.
         with patch.dict(os.environ, {"BEADS_DB": "/foreign", "BD_TEST": "foreign"}):
             found = tracker.candidates(self.root, "project:a")
         self.assertEqual(found[0]["updated_at"], "2026-10-09")
         self.assertEqual({r["status"] for r in found}, {"open", "in_progress", "blocked", "deferred"})
         self.assertNotIn("work-b", {r["id"] for r in found})
         self.assertNotIn("dec", {r["id"] for r in found})
-        call = self.calls()[-1]
-        self.assertIn("--readonly", call)
-        self.assertIn("--sandbox", call)
-        self.assertEqual(call[call.index("--db") + 1], str(self.root / ".beads"))
-        self.assertEqual(call[call.index("list"):], ["list", "--flat", "--limit", "0", "--label",
-                                                   "project:a", "--exclude-type", "decision",
-                                                   "--status",
-                                                   "open,in_progress,blocked,deferred", "--sort", "updated"])
+        # gmap-157: never assert on the last line of the shared reads.log — an
+        # interloping read (e.g. this setUp's sidebar background runner firing
+        # a trailing "context" verify on a slow runner) lands there and blew up
+        # call.index("list") on macOS CI. Select THIS read's invocation from the
+        # lines appended after the snapshot by its candidates signature: only
+        # tracker.candidates emits "--label" in this test.
+        call = self.only_candidates_call(self.candidate_calls(before))
+        self.assert_candidates_argv(call)
         self.records.append(dict(id="bad", title=7, status="open", labels=["project:a"]))
         self.save()
         with self.assertRaisesRegex(ValueError, "malformed record"):
