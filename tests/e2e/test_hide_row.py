@@ -201,8 +201,37 @@ class HideRowJourneys(Fixture):
             sessions.tmux("send-keys", "-t", work["pane"], "quit", "Enter")
             self.until(lambda: sessions.inspect(self.root, self.target)["state"] == "Exited",
                        "native exits with pane retained")
+            self.wait_dead_render(work["pane"])
             work = sessions.inspect(self.root, self.target)
         return work
+
+    def wait_dead_render(self, pane):
+        """gmap-145: wait out tmux's two-pass dead-pane teardown before snapshotting.
+
+        tmux tears a remain-on-exit pane down in two passes (server-fn.c,
+        verified on 3.3a and 3.5a): the pty-EOF callback already closes the
+        fd, so list-panes reports pane_dead=1, but that pass early-returns
+        without drawing the "Pane is dead" banner whenever the child's
+        SIGCHLD has not been processed yet; the SIGCHLD pass then rewrites
+        the grid one linefeed plus the banner later. Under CPU contention
+        the passes land blocks apart, so a pane can observe as Exited (that
+        is exactly what sessions.inspect keys on) while its capture still
+        changes underneath the snapshot. Wait until the pinned default
+        banner (the fixtures start tmux with -f /dev/null) is rendered and
+        two consecutive captures agree; the sleep lives inside this retry
+        loop and the whole wait stays bounded by until()'s timeout."""
+        last = object()
+
+        def settled():
+            nonlocal last
+            current = sessions.tmux("capture-pane", "-p", "-S", "-", "-t", pane)
+            stable = current == last and "Pane is dead" in current
+            last = current
+            if not stable:
+                time.sleep(.05)
+            return stable
+
+        self.until(settled, "dead pane banner rendered and capture settles")
 
     def native_snapshot(self):
         # Stable identity/state fields for owned and unrelated sessions; exclude frontend.
