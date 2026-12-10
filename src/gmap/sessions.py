@@ -39,16 +39,6 @@ BASE_AGENT = "base"
 PREFERRED_DEFAULT = "miranda"
 # Seconds a swept process gets to exit after SIGTERM, and again after SIGKILL.
 SWEEP_GRACE = 2
-# Amendment 3 (gmap-152): tmux's fork failure, seen on a private macOS socket
-# as `respawn pane failed: fork failed: Device not configured` (ENXIO).  Only
-# a respawn carrying this text retries; any other respawn failure is today's
-# behaviour (evidence left, no retry).
-FORK_FAILURE = "fork failed"
-# Seconds to pause before the respawn step and between its attempts: inside
-# the observed-effective 0.05–2 s window of the reproduction data.
-RESPAWN_PAUSE = 0.2
-# respawn-pane attempts for one launch: the first plus at most two retries.
-RESPAWN_TRIES = 3
 
 
 def preferred_default():
@@ -241,6 +231,10 @@ def tmux(*args, input=None):
       timeout=10,
     ).stdout.strip()
   except (OSError, subprocess.SubprocessError) as exc:
+    # Amendment 4 (gmap-159): str(CalledProcessError) has no stderr, so a
+    # non-zero exit reports what tmux said when it said anything.
+    if isinstance(exc, subprocess.CalledProcessError) and (exc.stderr or "").strip():
+      raise ValueError(f"tmux: {exc.stderr.strip()}") from exc
     raise ValueError(f"tmux: {exc}") from exc
 
 
@@ -977,8 +971,9 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
     "-P",
     "-F",
     "#{pane_id}",
-    "sleep",
-    "86400",
+    *wrapper,
+    native,
+    *argv[1:],
     *[
       part
       for key, value in dict(
@@ -998,38 +993,6 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
     "remain-on-exit",
     "on",
   )
-  # Amendment 3 (gmap-152): the pane is still the sleep placeholder here, so
-  # the pause precedes the respawn step; @gmap-ready stays "unknown" until the
-  # respawn that succeeded.  On the fork failure the attempt is retried on the
-  # same reserved pane; on final failure the half-launched owned session is
-  # killed, so it never reads Unknown and never blocks the next start, and the
-  # underlying tmux error is what the operator sees.
-  respawn = [
-    "respawn-pane",
-    "-k",
-    "-t",
-    pane,
-    "-c",
-    str(cwd),
-    *wrapper,
-    native,
-    *argv[1:],
-  ]
-  time.sleep(RESPAWN_PAUSE)
-  for attempt in range(RESPAWN_TRIES):
-    try:
-      tmux(*respawn)
-      break
-    except ValueError as exc:
-      if FORK_FAILURE not in str(exc):
-        raise  # Another respawn failure: today's behaviour, evidence left.
-      if attempt + 1 < RESPAWN_TRIES:
-        time.sleep(RESPAWN_PAUSE)
-        continue
-      # Attempts ran out: the owned half-launched session goes, and the fork
-      # failure the operator saw is what this launch reports.
-      kill_half_launched(root, record, name)
-      raise
   tmux("set-option", "-p", "-t", pane, "@gmap-ready", "yes")
   session = inspect(root, record["id"])
   if session and pending and pending[1] and pending[0]["inject"] == "paste":
@@ -1037,18 +1000,6 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
   if session and warnings:
     session["warnings"] = warnings
   return session
-
-
-def kill_half_launched(root, record, name):
-  """Amendment 3 (gmap-152): tear down the owned session a launch whose
-  respawn attempts ran out left half-launched.  gmap owns and tagged it, so
-  the close is cleanup's, through the platform's kill path; a session the kill
-  cannot remove keeps reporting the fork failure, as the next start reads it."""
-  try:
-    cleanup(root, record["id"], inspect(root, record["id"]) or dict(name=name, state=UNKNOWN),
-            lambda: tmux("kill-session", "-t", name))
-  except ValueError:
-    pass
 
 
 def open_terminal(session):
