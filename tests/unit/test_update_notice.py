@@ -354,6 +354,25 @@ class UpdateNotice(Fixture):
         self.assertEqual(self.title(frames[-1]), TODAYS)
         self.silent(bar, frames)
 
+    def test_installed_resolves_the_path_gmap_through_symlinks(self):
+        """FR 2: shutil.which("gmap") is resolved through symlinks before its
+        env is derived.  The fleet layout -- local/bin/gmap -> current/.venv/
+        bin/gmap with current -> releases/<sha> -- is the one tempest uses; the
+        un-resolved env (local/) holds no galaxy-map record, so a build that
+        skips symlink resolution reads no record and reports None instead of
+        the resolved release environment."""
+        release = self.make_env("fleet/releases/abc.partial/.venv", FILE_RECORD)
+        fleet = Path(self.temp.name) / "fleet"
+        (fleet / "current").symlink_to(fleet / "releases" / "abc.partial")
+        local_bin = Path(self.temp.name) / "local" / "bin"
+        local_bin.mkdir(parents=True)
+        (local_bin / "gmap").symlink_to(fleet / "current" / ".venv" / "bin" / "gmap")
+        os.environ["PATH"] = str(local_bin) + ":" + self.env["PATH"]
+        got = update.installed()
+        self.assertIsNotNone(got)  # The resolved env has a readable record.
+        self.assertEqual(got["prefix"], self.prefix(release))
+        self.assertEqual(got["record"], FILE_RECORD)
+
     def test_ac2_r9_an_unreadable_installed_record_shows_nothing(self):
         env_b = self.make_env("env-b", "{not json")
         now, bar = self.bar({"prefix": str(Path(self.temp.name) / "env-a"),
