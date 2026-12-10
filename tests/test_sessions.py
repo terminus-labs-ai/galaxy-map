@@ -1,3 +1,4 @@
+import subprocess
 from unittest.mock import patch
 from fixtures import Fixture
 from gmap import mapping, sessions
@@ -47,19 +48,26 @@ class Sessions(Fixture):
             self.assertIn("another start", self.cli("start", "work-a", "--harness", "claude", ok=False))
         self.assertIsNone(sessions.inspect(self.root, "work-a"))
 
-    def test_failed_launch_reservation_never_retries(self):
-        real = sessions.tmux
-        def fail(*args):
-            if args[0] == "respawn-pane":
-                raise ValueError("uncertain native launch")
-            return real(*args)
-        with patch("gmap.sessions.tmux", side_effect=fail):
-            with self.assertRaisesRegex(ValueError, "uncertain native"):
+    def test_failed_launch_reservation_never_retries(self):  # gmap-159 AC20-r4
+        # The ready mark after the reservation fails at the tmux boundary.
+        real, calls, armed = subprocess.run, [], [True]
+        def run(*args, **kwargs):
+            argv = [str(part) for part in (args[0] if args else kwargs["args"])]
+            calls.append(argv)
+            if armed[0] and "set-option" in argv and "@gmap-ready" in argv \
+                    and argv[argv.index("@gmap-ready") + 1] == "yes":
+                raise subprocess.CalledProcessError(1, argv, stderr="ready mark failed\n")
+            return real(*args, **kwargs)
+        with patch("subprocess.run", side_effect=run):
+            with self.assertRaises(ValueError):
                 self.launch()
+        armed[0] = False
         reserved = sessions.inspect(self.root, "work-a")
         self.assertEqual(reserved["state"], "Unknown")
-        with self.assertRaisesRegex(ValueError, "uncertain launch"):
-            self.launch()
+        with patch("subprocess.run", side_effect=run):
+            with self.assertRaisesRegex(ValueError, "uncertain launch"):
+                self.launch()
+        self.assertEqual(len([argv for argv in calls if "new-session" in argv]), 1, calls)
         self.assertEqual(sessions.inspect(self.root, "work-a")["pid"], reserved["pid"])
 
     def test_refresh_mapping_changes_do_not_move_live_work(self):

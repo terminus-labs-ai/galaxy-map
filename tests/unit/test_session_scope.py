@@ -191,6 +191,26 @@ class SessionScope(Fixture):
         self.assertIn("SR2_SCOPE_UNIT=" + expected_unit, argv)
         self.assertEqual(argv[argv.index("SR2_SCOPE_UNIT=" + expected_unit) + 1], native)
 
+    def test_scope_wrapper_is_the_new_session_command(self):  # gmap-159 AC20-r2
+        with patch("subprocess.run", side_effect=self.spy):  # No briefing argument.
+            session = sessions.start(self.root, self.records[0], self.folder(), "claude",
+                                     warmup=False)
+        self.wait_output(session, "NATIVE")
+        unit = self.fr2_unit("work-a")
+        reserves = [argv for argv in self.tmux_argv if "new-session" in argv]
+        self.assertEqual(len(reserves), 1, self.tmux_argv)
+        self.assertEqual([argv for argv in self.tmux_argv if "respawn-pane" in argv], [])
+        argv = reserves[0]
+        command = argv[:argv.index(";")] if ";" in argv else argv
+        self.assertIn("systemd-run", command, argv)
+        wrapper = command[command.index("systemd-run"):]
+        self.assertEqual(wrapper[:3], ["systemd-run", "--user", "--scope"], argv)
+        self.assertEqual(wrapper[-4:], ["--", "/usr/bin/env", "SR2_SCOPE_UNIT=" + unit,
+                                        str(self.bin / "claude")], argv)
+        self.assertIn("/usr/bin/env", command[:command.index("systemd-run")], argv)
+        # The command tmux ran is the one systemd-run received.
+        self.assertEqual(wrapper[1:], self.fake_calls("systemd-run")[0]["argv"])
+
     def test_launch_and_probe_reach_the_user_bus_without_a_login_environment(self):
         # A gmap started by a system service or a web terminal has no
         # XDG_RUNTIME_DIR / DBUS_SESSION_BUS_ADDRESS, and the pane inherits the
