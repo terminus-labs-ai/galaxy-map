@@ -384,7 +384,7 @@ Each `[harness.<name>]` table may set these fields:
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `key` | single printable character | new harnesses | The sidebar key that starts this harness. Preset defaults: `c` (claude), `x` (codex), `s` (spectre). |
-| `command` | non-empty list of strings | new harnesses | The argv to launch. Supports `{work_id}` and `{agent}` placeholders. Preset defaults: `["claude"]`, `["codex"]`, `["sr2-spectre", "--agent", "{agent}", "--session-id", "{work_id}"]`. |
+| `command` | non-empty list of strings | new harnesses | The argv to launch. Supports `{work_id}`, `{session_id}` and `{agent}` placeholders. `{session_id}` is the bead ID, or for a `gmap:pinned` dispatch-slot bead the bead ID plus a per-launch suffix, so each launch gets a fresh harness session. Preset defaults: `["claude"]`, `["codex"]`, `["sr2-spectre", "--agent", "{agent}", "--session-id", "{session_id}"]`. |
 | `label` | non-empty string | no | Display name in the sidebar. Defaults to the harness name with its first letter capitalized. Preset defaults: `Claude`, `Codex`, `Spectre`. |
 | `agents` | `"sr2"` | no | Enables the agent chooser and `{agent}` substitution. Only value: `"sr2"` (discovers agents from `$SR2_HOME/agents`). Preset default: `None` except Spectre (`"sr2"`). |
 | `idle` | regex string | no | The waiting-for-input pattern. When it matches the screen or its bottom non-blank line, the session shows Idle. Without it, the session stays Running. |

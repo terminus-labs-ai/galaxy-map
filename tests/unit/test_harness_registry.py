@@ -106,7 +106,7 @@ class RegistryContents(ConfigCase):
     self.assertEqual(
       spectre,
       {"name": "spectre", "label": "Spectre", "key": "s",
-       "command": ("sr2-spectre", "--agent", "{agent}", "--session-id", "{work_id}"),
+       "command": ("sr2-spectre", "--agent", "{agent}", "--session-id", "{session_id}"),
        "agents": "sr2"},
     )
     for name in ("claude", "codex", "spectre"):
