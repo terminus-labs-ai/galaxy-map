@@ -3,10 +3,12 @@
 Plain functions over data (repo mandate: no plugin framework): the presets,
 `load()` reading the `[harness.*]` and `[keys]` tables of
 `sessions.config_path()` fresh with per-entry validation and warnings (FR 1-7,
-FR 20) and `argv()` substituting the `{work_id}` and `{agent}` placeholders
-(FR 10).  Nothing here touches tmux, PATH or the terminal."""
+FR 20) and `argv()` substituting the `{work_id}`, `{session_id}` and `{agent}`
+placeholders (FR 10).  Nothing here touches tmux, PATH or the terminal."""
 
 import re
+import secrets
+import time
 import tomllib
 
 from gmap import sessions
@@ -64,7 +66,7 @@ PRESETS = {
   "spectre": {
     "label": "Spectre",
     "key": "s",
-    "command": ("sr2-spectre", "--agent", "{agent}", "--session-id", "{work_id}"),
+    "command": ("sr2-spectre", "--agent", "{agent}", "--session-id", "{session_id}"),
     "agents": "sr2",
     "inject": "none",
   },
@@ -362,8 +364,8 @@ def _field(field, value):
       return None, "command must be a non-empty list of strings"
     for word in value:
       for token in re.findall(r"\{[^{}]*\}", word):
-        if token not in ("{work_id}", "{agent}"):
-          return None, f"command token {token} is not one of {{work_id}} {{agent}}"
+        if token not in PLACEHOLDERS:
+          return None, f"command token {token} is not one of {' '.join(PLACEHOLDERS)}"
     return tuple(value), ""
   if field == "agents":
     if value != "sr2":
@@ -383,17 +385,39 @@ def _field(field, value):
   return pattern, ""
 
 
+PLACEHOLDERS = ("{work_id}", "{session_id}", "{agent}")
+
+# Dispatch-slot beads carry this label and a fixed ID that many unrelated
+# launches share (gmap-158).
+DISPATCH_SLOT_LABEL = "gmap:pinned"
+
+
+def session_id(record):
+  """gmap-158: the record ID, so an ordinary bead's session resumes; on a
+  dispatch-slot bead the ID plus a per-launch suffix, so each launch gets its
+  own harness session instead of replaying unrelated ones."""
+  work_id = str(record["id"])
+  if DISPATCH_SLOT_LABEL not in record.get("labels", ()):
+    return work_id
+  return f"{work_id}-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}-{secrets.token_hex(3)}"
+
+
 def argv(harness, record, agent=None):
-  """FR 10: the harness's command with `{work_id}` replaced by the record ID
-  and `{agent}` by the chosen agent in every element.  The record ID lives
+  """FR 10: the harness's command with `{work_id}` replaced by the record ID,
+  `{session_id}` by session_id(record) (one value per launch) and `{agent}` by the chosen agent in every element.  The record ID lives
   under "id", the key sessions.launch and native_command already read.  The
   roster rules and the PATH check belong to sessions.launch, not here, so a
   `{agent}` placeholder with no agent chosen stays an error rather than
   silently launching without one."""
   work_id = str(record["id"])
   words = list(harness["command"])
+  session = None
+  if any("{session_id}" in word for word in words):
+    session = session_id(record)
   for index, word in enumerate(words):
     words[index] = word.replace("{work_id}", work_id)
+    if session is not None:
+      words[index] = words[index].replace("{session_id}", session)
     if "{agent}" in word:
       if agent is None:
         raise ValueError("launch: agent must be supported")
