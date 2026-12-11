@@ -3,7 +3,7 @@
 Real installed entry point in a private PTY on a private tmux socket; only `bd`
 is substituted.  The substitute is rooted (it answers only --readonly calls on
 <root>/.beads) and logs every call's start and end.  A topic's candidate read
-(`bd list ... --status ...`) sleeps while <root>/slow holds a number of
+(`bd list ... --status ... --sort ...`) sleeps while <root>/slow holds a number of
 seconds and fails while <root>/fail exists, so a read is provably pending
 while it has a start record and no end record.
 
@@ -36,7 +36,7 @@ LOADING = "loading…"
 TRACKER = r'''import json, os, pathlib, sys, time
 root = pathlib.Path.cwd()
 argv = sys.argv[1:]
-candidate = "list" in argv and "--status" in argv
+candidate = "list" in argv and "--sort" in argv
 def log(event):
     with (root / "calls.jsonl").open("a") as out:
         out.write(json.dumps(dict(event=event, pid=os.getpid(), argv=argv,

@@ -1,6 +1,7 @@
 """A row whose bead has children shows ▸; → or a click on it lists the
-children under it (▾), ← hides them, from a child too.  Children sort by
-status then ID, closed ones gray, and a child with a session shows its state.
+children under it (▾), ← hides them, from a child too.  Children are the
+non-closed ones, sorted by status then ID, and a child with a session shows
+its state.
 
 Boundaries substituted: the tracker (fixture `bd`), tmux (a private socket
 server) and the curses terminal (the scripted Screen).
@@ -36,9 +37,10 @@ class Children(Fixture):
     def line(self, frame, work_id):
         return next(text for text in frame if work_id in text)
 
-    def test_children_map_reads_every_status(self):
+    def test_children_map_reads_non_closed_statuses(self):
         kids = tracker.children(self.root)
-        self.assertEqual(sorted(r["id"] for r in kids["work-a"]), sorted(i for i, _, _ in KIDS))
+        self.assertEqual(sorted(r["id"] for r in kids["work-a"]),
+                         sorted(i for i, _, s in KIDS if s != "closed"))
         self.assertNotIn("work-b", kids)
 
     def test_right_opens_and_left_closes_from_a_child(self):
@@ -46,13 +48,13 @@ class Children(Fixture):
         self.assertEqual(self.line(frames[-1], "work-a")[9], "▸")
         self.assertEqual(self.line(frames[-1], "work-b")[9], " ")  # No children, no marker.
         frames = drive(self.bar, curses.KEY_RIGHT)
-        # In progress, then open by ID with numbers as numbers, closed last.
-        self.assertEqual(self.ids(), ["work-b", "work-a", "work-a.2", "work-a.1", "work-a.10",
-                                      "work-a.3"])
+        # In progress, then open by ID with numbers as numbers; the closed one
+        # is not listed.
+        self.assertEqual(self.ids(), ["work-b", "work-a", "work-a.2", "work-a.1", "work-a.10"])
         frame = frames[-1]
         self.assertEqual(self.line(frame, "Current A")[9], "▾")
         self.assertEqual(self.line(frame, "Second")[9], "├")
-        self.assertEqual(self.line(frame, "Third")[9], "└")
+        self.assertEqual(self.line(frame, "Tenth")[9], "└")
         self.assertEqual(self.line(frame, "Second")[13], "◐")
         drive(self.bar, "j", "j")  # Down to a child.
         self.assertEqual(self.bar.selected()["record"]["id"], "work-a.1")
@@ -73,11 +75,11 @@ class Children(Fixture):
         self.assertEqual(self.ids(), ["work-b", "work-a"])
         self.assertEqual(self.bar.selected()["record"]["id"], "work-a")
         click(sidebar.TOPIC_CELLS - 1, 2)  # Its ▸.
-        self.assertEqual(len(self.ids()), 6)
+        self.assertEqual(len(self.ids()), 5)
         click(sidebar.TOPIC_CELLS - 1, 2)  # Its ▾.
         self.assertEqual(self.ids(), ["work-b", "work-a"])
 
-    def test_closed_child_title_is_gray_and_a_child_session_shows(self):
+    def test_a_child_session_shows_its_state(self):
         next(r for r in self.records if r["id"] == "work-a.1")["labels"].append("gmap:show")
         self.save()
         self.cli("start", "work-a.1", "--harness", "claude")
@@ -85,10 +87,7 @@ class Children(Fixture):
         drive(self.bar, "a")
         index = self.ids().index("work-a")
         self.bar.select(index)
-        screen = drive(self.bar, curses.KEY_RIGHT, capture=True)
+        drive(self.bar, curses.KEY_RIGHT, capture=True)
         rows = {row["record"]["id"]: (y, row) for y, row in enumerate(self.bar.rows)
                 if row.get("child")}
         self.assertEqual(rows["work-a.1"][1]["state"], "Alive")  # Its held row's session.
-        y = rows["work-a.3"][0] + 1  # Row 0 is the title.
-        x = screen.text(y).index("Third")
-        self.assertNotIn(curses.A_BOLD, {attr & curses.A_BOLD for _, attr in screen.cells[y][x:x + 5]})

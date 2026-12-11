@@ -149,7 +149,8 @@ keep running. Starts use the same operations as gmap start.
 
 Each fresh sidebar starts in active mode, showing only Alive, Exited and Unknown
 sessions. Press a to toggle all selected work; the header shows active or all.
-All mode omits closed work without a session.
+All mode omits closed work without a session. The refresh reads skip closed
+records too, except selected ones that still have a session in this root.
 The choice is not persisted. An empty active list shows `No active work. a: show / open`;
 n still opens the picker and launches work from that empty list.
 
@@ -192,7 +193,7 @@ and icon legend.
 | h | Hide the selected row unless its session is Alive |
 | v | Read the selected bead in the right pane (no session) |
 | / | Search by id or title across the whole ledger; Enter keeps the filter, Esc clears it |
-| → / ← | Show or hide the selected bead's children (one level) under it: a row with children shows ▸ in the topic column's last cell, ▾ when open. Children sort by status, then ID; closed ones are gray; a child with a session shows its state. ← from a child closes its parent's list |
+| → / ← | Show or hide the selected bead's children (one level) under it: a row with children shows ▸ in the topic column's last cell, ▾ when open. Only non-closed children list, sorted by status, then ID; a child with a session shows its state. ← from a child closes its parent's list |
 | Ctrl-d | Close the selected row's tmux session after a y confirmation |
 | ? | Toggle the keys panel and icon legend |
 | q | Detach this frontend client and quit its sidebar |

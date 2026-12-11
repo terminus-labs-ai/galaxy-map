@@ -570,6 +570,22 @@ def _session(pane, row, root, work_id):
   )
 
 
+def work_ids(root):
+  """The work IDs with an owned pane in this root, from the batched
+  list-panes read (a failed read reads as no sessions); internal identities
+  are left out."""
+  works = set()
+  for row in list_panes():
+    if len(row) == 11 and row[2] == json.dumps(str(root)):
+      try:
+        work = json.loads(row[3])
+      except ValueError:
+        continue
+      if isinstance(work, str) and work and work != "controller" and not work.startswith("\0"):
+        works.add(work)
+  return works
+
+
 def _matches(rows, root, work_id):
   """Owned rows for one work ID: the exact session name, or the (root, work) tags."""
   name = identity(root, work_id)

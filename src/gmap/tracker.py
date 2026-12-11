@@ -11,6 +11,7 @@ import tomllib
 from gmap import sessions
 
 NONE_SELECTED = "No work selected: label records gmap:show; .gmap.yaml manifests group them (README Setup)"
+SHOWN = "open,in_progress,blocked,deferred,pinned,hooked"  # Every non-closed bd status.
 _reads = set()  # In-flight read children, so stopped_reads can terminate them (FR 24).
 _lock = threading.Lock()
 _stopped = False
@@ -133,12 +134,11 @@ def open_records(root):
 
 
 def children(root):
-    """Parent ID -> its children's records, every status: the sidebar's
-    expand markers and expanded rows.  One read of the whole ledger."""
-    # ponytail: reads every record each refresh; filter by the shown parents if ledgers grow huge.
+    """Parent ID -> its non-closed children's records: the sidebar's expand
+    markers and expanded rows (closed children are no longer listed)."""
     by_parent = {}
-    for record in validate(read(root, "list", "--all", "--flat", "--limit", "0",
-                                "--exclude-type", "decision")):
+    for record in validate(read(root, "list", "--flat", "--limit", "0",
+                                "--exclude-type", "decision", "--status", SHOWN)):
         if record.get("parent"):
             by_parent.setdefault(record["parent"], []).append(record)
     return by_parent
@@ -205,14 +205,25 @@ def create(root, title, label, kind="task", labels=(), assignee=None):
     return records[0]
 
 
-def selected(root):
-    records = read(root, "list", "--all", "--flat", "--limit", "0", "--label", "gmap:show",
-                   "--exclude-type", "decision")
+def selected(root, live=None):
+    records = read(root, "list", "--flat", "--limit", "0", "--label", "gmap:show",
+                   "--exclude-type", "decision", "--status", SHOWN)
+    if not isinstance(records, list):
+        raise ValueError("tracker: invalid record list")
+    if live is None:
+        live = sessions.work_ids(root)
+    missing = set(live) - {record.get("id") for record in records if isinstance(record, dict)}
+    if missing:
+        # Closed selected records with an owned session in this root stay rows.
+        extra = read(root, "list", "--all", "--flat", "--limit", "0",
+                     "--id", ",".join(sorted(missing)), "--label", "gmap:show",
+                     "--exclude-type", "decision")
+        if not isinstance(extra, list):
+            raise ValueError("tracker: invalid record list")
+        records += extra
     wisps = read(root, "mol", "wisp", "list", "--all")
     if not isinstance(wisps, dict) or not isinstance(wisps.get("wisps"), list):
         raise ValueError("tracker: invalid live wisp response")
-    if not isinstance(records, list):
-        raise ValueError("tracker: invalid record list")
     for wisp in wisps["wisps"]:
         if not isinstance(wisp, dict) or not isinstance(wisp.get("id"), str):
             raise ValueError("tracker: invalid wisp identity")
