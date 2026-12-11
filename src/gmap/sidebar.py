@@ -559,6 +559,18 @@ def children_of(root):
     return {}
 
 
+def tracker_reads(root, ledger):
+  """The refresh's tracker reads, run at once (gmap-164): each bd call has a
+  fixed cost over a slow link, so they overlap instead of queueing.  Returns
+  (selected, open records or None, children); a failed selected or open read
+  raises as before, children_of keeps its own fallback."""
+  with ThreadPoolExecutor(3) as pool:
+    selected = pool.submit(tracker.selected, root)
+    opened = pool.submit(tracker.open_records, root) if ledger else None
+    children = pool.submit(children_of, root)
+    return selected.result(), opened.result() if opened else None, children.result()
+
+
 def child_key(record):
   """Children under their parent: status in STATUS_ORDER, then the ID."""
   status = record.get("status")
@@ -876,10 +888,8 @@ class Sidebar:
 
   def refresh_now(self):
     try:
-      records = tracker.selected(self.root)
+      records, ledger, children = tracker_reads(self.root, self.wants_ledger())
       folders, warnings = mapping.discover(self.root)
-      ledger = tracker.open_records(self.root) if self.wants_ledger() else None
-      children = children_of(self.root)
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return
@@ -917,10 +927,8 @@ class Sidebar:
 
   def fetch(self, synced):
     """Background read: tracker and manifests (no tmux read)."""
-    records = tracker.selected(self.root)
+    records, ledger, children = tracker_reads(self.root, self.wants_ledger())
     folders, warnings = mapping.discover(self.root)
-    ledger = tracker.open_records(self.root) if self.wants_ledger() else None
-    children = children_of(self.root)
     return work_rows(self.root, records, folders, ledger, children), warnings, synced
 
   def wants_ledger(self):
