@@ -17,7 +17,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
-from gmap import card, harnesses, links, mapping, sessions, tracker, update
+from gmap import card, errlog, harnesses, links, mapping, sessions, tracker, update
 
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
@@ -1389,6 +1389,10 @@ class Sidebar:
         row["session"], row["state"] = session, state
         if reason:
           row["reason"] = reason
+      # gmap-151 (Wanted 3): this successful read — a reconcile tick, the
+      # scheduled full read as well as the tmux-only one — clears a sticky
+      # failure line; only the applied read clears (apply=False is read-only).
+      self.error = ""
       # In-place sync by record identity: the bead track may reorder
       # records between reconciliations, so the read rows arrive in a
       # different order than the held rows.  Surviving rows keep their
@@ -2346,10 +2350,20 @@ class Sidebar:
     else:
       put(height - len(footer) - 2, self.message)
     if self.error:
+      # gmap-151 (Wanted 2): exactly one error row, ending with the pointer
+      # to the append-only error log.  The failure text never reached this
+      # 58-column pane intact (that truncation is the incident), so it is
+      # dropped here entirely.  A narrow pane gives up the head of the
+      # message first, so "see " + the log path is what stays on screen.
+      pointer = f"see {errlog.log_path()}"
+      tail = f"); starts disabled" if len(f"Refresh failed ({pointer}); starts disabled") <= palette.width else ")"
+      head = "Refresh failed ("
+      if len(head) + len(pointer) + len(tail) > palette.width:
+        head = "" if len(pointer) + len(tail) <= palette.width else head[:max(palette.width - len(pointer) - len(tail), 0)]
       palette.draw(
         screen,
         height - len(footer) - 1,
-        [(f"Refresh failed: {self.error}; starts disabled", "error")],
+        [(f"{head}{pointer}{tail}", "error")],
       )
     for y, line in enumerate(footer, height - len(footer)):
       palette.draw(screen, y, [(line, None)] if self.confirm else footer_segments(line))
