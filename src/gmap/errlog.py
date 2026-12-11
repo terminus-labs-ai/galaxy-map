@@ -2,15 +2,15 @@
 
 The sidebar pane is 58 columns and cuts its error line, so the bd stderr a
 failure carries is lost on screen.  Every tracker read or write failure
-therefore appends its full context — an ISO timestamp, the resolved tracker
-root, the full bd argv and the complete captured stderr — to this log, and
-the sidebar line ends pointing here.
+therefore appends its full context — an ISO timestamp, the tracker root the
+read ran against, the full bd argv and the complete captured stderr — to this
+log, and the sidebar line ends pointing here.
 
 The path is $XDG_STATE_HOME/gmap/errors.log, defaulting to
 $HOME/.local/state/gmap/errors.log: platform-neutral (pathlib, the XDG
 location on Linux and macOS alike) and by construction never inside the
-tracker root.  Writing the log never raises into the UI: a log that cannot
-be written is swallowed, and the caller's error line is unaffected."""
+tracker root.  Writing the log never raises into the UI: a log that cannot be
+written is swallowed, and the caller's error line is unaffected."""
 
 import os
 from datetime import datetime, timezone
@@ -29,19 +29,29 @@ def log_path():
 
 
 def record_failure(root, argv, stderr):
-    """Append one failure entry: ISO timestamp, resolved tracker root, the
-    full argv and the complete captured stderr.  The argv's own paths are
-    already under the tracker root, so the argv line carries them once,
-    rather than repeating the root on its own line.  Append-only: the entry
-    is added after what is already there.  Never raises — a log that cannot
-    be written leaves the caller's on-screen error as the only report."""
+    """Append one failure entry: ISO timestamp, the tracker root, the full bd
+    argv verbatim and the complete captured stderr.
+
+    The bd command line is the single authority on the paths of a read: its
+    --db token is the beads database spelled exactly as the child saw it (the
+    root's own .beads, or BEADS_DIR when that redirects the ledger), and the
+    child ran with the resolved tracker root as its working directory.  So
+    the entry writes the argv verbatim once — which names the root and its
+    database — rather than restating the same paths a second time; one
+    failure, one full context, with nothing truncated (AC1, AC4).
+
+    Append-only: the entry is added after what is already there.  Never
+    raises — a log that cannot be written leaves the caller's on-screen error
+    as the only report."""
     try:
         path = log_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as log:
-            log.write("%s tracker root and database:\n"
-                      % datetime.now(timezone.utc).isoformat())
-            log.write("bd %s\n" % " ".join(argv))
-            log.write("stderr:\n%s\n" % (stderr if stderr else ""))
+            log.write("%s tracker root (cwd; its database is --db below):\n"
+                      "bd %s\nstderr:\n%s\n" % (
+                          datetime.now(timezone.utc).isoformat(),
+                          " ".join(argv),
+                          stderr if stderr else "",
+                      ))
     except (OSError, ValueError):
         pass
