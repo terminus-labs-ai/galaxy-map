@@ -271,8 +271,9 @@ class AgentRefresh(Fixture):
                 bar.reconcile_sessions(bar.selected())
         self.assertEqual(seam.call_count, 1,
                          "the sidebar must reach the batched read exactly once")
-        self.assertEqual(state["n"], 1,
-                         "one batched list-panes read, fixed and independent of row count")
+        self.assertEqual(state["n"], 2,
+                         "fixed and independent of row count: one list-panes read for the "
+                         "live work IDs in tracker.selected, one for the batched status read")
         # The reconciliation syncs the live row set in place (records added
         # outside gmap appear), so parity is measured over the live rows.
         ids = [r["record"]["id"] for r in bar.all_rows]
@@ -290,8 +291,8 @@ class AgentRefresh(Fixture):
                 bar.reconcile_sessions(bar.selected())
         self.assertEqual(seam.call_count, 1,
                          "a second reconciliation still routes through the batched read")
-        self.assertEqual(state["n"], 1,
-                         "a second reconciliation still costs exactly one list-panes")
+        self.assertEqual(state["n"], 2,
+                         "a second reconciliation still costs exactly two list-panes reads")
 
     def test_sidebar_reroutes_to_the_substituted_seam_per_row(self):
         bar = sidebar.Sidebar(self.root, self.viewer)
@@ -380,17 +381,15 @@ class AgentRefresh(Fixture):
     def _operator_cli(self, *args, fail_list_panes=False, ok=True):
         """Run the installed gmap CLI in-process with the tmux boundary caged.
 
-        If `fail_list_panes` is set, list-panes fails with a non-"no server
-        running" error; every other tmux call is passed through to the real
-        private-socket server.
+        If `fail_list_panes` is set, every list-panes call fails with a
+        non-"no server running" error; every other tmux call is passed
+        through to the real private-socket server.
         """
         real = subprocess.run
-        fail = {"used": False}
         def spy(*args, **kwargs):
             command = args[0] if args else kwargs.get("args")
             if fail_list_panes and command and str(command[0]).endswith("tmux") and \
-                    "list-panes" in [str(part) for part in command] and not fail["used"]:
-                fail["used"] = True
+                    "list-panes" in [str(part) for part in command]:
                 return subprocess.CompletedProcess(command, 1, "", "tmux: protocol error")
             return real(*args, **kwargs)
         out, err = io.StringIO(), io.StringIO()
