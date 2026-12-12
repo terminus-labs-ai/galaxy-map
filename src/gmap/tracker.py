@@ -1,4 +1,5 @@
 """Explicitly rooted live Beads reads, selections and session creation."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import os
@@ -206,22 +207,25 @@ def create(root, title, label, kind="task", labels=(), assignee=None):
 
 
 def selected(root, live=None):
-    records = read(root, "list", "--flat", "--limit", "0", "--label", "gmap:show",
-                   "--exclude-type", "decision", "--status", SHOWN)
-    if not isinstance(records, list):
-        raise ValueError("tracker: invalid record list")
     if live is None:
         live = sessions.work_ids(root)
-    missing = set(live) - {record.get("id") for record in records if isinstance(record, dict)}
-    if missing:
-        # Closed selected records with an owned session in this root stay rows.
-        extra = read(root, "list", "--all", "--flat", "--limit", "0",
-                     "--id", ",".join(sorted(missing)), "--label", "gmap:show",
-                     "--exclude-type", "decision")
-        if not isinstance(extra, list):
-            raise ValueError("tracker: invalid record list")
-        records += extra
-    wisps = read(root, "mol", "wisp", "list", "--all")
+    # Every bd call has a fixed cost over a slow link, so the wisp read and
+    # the closed live-session read overlap the list read instead of queueing
+    # behind it; covering every live ID keeps it independent of that read
+    # (dedupe-by-id already handles overlap) (gmap-164).
+    with ThreadPoolExecutor(2) as pool:
+        wisps_read = pool.submit(read, root, "mol", "wisp", "list", "--all")
+        extra_read = (pool.submit(read, root, "list", "--all", "--flat", "--limit", "0",
+                                  "--id", ",".join(sorted(live)), "--label", "gmap:show",
+                                  "--exclude-type", "decision")
+                      if live else None)
+        records = read(root, "list", "--flat", "--limit", "0", "--label", "gmap:show",
+                       "--exclude-type", "decision", "--status", SHOWN)
+        wisps = wisps_read.result()
+        extra = extra_read.result() if extra_read else []
+    if not isinstance(records, list) or not isinstance(extra, list):
+        raise ValueError("tracker: invalid record list")
+    records += extra
     if not isinstance(wisps, dict) or not isinstance(wisps.get("wisps"), list):
         raise ValueError("tracker: invalid live wisp response")
     for wisp in wisps["wisps"]:

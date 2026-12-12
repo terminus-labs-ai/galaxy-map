@@ -52,20 +52,17 @@ class SelectedReads(Fixture):
         self.assertNotIn("work-gone", self.ids(records))
         lists = self.lists()
         self.assertEqual(len(lists), 2)
-        extra = lists[1]
+        extra = next(call for call in lists if "--id" in call)
         self.assertIn("--all", extra)
         self.assertEqual(extra[extra.index("--id") + 1], "work-done")
         self.assertEqual(extra[extra.index("--label") + 1], "gmap:show")
 
-    def test_live_work_already_read_costs_no_extra_read(self):
-        records = tracker.selected(self.root, live={"work-a", "work-pin"})
-        self.assertEqual(self.ids(records), {"work-a", "work-b", "work-pin", "work-hook"})
-        self.assertEqual(len(self.lists()), 1)
-
-    def test_extra_read_names_only_the_missing_live_work(self):
-        tracker.selected(self.root, live={"work-a", "work-done"})
-        extra = self.lists()[1]
-        self.assertEqual(extra[extra.index("--id") + 1], "work-done")
+    def test_extra_read_covers_every_live_id_and_dedupes(self):
+        records = tracker.selected(self.root, live={"work-a", "work-done"})
+        self.assertIn("work-done", self.ids(records))
+        self.assertEqual([r["id"] for r in records].count("work-a"), 1)
+        extra = next(call for call in self.lists() if "--id" in call)
+        self.assertEqual(extra[extra.index("--id") + 1], "work-a,work-done")
 
     def test_children_read_skips_closed(self):
         self.records[0]["parent"] = "work-b"
