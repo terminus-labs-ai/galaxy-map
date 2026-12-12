@@ -512,7 +512,7 @@ def work_key(row):
   except (TypeError, ValueError):
     timestamp = None
   position = tier(row)
-  pinned = "gmap:pinned" in record.get("labels", [])
+  pinned = harnesses.DISPATCH_SLOT_LABEL in record.get("labels", [])
   if pinned and position in (5, 6):
     position = 5
   return (
