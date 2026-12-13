@@ -30,7 +30,7 @@ gmap launch '<text holding a gmap://start/ link>'   # any directory
 gmap hooks                       # print the activity-hooks JSON block to merge by hand
 ```
 
-`--agent` is valid only for a harness with `agents = "sr2"` (the `spectre` preset). Agents are discovered from `$SR2_HOME/agents` (default `~/.sr2/agents`); without `--agent`, gmap uses `miranda` when present, regardless of the bead assignee. The session ID is the work ID; agent choice never changes tracker fields. `gmap hook <Event>` is called by harness lifecycle hooks, never by an agent.
+`--agent` is valid only for a harness with `agents = "sr2"` (the `spectre` preset). Agents are discovered from `$SR2_HOME/agents` (default `~/.sr2/agents`); without `--agent`, gmap uses `miranda` when present, regardless of the bead assignee. **Default rule:** a session launched for Diego runs the agent he is speaking with. When the request does not name an agent, pass `--agent <your own agent>` from an sr2-agent session; the `miranda` fallback is never a substitute for that choice. The session ID is the work ID; agent choice never changes tracker fields. `gmap hook <Event>` is called by harness lifecycle hooks, never by an agent.
 
 ## Launch links
 

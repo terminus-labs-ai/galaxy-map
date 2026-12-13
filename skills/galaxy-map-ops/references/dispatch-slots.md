@@ -21,7 +21,7 @@ The same steps serve a direct request in any session: "fire a new gmap session f
 - `<prompt>` is the text after "for", plus any detail the user gave for it in the same message.
 - `<slot>` in file names, the description and the report header becomes `<origin>`: the current session's anchor bead ID, or `adhoc-<YYYYMMDDHHMM>` when the session has none.
 - When the text names an existing bead ID, skip steps 1-4: confirm it is open in this root with `bd show`, then write the prompt (step 5, only if the user gave one beyond the ID) and launch it.
-- Tracker root: the root of the workspace you are in. Harness: the one the user names; otherwise the current session's harness when it has a `[harness.<h>]` table; otherwise ask which harness to use.
+- Tracker root: the root of the workspace you are in. Harness and agent: the one the user names → use it; otherwise default to the session you are speaking from — its own harness, and for an sr2-agent harness its own agent via `--agent <you>`. "Launch a gmap session" with no agent named means the agent Diego is talking to; the `miranda` fallback is never a substitute. Ask which harness only when the current session has neither a harness table nor an agent identity.
 - After reporting, return to the current session's own work.
 
 ## Handle here instead
@@ -54,7 +54,7 @@ Run commands from the slot's tracker root.
 
    Create a `task` with the project's bead-creation command, label `topic:<topic>` plus any label the project requires, and `--body-file <scratch>/dispatch/<slot>.md`. Leave assignee, status, priority and due date at their defaults.
 5. **Write the launch prompt.** With your file tool, write The user's prompt verbatim to `<prompt_dir>/dispatch-<slot>.txt` (`[launch] prompt_dir` in `~/.config/gmap/config.toml`, default `~/artifacts/copy`). A prompt over 4000 characters becomes the single line `The prompt is in this bead's description; start from it.`
-6. **Launch.** Alias: the `[roots]` key whose path is this tracker root. Harness: the one the user names; otherwise the slot session's own harness when it has a `[harness.<h>]` table; otherwise ask which harness to use.
+6. **Launch.** Alias: the `[roots]` key whose path is this tracker root. Harness and agent: the one the user names → use it; otherwise the slot session's own harness, and for an sr2-agent harness its own agent (same default as *Direct dispatch requests*). Append `&agent=<agent>` to the link when the harness takes sr2 agents; ask only when neither harness nor agent is known.
 
    ```sh
    gmap launch 'gmap://start/<alias>/<bead-id>?harness=<harness>&prompt=dispatch-<slot>'
