@@ -193,10 +193,18 @@ def create_assignee():
 def create(root, title, label, kind="task", labels=(), assignee=None):
     """Create a durable record (a task unless kind says) for the topic,
     selected for a native session, assigned to assignee, else per [tracker]
-    assignee (FR 34), else unassigned.  labels are added to the topic's."""
+    assignee (FR 34), else unassigned.  labels are added to the topic's.
+    During the tracker migration a topic: scope label also carries the
+    matching project: compatibility label (gmap-27)."""
     verify(root)
     assignee = assignee or create_assignee()
-    args = ["create", title, "-t", kind, "-l", ",".join([label, "gmap:show", "gmap:session", *labels])]
+    scope = [label]
+    rest = label[len("topic:"):]
+    if label.startswith("topic:") and rest.strip():
+        compat = "project:" + rest
+        if compat not in labels:
+            scope.append(compat)
+    args = ["create", title, "-t", kind, "-l", ",".join([*scope, "gmap:show", "gmap:session", *labels])]
     if assignee is not None:
         args += ["-a", assignee]
     result = invoke(root, *args, readonly=False)
