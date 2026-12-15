@@ -305,7 +305,9 @@ and prints the record's list line.
 In the record list, press + to enter a title. All printable characters, including
 q, are title text. Backspace edits it; Enter creates
 a durable task (assigned per [tracker] assignee, unassigned by default) with the topic label, gmap:show and gmap:session,
-then offers the harness keys. Esc or an empty title returns without creating.
+then offers the harness keys. During the tracker migration, a `topic:<name>`
+topic label also carries the matching `project:<name>` compatibility label on
+created records (already-present labels are never duplicated). Esc or an empty title returns without creating.
 The harness keys show at once while the create runs in the background; a
 harness chosen then shows a starting row that launches with the created ID once
 the create succeeds. Esc at the harness step launches nothing, and the create
