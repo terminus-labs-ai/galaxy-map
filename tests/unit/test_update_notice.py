@@ -17,9 +17,16 @@ Cost is pinned by rate, not only by outcome: r17 counts the installed checks
 and requires one per reconcile interval, never one per loop tick.
 Expected strings are spelled out here, never read from gmap.sidebar or
 gmap.update.
+
+gmap-155 (AC4, AC7, Amendment 1): an index install (no direct_url.json) is
+tracked by its distribution version, the installed build carries its
+METADATA version, and the keys panel's first line ends with ` · gmap
+<version>`.  The panel rows drive the sidebar through a patched
+update.running so the version is the row's, never this checkout's.
 """
 import contextlib
 import curses
+import importlib.metadata
 import io
 import json
 import os
@@ -45,6 +52,7 @@ GIT_URL = "ssh://git@h/o/r.git"
 FILE_RECORD = {"url": "file:///r/A.partial", "dir_info": {}}
 GIT_RECORD = {"url": GIT_URL, "vcs_info": {"vcs": "git", "commit_id": "X",
                                            "requested_revision": "main"}}
+EDITABLE_RECORD = {"url": "file:///src", "dir_info": {"editable": True}}
 REAL_MONOTONIC = time.monotonic
 LOOP_TICKS = 8  # r17: idle loop iterations observed between the count checks.
 
@@ -137,25 +145,45 @@ class UpdateNotice(Fixture):
         with patch("time.monotonic", new=fake), patch("time.time", new=fake):
             yield fake
 
-    def make_env(self, name, record=None):
-        """A fake install env: bin/gmap plus galaxy-map's direct_url.json.  A
-        dict record is dumped, a string is written verbatim, None writes none."""
+    def make_env(self, name, record=None, version="0.1.0"):
+        """A fake install env: bin/gmap plus galaxy-map's dist-info.  A dict
+        record is dumped to direct_url.json, a string is written verbatim,
+        None writes none; version is the METADATA Version (empty writes no
+        METADATA at all)."""
         env = Path(self.temp.name) / name
         gmap = env / "bin" / "gmap"
         gmap.parent.mkdir(parents=True)
         gmap.write_text("#!" + sys.executable + "\n")
         gmap.chmod(0o700)
-        if record is not None:
+        if record is not None or version:
             dist = (env / "lib" / "python3.x" / "site-packages"
-                    / "galaxy_map-0.1.0.dist-info")
+                    / f"galaxy_map-{version or '0'}.dist-info")
             dist.mkdir(parents=True)
-            (dist / "direct_url.json").write_text(
-                record if isinstance(record, str) else json.dumps(record))
+            if version:
+                (dist / "METADATA").write_text(
+                    "Metadata-Version: 2.1\nName: galaxy-map\n"
+                    f"Version: {version}\n")
+            if record is not None:
+                (dist / "direct_url.json").write_text(
+                    record if isinstance(record, str) else json.dumps(record))
         return env
 
     def prefix(self, env):
         """The env path as installed() reports it."""
         return str(Path(os.path.realpath(env)))
+
+    def dist_info(self, name, record, version):
+        """A bare dist-info tree (no bin/gmap) whose direct_url.json holds
+        `record` verbatim and whose METADATA Version is `version`: the
+        running distribution of update.running()."""
+        dist = (Path(self.temp.name) / name / "lib" / "python3.x"
+                / "site-packages" / f"galaxy_map-{version}.dist-info")
+        dist.mkdir(parents=True)
+        (dist / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: galaxy-map\n"
+            f"Version: {version}\n")
+        (dist / "direct_url.json").write_text(record)
+        return dist
 
     def path_only(self, *dirs):
         os.environ["PATH"] = ":".join(str(d) for d in dirs)
@@ -183,9 +211,12 @@ class UpdateNotice(Fixture):
                 for line in self.git_log.read_text().splitlines() if line.strip()]
 
     def bar(self, start, runner=None):
-        """A sidebar under a fresh FakeClock, recording `start` as its build."""
+        """A sidebar under a fresh FakeClock, recording `start` as its build.
+        update.running is patched only for construction, so the recorded
+        build is the row's, never this worktree's own development version."""
         now = FakeClock()
-        with self.patched_clock(now):
+        with self.patched_clock(now), \
+                patch("gmap.update.running", return_value=dict(start)):
             bar = sidebar.Sidebar(self.root, self.viewer, runner)
         bar.update_start = start
         return now, bar
@@ -248,6 +279,15 @@ class UpdateNotice(Fixture):
         return (self.step(lambda: now.advance(bar.reconcile_seconds + 1)),
                 self.until(lambda: bar._reconcile != due))
 
+    def keys_overlay(self, bar, width=200):
+        """The Keys overlay as drawn: open it with ?, then the rows between
+        the title and the message line (the frozen overlay convention)."""
+        frames = self.press(bar, "?", "q", width=width)
+        body = frames[1][1:-3]
+        while body and not body[-1].strip():
+            body.pop()
+        return body
+
     def silent(self, bar, frames):
         """The checks never write a status: no action key followed the
         check (quit is not one — it never resets message), so a written
@@ -307,8 +347,12 @@ class UpdateNotice(Fixture):
 
     # AC2: no false hint -----------------------------------------------------
     def test_ac2_r5_the_same_installed_build_shows_nothing(self):
+        # The running start carries its version: Amendment 1's FR 3 compares
+        # prefix, record AND version, so a start with no version key would
+        # differ from this env's 0.1.0 installed build.
         env_a = self.make_env("env-a", FILE_RECORD)
-        now, bar = self.bar({"prefix": self.prefix(env_a), "record": FILE_RECORD})
+        now, bar = self.bar({"prefix": self.prefix(env_a), "record": FILE_RECORD,
+                             "version": "0.1.0"})
         os.environ["PATH"] = str(env_a / "bin") + ":" + self.env["PATH"]
         frames = []
         with self.patched_clock(now):
@@ -331,10 +375,12 @@ class UpdateNotice(Fixture):
         self.assertEqual(self.title(frames[-1]), TODAYS)
         self.silent(bar, frames)
 
-    def test_ac2_r7_a_missing_running_record_never_checks(self):
+    def test_ac2_r7_missing_record_and_version_never_checks(self):
+        # FR 6 (Amendment 1): record None AND version None is a development
+        # run; a missing record alone is an index install (AC4-r5).
         env_b = self.make_env("env-b", {"url": "file:///r/B.partial", "dir_info": {}})
         now, bar = self.bar({"prefix": str(Path(self.temp.name) / "env-a"),
-                             "record": None})
+                             "record": None, "version": None})
         os.environ["PATH"] = str(env_b / "bin") + ":" + self.env["PATH"]
         with self.patched_clock(now), patch("gmap.update.installed") as installed:
             frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
@@ -415,6 +461,178 @@ class UpdateNotice(Fixture):
         self.assertFalse(bar.update_installed)
         self.assertEqual(self.title(frames[-1]), TODAYS)
         self.silent(bar, frames)
+
+    # AC4 (Amendment 1): the index install tracked by its version ----------
+    def test_ac4_r1_an_index_upgrade_in_the_same_env_shows_the_hint(self):
+        """FR 3: running 0.1.9 with no install record; the gmap on PATH
+        resolves into the same env, whose METADATA now says 0.1.11."""
+        env = self.make_env("index-upgrade", record=None, version="0.1.11")
+        now, bar = self.bar({"prefix": self.prefix(env), "record": None,
+                             "version": "0.1.9"})
+        os.environ["PATH"] = str(env / "bin") + ":" + self.env["PATH"]
+        with self.patched_clock(now):
+            frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
+        self.assertTrue(bar.update_installed)
+        self.assertEqual(self.title(frames[-1]), HINT)
+        self.silent(bar, frames)
+
+    def test_ac4_r2_equal_index_versions_show_nothing(self):
+        env = self.make_env("index-equal", record=None, version="0.1.9")
+        now, bar = self.bar({"prefix": self.prefix(env), "record": None,
+                             "version": "0.1.9"})
+        os.environ["PATH"] = str(env / "bin") + ":" + self.env["PATH"]
+        with self.patched_clock(now):
+            frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
+        self.assertFalse(bar.update_installed)
+        self.assertEqual(self.title(frames[-1]), TODAYS)
+        self.silent(bar, frames)
+
+    def test_ac4_r3_an_unreadable_running_record_tracks_nothing(self):
+        """FR 6: direct_url.json holding `not json` is an unreadable record:
+        record None AND version None, so no check ever runs."""
+        dist = self.dist_info("env-bad-running", "not json", "0.1.9")
+        with patch("importlib.metadata.distribution",
+                   return_value=importlib.metadata.PathDistribution(dist)):
+            start = update.running()
+        self.assertEqual(start["record"], None)
+        self.assertEqual(start["version"], None)
+        self.assertFalse(update.tracking(start))
+        now, bar = self.bar(start)
+        os.environ["PATH"] = str(self.make_env(
+            "env-b-target", {"url": "file:///r/B.partial", "dir_info": {}})
+            / "bin") + ":" + self.env["PATH"]
+        with self.patched_clock(now), patch("gmap.update.installed") as installed:
+            frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
+        installed.assert_not_called()
+        self.assertEqual(self.title(frames[-1]), TODAYS)
+        self.silent(bar, frames)
+
+    def test_ac4_r4_no_distribution_is_record_and_version_none(self):
+        """FR 6: with no galaxy-map distribution running() is
+        {prefix: realpath(sys.prefix), record: None, version: None} and no
+        check runs."""
+        with patch("importlib.metadata.distribution",
+                   side_effect=importlib.metadata.PackageNotFoundError("galaxy-map")):
+            start = update.running()
+        self.assertEqual(start, {"prefix": os.path.realpath(sys.prefix),
+                                 "record": None, "version": None})
+        self.assertFalse(update.tracking(start))
+        now, bar = self.bar(start)
+        os.environ["PATH"] = str(self.make_env(
+            "env-b-missing-dist", {"url": "file:///r/B.partial", "dir_info": {}})
+            / "bin") + ":" + self.env["PATH"]
+        with self.patched_clock(now), patch("gmap.update.installed") as installed:
+            frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
+        installed.assert_not_called()
+        self.assertEqual(self.title(frames[-1]), TODAYS)
+        self.silent(bar, frames)
+
+    def test_ac4_r5_a_running_index_install_tracks_by_version(self):
+        """FR 1, FR 6: a distribution without direct_url.json keeps its
+        version; record None alone is an index install, not a dev run."""
+        env = self.make_env("env-running-index", record=None, version="0.1.9")
+        with patch("importlib.metadata.distribution",
+                   return_value=importlib.metadata.PathDistribution(
+                       env / "lib" / "python3.x" / "site-packages"
+                       / "galaxy_map-0.1.9.dist-info")):
+            start = update.running()
+        self.assertEqual(start["record"], None, start)
+        self.assertEqual(start["version"], "0.1.9")
+        self.assertTrue(update.tracking(start))
+        # No gmap and no git anywhere on PATH: even when the reconcile
+        # interval comes, the answers are silent (FR 7) and no origin check
+        # starts — an index install is not a git install (FR 4).
+        self.origin_path(self.fake_git_dir())
+        now, bar = self.bar(start)
+        with self.patched_clock(now):
+            frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
+        self.assertFalse(bar.update_installed)
+        self.assertIsNone(bar._origin_thread)
+        self.assertEqual(self.title(frames[-1]), TODAYS)
+        self.silent(bar, frames)
+
+    def test_ac4_r6_installed_reads_the_version_without_a_record(self):
+        """FR 2: an env whose dist-info has no direct_url.json reads as
+        {prefix: env, record: None, version: "0.1.11"} (before Amendment 1
+        this returned None)."""
+        env = self.make_env("env-installed-index", record=None, version="0.1.11")
+        os.environ["PATH"] = str(env / "bin") + ":" + self.env["PATH"]
+        self.assertEqual(update.installed(),
+                         {"prefix": self.prefix(env), "record": None,
+                          "version": "0.1.11"})
+
+    def test_ac4_r7_index_to_git_switch_shows_the_hint(self):
+        """FR 3: running index install 0.1.9; the gmap in the same env now
+        carries a git direct_url.json — the record differs, the hint shows."""
+        env = self.make_env("env-index-to-git", GIT_RECORD, version="0.1.9")
+        now, bar = self.bar({"prefix": self.prefix(env), "record": None,
+                             "version": "0.1.9"})
+        os.environ["PATH"] = str(env / "bin") + ":" + self.env["PATH"]
+        with self.patched_clock(now):
+            frames = self.press(bar, "a", *self.reconcile_tick(bar, now), "q")
+        self.assertTrue(bar.update_installed)
+        self.assertEqual(self.title(frames[-1]), HINT)
+        self.silent(bar, frames)
+
+    # AC7 (Amendment 1): the keys panel names the running version -----------
+    def keys_start(self, start):
+        """A sidebar recording `start` as its running build, on today's
+        preset config."""
+        return self.bar(start)[1]
+
+    def test_ac7_r1_the_panel_first_line_names_the_index_version(self):
+        bar = self.keys_start({"prefix": "/e", "record": None,
+                               "version": "0.1.11"})
+        overlay = self.keys_overlay(bar)
+        self.assertEqual(overlay[0], "Keys (? or Esc closes) · gmap 0.1.11")
+        self.assertEqual(overlay[1:], self.keys_overlay(
+            self.keys_start({"prefix": "/e", "record": None,
+                             "version": None}))[1:])
+
+    def test_ac7_r2_a_dev_version_shows_and_cuts_to_the_width(self):
+        bar = self.keys_start({"prefix": "/e", "record": GIT_RECORD,
+                               "version": "0.1.12.dev3+g3226fc3"})
+        overlay = self.keys_overlay(bar)
+        self.assertEqual(
+            overlay[0], "Keys (? or Esc closes) · gmap 0.1.12.dev3+g3226fc3")
+        # FR 11: the line is cut to the sidebar width like the panel's
+        # other lines.  At sidebar.WIDTH a 51-cell line is whole, so the
+        # 40-column screen shows the same line at its first 39 cells.
+        narrow = self.keys_overlay(
+            self.keys_start({"prefix": "/e", "record": GIT_RECORD,
+                             "version": "0.1.12.dev3+g3226fc3"}),
+            width=40)
+        self.assertEqual(narrow[0],
+                         ("Keys (? or Esc closes) · gmap 0.1.12.dev3+g3226fc3"
+                          [: 39]))
+        self.assertEqual(len(narrow[0]), 39)
+
+    def test_ac7_r3_an_editable_run_names_its_version(self):
+        bar = self.keys_start({"prefix": "/src", "record": EDITABLE_RECORD,
+                               "version": "0.1.12.dev0"})
+        overlay = self.keys_overlay(bar)
+        self.assertEqual(overlay[0],
+                         "Keys (? or Esc closes) · gmap 0.1.12.dev0")
+
+    def test_ac7_r4_no_version_keeps_todays_first_line(self):
+        bar = self.keys_start({"prefix": "/e", "record": None,
+                               "version": None})
+        self.assertEqual(self.keys_overlay(bar)[0], "Keys (? or Esc closes)")
+
+    def test_ac7_r5_the_warmup_toggle_rebuilds_the_line(self):
+        """FR 11: after the warmup toggle rebuilds the panel the first line
+        still ends with the version."""
+        bar = self.keys_start({"prefix": "/e", "record": None,
+                               "version": "0.1.11"})
+        frames = self.press(bar, "w", "?", "q")
+        # The first frame still holds the startup title; w rebuilds the
+        # title line and the panel (toggle_warmup), ? opens the panel.
+        self.assertEqual(frames[0][0], "Galaxy Map: active · w Warmup: ON")
+        self.assertEqual(frames[1][0], "Galaxy Map: active · w Warmup: OFF")
+        self.assertEqual(frames[2][1],
+                         "Keys (? or Esc closes) · gmap 0.1.11")
+        # The panel below the version line is the toggled one.
+        self.assertIn("w                   Warmup: OFF", frames[2])
 
     # AC3: the origin check --------------------------------------------------
     def git_start(self, record=None):

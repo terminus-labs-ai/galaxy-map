@@ -163,11 +163,12 @@ def agent_help(keys):
   return [f"Up/Down Choose agent  Enter Launch  Esc Back  {keys['quit']} Quit"]
 
 
-def keys_lines(keys, registry, warmup=True, quick=()):
+def keys_lines(keys, registry, warmup=True, quick=(), version=None):
   """The Keys overlay.  dec-39: one `c / x / s  start Claude / Codex / Spectre`
   line while it fits the sidebar, otherwise one line per harness, each cut to
   the sidebar width; an empty registry has no start line.  FR 31: the warmup
-  toggle's line follows the start lines."""
+  toggle's line follows the start lines.  FR 11: the first line ends with
+  ` · gmap <version>` when the running build has a version."""
   entries = list(registry.values())
   start = []
   if entries:
@@ -180,8 +181,11 @@ def keys_lines(keys, registry, warmup=True, quick=()):
       if len(joined) <= WIDTH - 1
       else [f"{e['key']:<{KEY_COLUMN}}start {e['label']}"[: WIDTH - 1] for e in entries]
     )
+  header = f"Keys ({keys['help']} or Esc closes)"
+  if version:
+    header = f"{header} · gmap {version}"[: WIDTH - 1]
   return [
-    f"Keys ({keys['help']} or Esc closes)",
+    header,
     f"{keys['down']}/{keys['up']}, arrows, click  select work",
     "Enter               focus its terminal",
     "Ctrl-b ; or click   back to this sidebar",
@@ -862,7 +866,8 @@ class Sidebar:
     self.picker_help = picker_help(keys, self.registry)
     self.agent_help = agent_help(keys)
     self.key_lines = keys_lines(keys, self.registry, getattr(self, "warmup", True),
-                                getattr(self, "quick", {}).values())
+                                getattr(self, "quick", {}).values(),
+                                (getattr(self, "update_start", None) or {}).get("version"))
     self.placeholder = placeholder_text(self.registry)
     self.harness_keys = {ord(e["key"]): name for name, e in self.registry.items()}
     self.actions = {
@@ -2152,7 +2157,8 @@ class Sidebar:
   def toggle_warmup(self):
     """FR 31: flip this run's warmup; the title line and Keys overlay follow."""
     self.warmup = not self.warmup
-    self.key_lines = keys_lines(self.key_map, self.registry, self.warmup)
+    self.key_lines = keys_lines(self.key_map, self.registry, self.warmup,
+                                version=(getattr(self, "update_start", None) or {}).get("version"))
 
   def mouse(self, row_y, state, x=0):
     """One mouse event: the wheel scrolls, a left press or click selects."""
