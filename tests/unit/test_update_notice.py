@@ -585,6 +585,15 @@ class UpdateNotice(Fixture):
                                "version": "0.1.11"})
         overlay = self.keys_overlay(bar)
         self.assertEqual(overlay[0], "Keys (? or Esc closes) · gmap 0.1.11")
+        # FR 11: the line is cut to the sidebar width like the panel's
+        # other lines.  On a 30-column screen the row holds the line's
+        # first 29 cells (the drawn width, addnstr n = width - 1) — an
+        # expected value spelled out, not read from gmap.sidebar.
+        narrow = self.keys_overlay(
+            self.keys_start({"prefix": "/e", "record": None,
+                             "version": "0.1.11"}), width=30)
+        self.assertEqual(narrow[0], "Keys (? or Esc closes) · gmap 0.1"[:29])
+        self.assertEqual(len(narrow[0]), 29)
         self.assertEqual(overlay[1:], self.keys_overlay(
             self.keys_start({"prefix": "/e", "record": None,
                              "version": None}))[1:])
@@ -596,16 +605,16 @@ class UpdateNotice(Fixture):
         self.assertEqual(
             overlay[0], "Keys (? or Esc closes) · gmap 0.1.12.dev3+g3226fc3")
         # FR 11: the line is cut to the sidebar width like the panel's
-        # other lines.  At sidebar.WIDTH a 51-cell line is whole, so the
-        # 40-column screen shows the same line at its first 39 cells.
-        narrow = self.keys_overlay(
+        # other lines.  The panel draws through Palette.draw, which clips
+        # at the panel's own width (WIDTH - 1 = 57 cells); the expected
+        # value is spelled out, never read from gmap.sidebar.
+        version = "0.1.12" + ".dev3" + "+g" + "0123456789" * 5
+        wide = self.keys_overlay(
             self.keys_start({"prefix": "/e", "record": GIT_RECORD,
-                             "version": "0.1.12.dev3+g3226fc3"}),
-            width=40)
-        self.assertEqual(narrow[0],
-                         ("Keys (? or Esc closes) · gmap 0.1.12.dev3+g3226fc3"
-                          [: 39]))
-        self.assertEqual(len(narrow[0]), 39)
+                             "version": version}))
+        self.assertEqual(wide[0], f"Keys (? or Esc closes) · gmap {version}"[:57])
+        self.assertEqual(len(wide[0]), 57)
+        self.assertNotIn("8989", wide[0])  # The tail past the width is gone.
 
     def test_ac7_r3_an_editable_run_names_its_version(self):
         bar = self.keys_start({"prefix": "/src", "record": EDITABLE_RECORD,
