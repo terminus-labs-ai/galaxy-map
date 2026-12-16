@@ -839,6 +839,28 @@ def _bottom_line(screen_text):
 # The @gmap-activity values a hook may set; "waiting": the turn ended with only
 # shells or monitors in the background, so the session wakes by itself.
 HOOK_VALUES = ("running", "idle", "question", "waiting")
+# gmap-147: the hook values a Blocked dialog on the screen outranks.  A hook
+# never reports "blocked" — hook events miss an MCP elicitation or form
+# entirely — so one capture of a pane whose turn is in flight or awaiting an
+# answer checks for the dialog the hook could not name.  "idle" and "waiting"
+# keep the no-capture rule (FR 6): Claude draws no dialog while idle.
+HOOK_BLOCKED_CHECK = ("question", "running")
+
+
+def matches_blocked(harness, screen_text):
+  """gmap-80/gmap-147: whether the captured screen shows the harness's blocked
+  dialog.  A compiled pattern is searched, a callable is called; a harness
+  with no blocked signature, a blank capture and a signature that crashes on
+  this text are all the no-match default."""
+  blocked = ACTIVITY_SIGNATURES.get(harness, {}).get("blocked")
+  if blocked is None or not (screen_text or "").strip():
+    return False
+  try:
+    if callable(blocked):
+      return bool(blocked(screen_text))
+    return bool(blocked.search(screen_text))
+  except Exception:
+    return False  # A signature that crashes on this text is the no-match default.
 
 
 def classify_activity(harness, screen_text, registry=None):
@@ -869,17 +891,8 @@ def classify_activity(harness, screen_text, registry=None):
     signature = ACTIVITY_SIGNATURES.get(harness, {}).get("prompt")
     busy = None
     question_pat = None
-  blocked = ACTIVITY_SIGNATURES.get(harness, {}).get("blocked")
-  if blocked is not None and (screen_text or "").strip():
-    try:
-      if callable(blocked):
-        matched_blocked = bool(blocked(screen_text))
-      else:
-        matched_blocked = bool(blocked.search(screen_text))
-      if matched_blocked:
-        return "blocked"
-    except Exception:
-      pass  # A signature that crashes on this text is the no-match default.
+  if matches_blocked(harness, screen_text):
+    return "blocked"
   if not signature or not (screen_text or "").strip():
     return "running"
   if busy is not None:
@@ -952,6 +965,23 @@ def _enrich(session, registry=None):
   return session
 
 
+def _hook_activity(session):
+  """gmap-147: the activity of a pane whose hook value is HOOK_BLOCKED_CHECK.
+  A hook never displays a session as less urgent than a Blocked dialog already
+  on its screen, so the reported value gets exactly one visible-screen capture
+  checked against the harness's blocked signature: a match shows "blocked",
+  anything else — no match, no signature for the harness, a failed capture —
+  keeps the reported value verbatim (never a guessed state; deliberately not
+  _enrich's capture-failure-to-Running default, which belongs to the unhooked
+  path).  The capture goes through the module namespace, so the substituted
+  gmap.sessions.visible_output seam holds here too."""
+  try:
+    screen = visible_output(session)
+  except Exception:
+    return session["hook"]
+  return "blocked" if matches_blocked(session["harness"], screen) else session["hook"]
+
+
 def _load_registry():
   """Load the harness registry for activity classification.  Returns the
   registry dict or None when the config cannot be read (activity detection
@@ -977,9 +1007,15 @@ def status(root, work_id):
   if session is None:
     return None, NOT_STARTED, ""
   if session["state"] == "Alive":
-    # FR 5: a valid hook value wins and the pane is not captured.
+    # FR 5 (gmap-147): a valid hook value wins, except that a Blocked dialog on
+    # the screen outranks the "question"/"running" it reports; "idle" and
+    # "waiting" panes stay uncaptured.
     if session["hook"] in HOOK_VALUES:
-      session["activity"] = session["hook"]
+      session["activity"] = (
+        _hook_activity(session)
+        if session["hook"] in HOOK_BLOCKED_CHECK
+        else session["hook"]
+      )
     else:
       _enrich(session, _load_registry())
   return session, session["state"], ""
@@ -1004,8 +1040,10 @@ def status_all(root, work_ids):
   # FR 26: activity comes after the ownership pass, one visible-screen
   # capture per distinct Alive owned pane per run (a pane matched by several
   # work IDs is captured once and its verdict shared); non-Alive and
-  # foreign panes are never captured.  FR 5: a valid hook value replaces the
-  # capture for its pane.
+  # foreign panes are never captured.  FR 5 (gmap-147): a valid hook value
+  # replaces the classification for its pane, except that a Blocked dialog on
+  # the screen outranks a "question"/"running" hook value — that one pane gets
+  # exactly one capture for the check, and idle/waiting panes stay uncaptured.
   registry = _load_registry()
   verdicts = {}
   for view in results.values():
@@ -1013,8 +1051,11 @@ def status_all(root, work_ids):
       pane = view[0]["pane"]
       if pane in verdicts:
         continue
-      if view[0]["hook"] in HOOK_VALUES:
-        verdicts[pane] = view[0]["activity"] = view[0]["hook"]
+      hook = view[0]["hook"]
+      if hook in HOOK_VALUES:
+        verdicts[pane] = view[0]["activity"] = (
+          _hook_activity(view[0]) if hook in HOOK_BLOCKED_CHECK else hook
+        )
       else:
         verdicts[pane] = _enrich(view[0], registry)["activity"]
   for view in results.values():
