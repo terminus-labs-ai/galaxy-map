@@ -23,7 +23,7 @@ WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
 RECONCILE_SECONDS = 5  # FR 13 default; config [sidebar] reconcile_seconds.
 TRACKER_SECONDS = 0  # Off by default (reads stay on r and writes); config [sidebar] tracker_seconds.
-ORIGIN_CHECK_SECONDS = 900  # FR 4: a git install's ls-remote cadence.
+UPDATE_CHECK_SECONDS = 900  # FR 10: the origin and index checks' cadence.
 RECONCILE_TICK_MS = 1000  # Bounded key-read timeout so an idle loop still ticks.
 BUSY_TICK_MS = 100  # FR 23: key-read timeout while background work is pending.
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -829,16 +829,23 @@ class Sidebar:
     # tracker on this cadence, and when a session's turn ends (apply_read).
     self.tracker_seconds = reconcile_seconds("tracker_seconds", TRACKER_SECONDS, off=True)
     self._tracker_due = time.monotonic() + (self.tracker_seconds or 0)
+    # FR 10: the origin and index checks' cadence, read once at startup like
+    # tracker_seconds; 0 turns both network checks off (the installed check
+    # keeps running).
+    self.update_check_seconds = reconcile_seconds(
+        "update_check_seconds", UPDATE_CHECK_SECONDS, off=True)
     self._reconcile = time.monotonic() + self.reconcile_seconds
     self._held_rows = (
       None  # None = no held read; dict = held states; False = held read failed
     )
-    # Update notice (FR 1-8): the running build, read once; both result flags.
+    # Update notice (FR 1-10): the running build, read once; the result
+    # flags of the installed, origin and index checks.
     self.update_start = update.running()
     self.update_installed = False
     self.update_origin = False
-    self._origin_due = time.monotonic() + ORIGIN_CHECK_SECONDS
-    self._origin_thread = None  # At most one ls-remote in flight (FR 8).
+    self.update_index = False
+    self._origin_due = time.monotonic() + (self.update_check_seconds or 0)
+    self._origin_thread = None  # At most one network check in flight (FR 8).
     self._quit = False  # A result landing after quit is discarded.
     self.refresh()
 
@@ -1499,28 +1506,38 @@ class Sidebar:
       self.reconcile_sessions(self.selected())
 
   def update_due(self):
-    """FR 3-8, NFR Cost/Timeout: on each reconcile tick the installed check
+    """FR 3-10, NFR Cost/Timeout: on each reconcile tick the installed check
     compares the PATH gmap's build with the recorded running one, and every
-    ORIGIN_CHECK_SECONDS a git install's remote answers ls-remote on its own
-    daemon thread — never the tracker runner, at most one at a time.  Both
-    are silent: neither ever writes a status message.  A missing gmap or an
-    unreadable installed record clears the installed flag; a failed origin
-    check leaves the previous origin result unchanged."""
+    update_check_seconds a network check runs on its own daemon thread — a
+    git install's remote answers ls-remote (FR 4), an index install the
+    newest PyPI release (FR 9) — never the tracker runner, at most one at a
+    time.  All are silent: none ever writes a status message.  A missing
+    gmap or an unreadable installed record clears the installed flag; a
+    failed origin or index check leaves the previous result unchanged."""
     start = getattr(self, "update_start", None)
     if not update.tracking(start):
       return
     now = time.monotonic()
     if now >= getattr(self, "_reconcile", float("inf")):
       self.update_installed = update.installed_update(start, update.installed())
+    if not getattr(self, "update_check_seconds", 0):
+      return  # FR 10: 0 turns both network checks off; the installed check
+      # above keeps running.
     target = update.origin(start)
+    index_version = None if target is not None else update.index(start)
+    if target is None and index_version is not None:
+      # FR 9: an index install asks PyPI; a git install asks its origin (FR 4).
+      check, args = self._index_check, (index_version,)
+    elif target is not None:
+      check, args = self._origin_check, target
+    else:
+      return  # Neither kind: nothing to ask.
     thread = getattr(self, "_origin_thread", None)
-    if (target is None or now < getattr(self, "_origin_due", float("inf"))
+    if (now < getattr(self, "_origin_due", float("inf"))
         or (thread is not None and thread.is_alive())):
       return
-    self._origin_due = now + ORIGIN_CHECK_SECONDS
-    url, revision, commit = target
-    self._origin_thread = threading.Thread(
-      target=self._origin_check, args=(url, revision, commit), daemon=True)
+    self._origin_due = now + self.update_check_seconds
+    self._origin_thread = threading.Thread(target=check, args=args, daemon=True)
     self._origin_thread.start()
 
   def _origin_check(self, url, revision, commit):
@@ -1528,6 +1545,12 @@ class Sidebar:
     # FR 7-8: a failed check keeps the previous result; a late one is dropped.
     if head is not None and not getattr(self, "_quit", False):
       self.update_origin = head != commit
+
+  def _index_check(self, version):
+    newest = update.index_version()
+    # FR 7-9: a failed check keeps the previous result; a late one is dropped.
+    if newest is not None and not getattr(self, "_quit", False):
+      self.update_index = newest != version
 
   def filter_rows(self, selected):
     if self.wants_ledger():
@@ -2266,7 +2289,9 @@ class Sidebar:
       if getattr(self, "query", "") and not getattr(self, "searching", False):
         title += f" · {keys['search']}{self.query}"
       # FR 5: the update hint follows the warmup segment on the main title.
-      if getattr(self, "update_installed", False) or getattr(self, "update_origin", False):
+      if (getattr(self, "update_installed", False)
+          or getattr(self, "update_origin", False)
+          or getattr(self, "update_index", False)):
         title += update_suffix(keys)
       put(0, title, curses.A_BOLD)
     if self.agent_choice:

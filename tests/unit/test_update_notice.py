@@ -23,6 +23,13 @@ tracked by its distribution version, the installed build carries its
 METADATA version, and the keys panel's first line ends with ` · gmap
 <version>`.  The panel rows drive the sidebar through a patched
 update.running so the version is the row's, never this checkout's.
+
+gmap-165 (AC5, AC6, Amendment 1): an index install asks PyPI for the newest
+release (update.index_version) on the same background-thread cadence as the
+origin check; [sidebar] update_check_seconds (default 900, 0 = off) sets
+that cadence for both network checks.  The PyPI fetch is substituted with a
+urllib.request.urlopen fake (no test reaches the network); the git origin
+check keeps using the fake git executable.
 """
 import contextlib
 import curses
@@ -34,6 +41,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error  # Reached through urllib.request; patching that rebinds it.
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -848,3 +856,416 @@ class UpdateNotice(Fixture):
         bar._origin_thread.join(15)
         self.assertFalse(bar.update_origin)
         self.assertFalse(bar.update_installed)
+
+    # AC5 (Amendment 1): the PyPI index check --------------------------------
+    def index_start(self, version="0.1.9"):
+        return {"prefix": str(Path(self.temp.name) / "running"),
+                "record": None, "version": version}
+
+    def bare_index_bar(self, version="0.1.9"):
+        """A sidebar for an index install with nothing else answerable: the
+        PATH holds no gmap and no git, so the installed check resolves None
+        (silent per FR 7) and the only signal left is a PyPI fetch.  The
+        repo's own .venv/bin carries a gmap, so fixture-only dirs here."""
+        self.path_only(self.bin, self.tmux_dir, "/usr/bin", "/bin")
+        return self.bar(self.index_start(version))[1]
+
+    def urlopen_fake(self, calls, body=None, exc=None):
+        """A urllib.request.urlopen stand-in: records every call's url and
+        timeout, then returns a fake response (body bytes, or JSON-encoded
+        when the body is a dict) or raises `exc`."""
+        class Response:
+            def read(self):
+                # Real urlopen hands back bytes.
+                return (json.dumps(body).encode() if isinstance(body, dict)
+                        else body)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc_info):
+                return False
+
+        def fake(url, timeout=None):
+            calls.append({"url": url, "timeout": timeout})
+            if exc is not None:
+                raise exc
+            return Response()
+        return fake
+
+    def clear_git_log(self):
+        """Fresh git-call evidence for one subTest."""
+        self.git_log.write_text("")
+
+    def test_ac5_r1_a_newer_pypi_release_shows_the_hint(self):
+        """FR 9: an index install of 0.1.9; PyPI answers info.version
+        0.1.11 — the hint shows after the first check interval.  No gmap or
+        git on PATH: the installed check resolves None, so only the index
+        check could raise the hint."""
+        now = FakeClock()
+        bar = self.bare_index_bar()
+        calls = []
+        with self.patched_clock(now), \
+                patch("urllib.request.urlopen",
+                      self.urlopen_fake(calls, {"info": {"version": "0.1.11"}})):
+            now.advance(901)
+            frames = self.press(
+                bar,
+                self.until(lambda: calls),
+                self.until(lambda: bar.update_index),
+                "a", "q")
+        self.assertTrue(bar.update_index)
+        self.assertEqual(self.title(frames[-1]),
+                         "Galaxy Map: show · w Warmup: ON · Update: q, gmap")
+        self.silent(bar, frames)
+
+    def test_ac5_r2_an_equal_pypi_version_shows_nothing(self):
+        now = FakeClock()
+        bar = self.bare_index_bar()
+        calls = []
+        with self.patched_clock(now), \
+                patch("urllib.request.urlopen",
+                      self.urlopen_fake(calls, {"info": {"version": "0.1.9"}})):
+            now.advance(901)
+            frames = self.press(
+                bar,
+                self.until(lambda: calls),
+                self.until(lambda: self.done(bar)),
+                "a", "q")
+        self.assertFalse(bar.update_index)
+        self.assertEqual(self.title(frames[-1]), TODAYS)
+        self.silent(bar, frames)
+
+    def test_ac5_r3_failed_answers_keep_the_previous_result_and_retry(self):
+        """FR 7: with a previous index result, a failed, timed-out or
+        malformed answer shows nothing, writes no status and leaves the
+        result unchanged; the next interval retries and can then clear it.
+        No gmap on PATH: the installed check resolves None, so the only
+        hint that could show is the index check's."""
+        self.path_only(self.bin, self.tmux_dir, "/usr/bin", "/bin")
+        for label, exc, body in (
+                ("a: the fetch raises URLError", urllib.error.URLError("boom"), None),
+                ("b: the fetch times out", TimeoutError("timed out"), None),
+                ("c: a non-JSON answer", None, b"not json"),
+                ("d: JSON without info.version", None, {"releases": {}}),
+                ("e: a JSON array (no info at all)", None, b"[1, 2]"),
+                ("f: info.version not a string", None, '{"info": {"version": 3}}')):
+            with self.subTest(part=label):
+                now = FakeClock()
+                bar = self.bar({"prefix": str(Path(self.temp.name) / "running"),
+                                "record": None, "version": "0.1.9"})[1]
+                bar.update_index = True  # The previous result of an earlier check.
+                calls = []
+                with self.patched_clock(now), \
+                        patch("urllib.request.urlopen",
+                              self.urlopen_fake(calls, body, exc=exc)):
+                    now.advance(901)
+                    frames = self.press(
+                        bar,
+                        self.until(lambda: calls),
+                        self.until(lambda: self.done(bar)),
+                        "a", "q")
+                self.assertTrue(bar.update_index)  # Kept, not cleared.
+                self.assertEqual(self.title(frames[-1]),
+                                 "Galaxy Map: show · w Warmup: ON · Update: q, gmap")
+                self.silent(bar, frames)
+                self.assertEqual(len(calls), 1)
+        # The next interval retries: a good equal answer then clears the hint.
+        now = FakeClock()
+        bar = self.bar({"prefix": str(Path(self.temp.name) / "running"),
+                        "record": None, "version": "0.1.9"})[1]
+        bar.update_index = True
+        calls = []
+        broken = self.urlopen_fake(calls, exc=urllib.error.URLError("boom"))
+        equal = self.urlopen_fake(calls, {"info": {"version": "0.1.9"}})
+
+        def first_broken_then_equal(url, timeout=None):
+            call = broken if len(calls) == 0 else equal
+            return call(url, timeout=timeout)
+
+        with self.patched_clock(now), patch("urllib.request.urlopen",
+                                            side_effect=first_broken_then_equal):
+            now.advance(901)
+            frames = self.press(
+                bar,
+                self.until(lambda: len(calls) == 1),
+                self.until(lambda: self.done(bar)),
+                self.step(lambda: now.advance(900)),
+                self.until(lambda: len(calls) == 2),
+                self.until(lambda: self.done(bar)),
+                "a", "q")
+        self.assertEqual(len(calls), 2)  # The retry really ran.
+        self.assertFalse(bar.update_index)  # The good answer flipped it.
+        self.assertEqual(self.title(frames[-1]), TODAYS)
+        self.silent(bar, frames)
+
+    def test_ac5_r4_the_fetch_hits_the_pypi_url_with_a_ten_second_timeout(self):
+        """FR 9, NFR Timeout: urllib.request.urlopen is called with exactly
+        the PyPI JSON endpoint and a 10-second timeout."""
+        self.origin_path(self.fake_git_dir())  # No gmap on PATH.
+        now, bar = self.bar(self.index_start())
+        calls = []
+        with self.patched_clock(now), \
+                patch("urllib.request.urlopen",
+                      self.urlopen_fake(calls, {"info": {"version": "0.1.11"}})):
+            now.advance(901)
+            self.press(
+                bar,
+                self.until(lambda: calls),
+                self.until(lambda: self.done(bar)),
+                "a", "q")
+        self.assertEqual(calls, [{"url": "https://pypi.org/pypi/galaxy-map/json",
+                                  "timeout": 10}])
+
+    def test_ac5_r5_non_index_records_never_fetch_pypi(self):
+        """FR 9: a git, file:// or editable record never fetches PyPI over
+        several check intervals.  The git record's origin check still runs,
+        so the cadence itself is alive."""
+        self.origin_path(self.fake_git_dir())
+        running = str(Path(self.temp.name) / "running")
+        cases = (
+            ("git", dict(record=GIT_RECORD, version="0.1.9"), "origin"),
+            ("file", dict(record=FILE_RECORD, version="0.1.9"), "none"),
+            ("file-no-version", dict(record=FILE_RECORD, version=None), "none"),
+            ("editable", dict(record=EDITABLE_RECORD, version="0.1.9"), "none"),
+            ("editable-no-version", dict(record=EDITABLE_RECORD, version=None), "none"))
+        for label, fields, network in cases:
+            with self.subTest(record=label):
+                self.clear_git_log()
+                now = FakeClock()
+                bar = self.bar({"prefix": running, **fields})[1]
+                calls = []
+                with self.patched_clock(now), \
+                        patch("urllib.request.urlopen",
+                              self.urlopen_fake(calls, {"info": {"version": "9.9.9"}})):
+                    now.advance(2701)  # Three check intervals.
+                    self.press(bar, "z", "q")
+                self.assertEqual(calls, [])
+                if network == "origin":
+                    self.assertEqual(len(self.git_calls()), 1)  # Origin check ran.
+                    self.assertIsNotNone(bar._origin_thread)
+                else:
+                    self.assertIsNone(bar._origin_thread)
+                    self.assertEqual(self.git_calls(), [])
+
+    def test_ac5_r6_one_index_check_at_a_time_off_the_runner(self):
+        """FR 8: while a fetch is still in flight when the next interval
+        falls due, no second fetch starts; the check runs on its own daemon
+        thread, never on the tracker runner.  The blocked-fetch fixture
+        mirrors AC3-r14."""
+        release = Path(self.temp.name) / "release-index"
+        calls = []
+
+        def blocked(url, timeout=None):
+            calls.append({"url": url, "timeout": timeout})
+            deadline = REAL_MONOTONIC() + 15
+            while not release.exists() and REAL_MONOTONIC() < deadline:
+                time.sleep(0.02)
+            return self.urlopen_fake([], {"info": {"version": "0.1.11"}})(url, timeout)
+
+        self.origin_path(self.fake_git_dir())
+        runner = RecordingRunner()
+        now, bar = self.bar(self.index_start(), runner)
+        try:
+            with self.patched_clock(now), patch("urllib.request.urlopen", side_effect=blocked):
+                now.advance(901)
+                self.press(
+                    bar,
+                    self.until(lambda: len(calls) == 1),
+                    "z", "q")
+                first = bar._origin_thread
+                self.assertTrue(first.is_alive())
+                now.advance(900)  # The next interval while the first still runs.
+                self.press(bar, "z", "q")
+                self.assertIs(bar._origin_thread, first)  # No second fetch started.
+                self.assertTrue(first.is_alive())
+                deadline = REAL_MONOTONIC() + 0.5
+                while REAL_MONOTONIC() < deadline:
+                    time.sleep(0.02)
+                self.assertEqual(len(calls), 1)  # Still exactly one, in flight.
+        finally:
+            release.write_text("go")
+            bar._origin_thread.join(15)
+        self.assertFalse(bar.update_index)  # Dropped: the sidebar had quit.
+        self.assertNotIn(update.index_version, runner.jobs)
+
+    def test_ac5_r7_quit_never_waits_for_a_pending_fetch(self):
+        """FR 8: quit returns without waiting for a pending fetch; an answer
+        that lands after quit is discarded."""
+        release = Path(self.temp.name) / "release-index"
+        started = []
+
+        def slow(url, timeout=None):
+            started.append(1)
+            deadline = REAL_MONOTONIC() + 15
+            while not release.exists() and REAL_MONOTONIC() < deadline:
+                time.sleep(0.02)
+            return self.urlopen_fake([], {"info": {"version": "0.1.11"}})(url, timeout)
+
+        self.origin_path(self.fake_git_dir())
+        runner = RecordingRunner()
+        now, bar = self.bar(self.index_start(), runner)
+        started_at = REAL_MONOTONIC()
+        with self.patched_clock(now), patch("urllib.request.urlopen", side_effect=slow):
+            now.advance(901)
+            self.press(bar, self.until(lambda: started), "q")
+        try:
+            # The fetch stayed pending on the blocked urlopen; quit did not join it.
+            self.assertLess(REAL_MONOTONIC() - started_at, 8)
+            self.assertTrue(bar._origin_thread.is_alive())
+            self.assertNotIn(update.index_version, runner.jobs)
+        finally:
+            release.write_text("go")
+            bar._origin_thread.join(15)
+        self.assertFalse(bar.update_index)  # The late answer was discarded.
+        self.assertFalse(bar.update_installed)
+
+    # AC6 (Amendment 1): update_check_seconds --------------------------------
+    def test_ac6_r1_the_default_cadence_is_900_seconds(self):
+        """FR 10: with no update_check_seconds the index check runs first
+        900 s after start, then every 900 s.  The first fetch stays in
+        flight (the blocked-fetch fixture of AC3-r14), so the next interval
+        is observed with it pending."""
+        release = Path(self.temp.name) / "release-index"
+        self.git_mode.write_text(f"block {release}")
+        self.origin_path(self.fake_git_dir())
+        now, bar = self.bar(self.git_start())
+        try:
+            now.advance(899)
+            with self.patched_clock(now):
+                self.press(bar, "z", "q")
+            self.assertIsNone(bar._origin_thread)  # No check before 900 s.
+            self.assertEqual(self.git_calls(), [])
+            now.advance(1)
+            with self.patched_clock(now):
+                self.press(
+                    bar,
+                    self.until(lambda: bar._origin_thread is not None),
+                    self.until(lambda: len(self.git_calls()) == 1),
+                    "z", "q")
+            first = bar._origin_thread
+            now.advance(899)
+            with self.patched_clock(now):
+                self.press(bar, "z", "q")
+            # Still the same thread and one call: no new check on a partial
+            # interval (the thread stays in flight, so a second start would
+            # replace it).
+            self.assertIs(bar._origin_thread, first)
+            self.assertEqual(len(self.git_calls()), 1)
+            now.advance(1)
+            with self.patched_clock(now):
+                self.press(bar, "z", "q")
+            self.assertIs(bar._origin_thread, first)  # At most one at a time.
+            self.assertEqual(len(self.git_calls()), 1)
+        finally:
+            release.write_text("go")
+            bar._origin_thread.join(15)
+        # The default constant behind the config field, spelled out.
+        self.assertEqual(sidebar.UPDATE_CHECK_SECONDS, 900)
+
+    def test_ac6_r2_a_sixty_second_cadence(self):
+        """FR 10: update_check_seconds = 60 puts every check 60 s apart."""
+        self.config(PRESETS + "\n[sidebar]\nupdate_check_seconds = 60\n")
+        release = Path(self.temp.name) / "release-index"
+        self.git_mode.write_text(f"block {release}")
+        self.origin_path(self.fake_git_dir())
+        now, bar = self.bar(self.git_start())
+        try:
+            now.advance(59)
+            with self.patched_clock(now):
+                self.press(bar, "z", "q")
+            self.assertEqual(self.git_calls(), [])  # Not before 60 s.
+            now.advance(1)
+            with self.patched_clock(now):
+                self.press(
+                    bar,
+                    self.until(lambda: len(self.git_calls()) == 1),
+                    "z", "q")
+            now.advance(59)
+            with self.patched_clock(now):
+                self.press(bar, "z", "q")
+            self.assertEqual(len(self.git_calls()), 1)  # A partial interval.
+            now.advance(1)
+            with self.patched_clock(now):
+                self.press(bar, "z", "q")
+            self.assertEqual(len(self.git_calls()), 1)  # Pending: not doubled.
+        finally:
+            release.write_text("go")
+            bar._origin_thread.join(15)
+        self.assertEqual(bar.update_check_seconds, 60)  # Read from the config.
+
+    def test_ac6_r3_zero_never_runs_the_network_checks(self):
+        """FR 10: with update_check_seconds = 0 neither git ls-remote nor the
+        PyPI fetch ever runs over a simulated hour, while the installed
+        check still shows its hint."""
+        self.config(PRESETS + "\n[sidebar]\nupdate_check_seconds = 0\n")
+        env_b = self.make_env("env-zero", {"url": "file:///r/B.partial",
+                                           "dir_info": {}})
+        now, bar = self.bar({"prefix": str(Path(self.temp.name) / "env-a"),
+                             "record": FILE_RECORD})
+        os.environ["PATH"] = str(env_b / "bin") + ":" + self.env["PATH"]
+        calls = []
+        with self.patched_clock(now), \
+                patch("urllib.request.urlopen",
+                      self.urlopen_fake(calls, {"info": {"version": "0.1.11"}})):
+            now.advance(3600)  # A simulated hour.
+            frames = self.press(bar, "a", "q")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.git_calls(), [])
+        self.assertIsNone(bar._origin_thread)
+        self.assertTrue(bar.update_installed)  # The installed check kept running.
+        self.assertEqual(self.title(frames[-1]),
+                         "Galaxy Map: show · w Warmup: ON · Update: q, gmap")
+
+    def test_ac6_r4_invalid_values_are_refused(self):
+        """FR 10: a negative, boolean or non-number update_check_seconds is
+        refused with the standard sidebar cadence error."""
+        for label, value in (("negative", "-1"), ("boolean", "true"),
+                             ("non-number", '"15"')):
+            with self.subTest(part=label):
+                self.config(PRESETS + "\n[sidebar]\nupdate_check_seconds = "
+                            + value + "\n")
+                path = str(sessions.config_path())
+                with self.assertRaises(ValueError) as caught:
+                    self.bar(self.index_start())
+                self.assertEqual(str(caught.exception),
+                                 f"sidebar config: invalid update_check_seconds in {path}")
+
+    def test_ac6_r5_the_readme_names_the_servers_and_the_key(self):
+        """NFR Transparency: the README names update_check_seconds, pypi.org
+        and the git origin as what the sidebar contacts."""
+        readme = (Path(__file__).resolve().parents[2] / "README.md").read_text()
+        self.assertIn("update_check_seconds", readme)
+        self.assertIn("pypi.org", readme)
+        self.assertIn("origin", readme)
+
+    def test_ac6_r6_a_later_config_change_does_not_apply(self):
+        """FR 10: the cadence is read once at startup; rewriting the config
+        after the sidebar started leaves the running cadence unchanged."""
+        self.config(PRESETS + "\n[sidebar]\nupdate_check_seconds = 60\n")
+        release = Path(self.temp.name) / "release-index"
+        self.git_mode.write_text(f"block {release}")
+        self.origin_path(self.fake_git_dir())
+        now, bar = self.bar(self.git_start())
+        try:
+            now.advance(61)
+            with self.patched_clock(now):
+                self.press(
+                    bar,
+                    self.until(lambda: len(self.git_calls()) == 1),
+                    "z", "q")
+            self.assertEqual(len(self.git_calls()), 1)  # 60 s cadence in force.
+            self.config(PRESETS + "\n[sidebar]\nupdate_check_seconds = 0\n")
+            self.assertEqual(bar.update_check_seconds, 60)  # Not re-read.
+            release.write_text("go")  # Let the blocked check finish...
+            bar._origin_thread.join(15)
+            self.git_mode.write_text("ok")
+            now.advance(60)  # ...so the next interval is due at 120 s.
+            with self.patched_clock(now):
+                self.press(
+                    bar,
+                    self.until(lambda: len(self.git_calls()) == 2),  # 60 s on,
+                    self.until(lambda: self.done(bar)),             # not off.
+                    "z", "q")
+        finally:
+            bar._origin_thread.join(15)

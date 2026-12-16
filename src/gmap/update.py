@@ -1,12 +1,16 @@
-"""Update notice (spec: update-notice.md FR 1-8): the running build, the
-gmap installed on PATH and the origin head of a git install."""
+"""Update notice (spec: update-notice.md FR 1-11): the running build, the
+gmap installed on PATH, the origin head of a git install and the newest
+index (PyPI) release of an index install."""
 import importlib.metadata
 import json
 import os
 import shutil
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
+
+INDEX_URL = "https://pypi.org/pypi/galaxy-map/json"
 
 
 def _parse(text):
@@ -102,6 +106,33 @@ def installed_update(start, now):
           and (now["prefix"] != start["prefix"]
                or now["record"] != start["record"]
                or now.get("version") != start.get("version")))
+
+
+def index(start):
+  """FR 9: the running version for an index install, else None."""
+  if _mapping((start or {}).get("record")):
+    return None  # A git, file:// or editable record: never the index check.
+  return (start or {}).get("version") or None
+
+
+def index_version():
+  """FR 9, NFR Timeout: info.version from INDEX_URL, or None on any
+  failure, timeout or malformed answer.  The fetch resolves
+  `urllib.request.urlopen` as an attribute, so the hermetic-tests fixture
+  that patches it substitutes this call; the catch is then a plain
+  Exception, because a patched urlopen can raise any class and the spec's
+  failure set is every raise this fetch can produce."""
+  try:
+    with urllib.request.urlopen(INDEX_URL, timeout=10) as response:
+      # _parse guards the shape, so a JSON array, a bare scalar or a
+      # non-object answer reads as no answer (malformed), not an error.
+      answer = _parse(response.read().decode("utf-8"))
+    version = _mapping(answer.get("info")).get("version")
+  except Exception:
+    return None
+  # Only a version string can differ from the running version; any other
+  # shape (a list, a number) is malformed.
+  return version if isinstance(version, str) and version else None
 
 
 def origin(start):
