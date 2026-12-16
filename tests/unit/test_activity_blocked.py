@@ -9,7 +9,7 @@ record every tmux call.
 Fixtures are layout-written from the herdr detection manifests
 (claude.toml / codex.toml, v2026.10.11.1) and documented UI layouts.  No
 fixture is a live capture (this container has no claude or codex binary).
-No fixture contains /home/diego (moots gmap-148).
+Fixtures use neutral homes (/home/user/..., /Users/dev/...); moots gmap-148.
 """
 import curses
 import sys
@@ -29,7 +29,7 @@ GRAY = sidebar.GRAY
 # Captured-pane fixtures — layout-written from herdr manifests
 # (claude.toml / codex.toml, v2026.10.11.1) and documented UI layouts.
 # Authored from documented <harness> <dialog> layout; not a live capture.
-# No fixture contains /home/diego (gmap-148).
+# Neutral homes only in pane text (gmap-148).
 # ---------------------------------------------------------------------------
 
 # r1: fixture_claude_bash_permission
