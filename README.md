@@ -764,8 +764,10 @@ The file to edit is `~/.claude/settings.json`. Devin reads user-level hooks from
 
 - Sessions started before installation keep screen-text detection until they are restarted: a harness reads its hooks when the session starts.
 - Codex and spctr are unaffected: they keep screen-text detection.
+- A reported `Running` or `Question` never hides a dialog. Once per refresh, gmap captures that pane's visible screen and checks it against its harness's blocked-dialog signature (the same signature screen detection uses, so an approval prompt, a choice picker and an MCP elicitation or form all count): a match shows ✋ Blocked, sorted with Question, and the warmup paste guard keeps out of it. No match — and a screen it cannot read — keeps the reported value; the capture never turns a row into a guess.
+- A hook never reports Blocked, and hooks miss an MCP elicitation or form: only the screen check above can see one. A row reported `Idle` or `Waiting` is therefore not captured, so a dialog that appears on such a row shows once the next hook event makes it `Running` or `Question`.
 - Stop: a turn whose last message ends in a short question (its last paragraph: at most 3 lines and 240 characters, no code, ending in `?`; trailing Markdown emphasis is ignored) shows Question, the same rule screen detection uses; any other finished turn shows Idle. Claude passes that message as `last_assistant_message`.
-- Esc: Claude runs no hook when you interrupt a turn with Esc, so the row stays Running (`▶`) until you send the next prompt.
+- Esc: Claude runs no hook when you interrupt a turn with Esc, so the row stays Running (`▶`) until you send the next prompt; if a dialog is on the screen meanwhile, the Blocked check above shows it.
 - A Claude row stays Running after its turn ends while background subagents are still working.
 - A Claude turn that ends with only background shells or monitors left (a build, a `tail`, a watch) shows Waiting (`⧗`): the session will wake by itself when they report, so it sorts with Running rather than Idle. A question at the end of the turn still shows Question.
 
