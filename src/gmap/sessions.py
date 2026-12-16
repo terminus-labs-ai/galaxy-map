@@ -178,7 +178,13 @@ def paste_poll(session, text, harness, paste_wait, deadline, clients=0):
     if dead == "1" or int(attached or "0") > clients:
       return []
     screen = tmux("capture-pane", "-p", "-t", session)
-    if classify_activity(harness["name"], screen, {harness["name"]: harness}) != "running":
+    # gmap-80: a blocked dialog waits on a human, so the paste guard must not
+    # answer it — treat "blocked" like "running" (keep waiting for idle until
+    # the deadline) and never paste into it.
+    if (
+      classify_activity(harness["name"], screen, {harness["name"]: harness})
+      not in ("running", "blocked")
+    ):
       buffer = "gmap-warmup-" + session
       tmux("load-buffer", "-b", buffer, "-", input=text)
       tmux("paste-buffer", "-p", "-d", "-b", buffer, "-t", session)
@@ -694,17 +700,118 @@ def _codex_waiting(text):
   return False
 
 
+# gmap-80: a dialog that waits on Diego classifies as "blocked".  Like the
+# "prompt" entries, each "blocked" entry is a compiled pattern (or callable)
+# matched over the WHOLE captured screen — gmap has no screen regions.  Every
+# rule is a compound gate (two or more independent dialog invariants from the
+# herdr detection manifests, claude.toml/codex.toml v2026.10.11.1), so prose
+# that merely quotes a phrase never classifies blocked: positive evidence only.
+# gmap-80: compound-gate dialogs that wait on Diego, distilled from the herdr
+# detection manifests (claude.toml / codex.toml, v2026.10.11.1).  Each check
+# requires two or more independent dialog invariants — a question/footer
+# phrase AND the option/navigation structure — so prose that merely quotes a
+# phrase never classifies blocked (positive evidence only).  Matched over the
+# whole captured screen (gmap has no screen regions), case-insensitive.
+_CLAUDE_BLOCKED_OPTION = re.compile(
+  r"(?im)^\s*❯?\s*\d?\.\s*(yes|no)\b"
+)
+_CLAUDE_BLOCKED_APPROVAL = re.compile(
+  r"(?is)do\s+you\s+want\s+to\s+proceed\?"
+)
+_CLAUDE_BLOCKED_BASH = re.compile(
+  r"(?is)bash\s+command|bash\(|contains expansion|tab to amend|ctrl\+e to explain"
+)
+_CLAUDE_BLOCKED_ESC = re.compile(
+  r"(?is)esc to cancel"
+)
+_CLAUDE_BLOCKED_CONFIRM = re.compile(
+  r"(?is)enter to (confirm|select)[\s\S]{0,400}?esc to cancel"
+)
+_CLAUDE_BLOCKED_MCP = re.compile(
+  r"(?is)mcp server\s+[\"“][^\"”]+[\"”]\s+requests your input"
+)
+_CLAUDE_BLOCKED_ACCEPT = re.compile(
+  r"(?im)^\s*❯?\s*(accept|decline)\b"
+)
+_CLAUDE_BLOCKED_WORKFLOW = re.compile(
+  r"(?is)run a dynamic workflow\?"
+)
+
+
+def _claude_blocked(text):
+  """gmap-80: True when the captured screen shows a Claude dialog that waits
+  on Diego.  Every branch requires two independent invariants."""
+  if _CLAUDE_BLOCKED_CONFIRM.search(text):
+    return True
+  if _CLAUDE_BLOCKED_MCP.search(text) and _CLAUDE_BLOCKED_ACCEPT.search(text):
+    return True
+  if _CLAUDE_BLOCKED_WORKFLOW.search(text) and _CLAUDE_BLOCKED_ACCEPT.search(text):
+    return True
+  if not _CLAUDE_BLOCKED_APPROVAL.search(text):
+    return False
+  return bool(_CLAUDE_BLOCKED_BASH.search(text)) or (
+    bool(_CLAUDE_BLOCKED_ESC.search(text)) and bool(_CLAUDE_BLOCKED_OPTION.search(text))
+  )
+
+
+_CODEX_BLOCKED_TRUST = re.compile(
+  r"(?is)do\s+you\s+trust\s+the\s+contents\s+of\s+this\s+directory\?"
+)
+_CODEX_BLOCKED_TRUST_OPT = re.compile(
+  r"(?im)^\s*❯?\s*(trust|continue)"
+)
+_CODEX_BLOCKED_CONTEXT = re.compile(
+  r"(?is)> you are in|folder access"
+)
+_CODEX_BLOCKED_TRUST_CONTINUE = re.compile(
+  r"(?is)trust and continue"
+)
+_CODEX_BLOCKED_ALLOW = re.compile(
+  r"(?is)allow command\?"
+)
+_CODEX_BLOCKED_YN = re.compile(
+  r"(?im)^\s*(yes \(y\)|no \(n\)|\[y/n\])"
+)
+_CODEX_BLOCKED_FOOTER = re.compile(
+  r"(?is)press enter to confirm or esc to cancel|enter to submit (answer|all)"
+)
+_CODEX_BLOCKED_DIR = re.compile(
+  r"(?is)in this directory"
+)
+
+
+def _codex_blocked(text):
+  """gmap-80: True when the captured screen shows a Codex dialog that waits
+  on Diego.  Every branch requires two independent invariants."""
+  if _CODEX_BLOCKED_TRUST.search(text):
+    return bool(_CODEX_BLOCKED_CONTEXT.search(text)) or bool(_CODEX_BLOCKED_TRUST_OPT.search(text))
+  if _CODEX_BLOCKED_CONTEXT.search(text) and _CODEX_BLOCKED_TRUST_CONTINUE.search(text):
+    return True
+  if _CODEX_BLOCKED_ALLOW.search(text) and _CODEX_BLOCKED_YN.search(text):
+    return True
+  if _CODEX_BLOCKED_FOOTER.search(text):
+    return bool(_CODEX_BLOCKED_ALLOW.search(text)) or bool(_CODEX_BLOCKED_YN.search(text)) or bool(_CODEX_BLOCKED_DIR.search(text))
+  return False
+
+
 # FR 27 (Increment 2): per-harness signatures, tuned against live panes.  Data,
 # not control flow.  "prompt" is the waiting-for-input signature: a compiled
 # pattern is searched over the whole screen and its bottom non-blank line; a
 # callable gets the whole screen and inspects its bottom lines (Claude and
 # Codex draw a footer under their prompt).  "question" (FR 29) matches the
 # input-prompt line; the last output block above it decides Question.
+# "blocked" (gmap-80) matches the whole screen for a dialog that waits on
+# Diego; it outranks prompt/busy/question classification.
 ACTIVITY_SIGNATURES = {
-  "claude": {"prompt": _claude_waiting, "question": re.compile("^(❯|│ >)")},
+  "claude": {
+    "prompt": _claude_waiting,
+    "question": re.compile("^(❯|│ >)"),
+    "blocked": _claude_blocked,
+  },
   "codex": {
     "prompt": _codex_waiting,
     "question": re.compile("^› Ask Codex to do anything"),
+    "blocked": _codex_blocked,
   },
   # Spectre waits at a bare ">" prompt ending the screen (live panes
   # 2026-10-18/19); \Z keeps a prompt scrolled above output from matching.
@@ -741,6 +848,11 @@ def classify_activity(harness, screen_text, registry=None):
   "running".  A blank capture, an unmatched screen and an unknown harness all
   stay "running": detection only adds an Idle glyph on positive evidence.
 
+  gmap-80: a "blocked" match — an approval or choice dialog sitting over the
+  prompt box — is checked first and outranks busy text, Idle and Question: a
+  dialog over output still waits on Diego.  Without a blocked signature for
+  the harness, or on a blank capture, nothing changes.
+
   When `registry` (from `harnesses.load()`) is provided, the harness entry's
   `idle`, `busy` and `question` fields drive detection (FR 17-18).  The `busy`
   regex vetoes Idle when it matches anywhere on screen.  With no `idle`, the
@@ -757,6 +869,17 @@ def classify_activity(harness, screen_text, registry=None):
     signature = ACTIVITY_SIGNATURES.get(harness, {}).get("prompt")
     busy = None
     question_pat = None
+  blocked = ACTIVITY_SIGNATURES.get(harness, {}).get("blocked")
+  if blocked is not None and (screen_text or "").strip():
+    try:
+      if callable(blocked):
+        matched_blocked = bool(blocked(screen_text))
+      else:
+        matched_blocked = bool(blocked.search(screen_text))
+      if matched_blocked:
+        return "blocked"
+    except Exception:
+      pass  # A signature that crashes on this text is the no-match default.
   if not signature or not (screen_text or "").strip():
     return "running"
   if busy is not None:

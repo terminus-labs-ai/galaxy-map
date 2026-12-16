@@ -58,7 +58,7 @@ KEYS = [
     "Ctrl-d              close selected session",
     "q                   quit sidebar; work runs",
     "",
-    "Icons  ▶ Running  □ Idle  ! Question  ■ Exited",
+    "Icons ▶ Running  □ Idle  ! Question  ✋ Blocked  ■ Exited",
     "       ⧗ Waiting  · Not started  ? Unknown",
     "       ○ open  ◐ in_progress  ● blocked",
     "       ‖ deferred  ✓ closed  ▪ pinned",
