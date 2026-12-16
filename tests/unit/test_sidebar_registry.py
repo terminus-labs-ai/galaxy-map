@@ -7,6 +7,7 @@ the curses terminal (the scripted Screen).  Every case writes its own
 XDG_CONFIG_HOME after Fixture.setUp, so it wins over the FR 23 pin.  Expected
 strings are spelled out here, never read from gmap.sidebar.
 """
+import importlib.metadata
 import json
 import os
 import sys
@@ -40,7 +41,12 @@ HELP = ["Enter Select n Open v Details ? Keys q Quit", "c Claude x Codex s Spect
 HARNESS_HELP = "c Claude  x Codex  s Spectre  v Details  Esc Back  q Quit"
 PLACEHOLDER = "No managed terminal here. Sidebar: c Claude, x Codex, s Spectre"
 KEYS = [
-    "Keys (? or Esc closes)",
+    # AC7 (Amendment 1): the panel's first line ends with the running
+    # version.  These tests substitute no running build, so it is this
+    # checkout's setuptools-scm version, independent of gmap.sidebar;
+    # without one (the hand-built sidebar) the line is "Keys (? or Esc closes)".
+    (f"Keys (? or Esc closes) · gmap {importlib.metadata.version('galaxy-map')}"
+     [: WIDTH - 1]),
     "j/k, arrows, click  select work",
     "Enter               focus its terminal",
     "Ctrl-b ; or click   back to this sidebar",
@@ -318,3 +324,13 @@ class SidebarRegistry(Fixture):
         frames = self.press(bar, "?", "q")
         self.assertEqual(frames[0][-2:], HELP)
         self.assertEqual(self.overlay(frames[1]), KEYS)
+
+    def test_sidebar_without_a_recorded_version_shows_todays_first_line(self):
+        """AC7-r4 (Amendment 1): a hand-built sidebar with no recorded
+        running build shows today's panel exactly; the version line belongs
+        to the recorded build alone."""
+        bar = self.bar()
+        bar.update_start = None
+        frames = self.press(bar, "r", "?", "q")  # r rebuilds the panel without a version.
+        self.assertEqual(self.overlay(frames[2]),
+                         ["Keys (? or Esc closes)", *KEYS[1:]])
