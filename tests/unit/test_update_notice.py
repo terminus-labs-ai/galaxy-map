@@ -947,7 +947,9 @@ class UpdateNotice(Fixture):
                 ("a: the fetch raises URLError", urllib.error.URLError("boom"), None),
                 ("b: the fetch times out", TimeoutError("timed out"), None),
                 ("c: a non-JSON answer", None, b"not json"),
-                ("d: JSON without info.version", None, {"releases": {}})):
+                ("d: JSON without info.version", None, {"releases": {}}),
+                ("e: a JSON array (no info at all)", None, b"[1, 2]"),
+                ("f: info.version not a string", None, '{"info": {"version": 3}}')):
             with self.subTest(part=label):
                 now = FakeClock()
                 bar = self.bar({"prefix": str(Path(self.temp.name) / "running"),

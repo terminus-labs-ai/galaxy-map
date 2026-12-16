@@ -110,26 +110,29 @@ def installed_update(start, now):
 
 def index(start):
   """FR 9: the running version for an index install, else None."""
-  start = start or {}
-  record = start.get("record")
-  if record is not None:
-    return None
-  return start.get("version") or None
+  if _mapping((start or {}).get("record")):
+    return None  # A git, file:// or editable record: never the index check.
+  return (start or {}).get("version") or None
 
 
 def index_version():
   """FR 9, NFR Timeout: info.version from INDEX_URL, or None on any
   failure, timeout or malformed answer.  The fetch resolves
   `urllib.request.urlopen` as an attribute, so the hermetic-tests fixture
-  that patches it substitutes this call.  The catch is a plain Exception:
-  the spec's failure set is every raise this fetch can produce (failed,
-  timed-out, malformed), and a patched urlopen can raise any class."""
+  that patches it substitutes this call; the catch is then a plain
+  Exception, because a patched urlopen can raise any class and the spec's
+  failure set is every raise this fetch can produce."""
   try:
     with urllib.request.urlopen(INDEX_URL, timeout=10) as response:
-      answer = json.loads(response.read().decode("utf-8"))
+      # _parse guards the shape, so a JSON array, a bare scalar or a
+      # non-object answer reads as no answer (malformed), not an error.
+      answer = _parse(response.read().decode("utf-8"))
+    version = _mapping(answer.get("info")).get("version")
   except Exception:
     return None
-  return _mapping(answer.get("info")).get("version") or None
+  # Only a version string can differ from the running version; any other
+  # shape (a list, a number) is malformed.
+  return version if isinstance(version, str) and version else None
 
 
 def origin(start):
