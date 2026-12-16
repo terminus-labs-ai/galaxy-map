@@ -45,7 +45,8 @@ KEYS = [
     # version.  These tests substitute no running build, so it is this
     # checkout's setuptools-scm version, independent of gmap.sidebar;
     # without one (the hand-built sidebar) the line is "Keys (? or Esc closes)".
-    f"Keys (? or Esc closes) · gmap {importlib.metadata.version('galaxy-map')}",
+    (f"Keys (? or Esc closes) · gmap {importlib.metadata.version('galaxy-map')}"
+     [: WIDTH - 1]),
     "j/k, arrows, click  select work",
     "Enter               focus its terminal",
     "Ctrl-b ; or click   back to this sidebar",

@@ -54,7 +54,8 @@ class Screen(Cells):
     get_wch = getch
 
 
-PANEL = [f"Keys (? or Esc closes) · gmap {importlib.metadata.version('galaxy-map')}",
+PANEL = [(f"Keys (? or Esc closes) · gmap {importlib.metadata.version('galaxy-map')}"
+          [: sidebar.WIDTH - 1]),
          *sidebar.KEYS[1:]]
 
 
