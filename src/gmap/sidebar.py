@@ -40,6 +40,7 @@ ACTIVITY_ICONS = {
   "idle": ("□", curses.COLOR_YELLOW),
   "question": ("!", curses.COLOR_RED),
   "waiting": ("⧗", curses.COLOR_CYAN),  # A shell or monitor will wake it; sorts with running.
+  "blocked": ("✋", curses.COLOR_RED),  # gmap-80: a dialog waits on Diego; sorts with question.
 }
 # P0 / P1 beads carry a flag in the row's first cells, carved from the topic column.
 PRIORITY_FLAGS = {0: curses.COLOR_RED, 1: curses.COLOR_YELLOW}
@@ -85,7 +86,7 @@ KEYS = [
   "Ctrl-d              close selected session",
   "q                   quit sidebar; work runs",
   "",
-  "Icons  ▶ Running  □ Idle  ! Question  ■ Exited",
+  "Icons  ▶ Running  □ Idle  ! Question  ✋ Blocked  ■ Exited",
   "       ⧗ Waiting  · Not started  ? Unknown",
   "       ○ open  ◐ in_progress  ● blocked",
   "       ‖ deferred  ✓ closed  ▪ pinned",
@@ -482,15 +483,18 @@ def turn_ended(row, session, state):
   """A live session left running: its Stop hook (or exit) ended a turn."""
   if row["state"] != "Alive" or (row.get("session") or {}).get("activity") != "running":
     return False
-  return state != "Alive" or (session or {}).get("activity") in ("idle", "question", "waiting")
+  return state != "Alive" or (session or {}).get("activity") in (
+    "idle", "question", "waiting", "blocked"
+  )
 
 
 def tier(row):
   """Priority tier (FR 31): 1 a Question needs Diego now, 7 is closed.  A live
-  row with no activity sorts as Running."""
+  row with no activity sorts as Running.  gmap-80: a Blocked dialog (a
+  question with options) needs Diego now, so it sorts like Question."""
   if row["state"] == "Alive":
     activity = (row.get("session") or {}).get("activity")
-    return {"question": 1, "idle": 4}.get(activity, 3)
+    return {"question": 1, "blocked": 1, "idle": 4}.get(activity, 3)
   if row["state"] in (sessions.UNKNOWN, "Exited"):
     return 2
   if row["record"]["status"] in ("in_progress", "hooked"):
