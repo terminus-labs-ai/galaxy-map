@@ -464,9 +464,10 @@ class HookedBlockedOverride(ScreenHook):
         )
 
     # AC2-r2: @gmap-activity=running over the ordinary running screen.  Here
-    # the screen is NOT pinned: the fixture pane's real screen (the echoed
-    # NATATIVE marker at the bottom) matches no blocked signature, so the real
-    # capture runs and is counted on real tmux.
+    # the screen is NOT pinned: the fixture pane's own text ("NATIVE ..." at
+    # the bottom) matches no blocked signature, so the real capture-pane runs
+    # and is counted on real tmux (spy over subprocess.run, as the frozen
+    # suites count calls).
     def test_ac2_running_pane_on_a_running_screen_keeps_running(self):
         alive = self.launch("work-a")
         self.set_hook(alive, "running")
@@ -482,25 +483,31 @@ class HookedBlockedOverride(ScreenHook):
                 self.assertEqual(self.captures_for(calls, alive["pane"]), 1,
                                  "the check costs exactly one real capture-pane")
 
-    # AC3-r1: the idle pane keeps its zero-capture value; the unhooked pane
-    # still follows the single-capture classify_activity path.
-    def test_ac3_idle_pane_is_never_captured_and_a_dialog_on_it_is_not_blocked(self):
+    # AC3-r1: the idle pane stays a zero-capture idle value even when a
+    # dialog sits on its screen, and an unhooked pane in the same batch keeps
+    # the existing single-capture classify_activity path.
+    def test_ac3_idle_pane_is_never_captured_and_an_unhooked_pane_still_is(self):
         work_a = self.launch("work-a")
+        work_b = self.launch("work-b")
         self.set_hook(work_a, "idle")
-        # The idle pane's own screen shows a dialog; it is never read.
+        # A dialog sits on both screens.
         captures = self.hook_screen(blocked.CLAUDE_BASH_PERMISSION)
-        for surface in ("status", "status_all"):
-            with self.subTest(surface=surface):
-                del captures.call_args_list[:]
-                session, state, _ = (
-                    sessions.status(self.root, "work-a") if surface == "status"
-                    else sessions.status_all(self.root, ["work-a"])["work-a"]
-                )
-                self.assertEqual((state, session["activity"]), ("Alive", "idle"))
-                # The idle pane is never captured, dialog or no dialog: it
-                # does not even pay the one capture a question/running pane
-                # pays, and the dialog its screen would show is never read.
-                self.assertEqual(captures.call_args_list, [])
+        for ids in (["work-a"], ["work-a", "work-b"]):
+            for surface in ("status", "status_all"):
+                with self.subTest(surface=surface, ids=ids):
+                    if surface == "status" and len(ids) > 1:
+                        continue  # the per-row probe reads one work ID
+                    del captures.call_args_list[:]
+                    session, state, _ = (
+                        sessions.status(self.root, "work-a") if surface == "status"
+                        else sessions.status_all(self.root, ids)["work-a"]
+                    )
+                    self.assertEqual((state, session["activity"]), ("Alive", "idle"))
+                    # The run's only capture is the unhooked work-b pane's
+                    # own: the idle pane never pays the question/running
+                    # capture, and the dialog on its screen is never read.
+                    panes = [c.args[0]["pane"] for c in captures.call_args_list]
+                    self.assertEqual(panes, [] if len(ids) == 1 else [work_b["pane"]], panes)
 
     # AC3-r2: a batched read mixes hooked `question`/`running` and unhooked
     # panes; every pane gets its own single capture and its own verdict.
