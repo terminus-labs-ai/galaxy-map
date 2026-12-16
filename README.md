@@ -218,9 +218,14 @@ When a newer gmap is available, the main title ends with
 ` · Update: <quit key>, gmap` after the warmup segment — quit the sidebar and
 run `gmap` to pick it up. The sidebar records its running build at startup,
 compares it each `reconcile_seconds` with the build the `gmap` on PATH runs,
-and for a git install asks the repository's origin every 15 minutes on a
-background thread. Development runs (an editable install, the test suite)
-never check, a failed check stays silent, and gmap never restarts itself.
+and also contacts servers on its own: for a git install it asks the
+repository's origin, and for an index (PyPI) install it asks pypi.org for the
+newest release — each `update_check_seconds` (default 900 seconds) on a
+background thread. Set `update_check_seconds` under `[sidebar]` to change
+that cadence, or `0` to stop both network calls; the local installed check
+keeps running either way. Development runs (an editable install, the test
+suite) never check, a failed check stays silent, and gmap never restarts
+itself.
 
 Press h to remove only gmap:show from a Not started, Exited or Unknown row.
 The row leaves the list at once and the write runs in the background; writes

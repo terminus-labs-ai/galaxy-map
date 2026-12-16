@@ -1,12 +1,16 @@
-"""Update notice (spec: update-notice.md FR 1-8): the running build, the
-gmap installed on PATH and the origin head of a git install."""
+"""Update notice (spec: update-notice.md FR 1-11): the running build, the
+gmap installed on PATH, the origin head of a git install and the newest
+index (PyPI) release of an index install."""
 import importlib.metadata
 import json
 import os
 import shutil
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
+
+INDEX_URL = "https://pypi.org/pypi/galaxy-map/json"
 
 
 def _parse(text):
@@ -102,6 +106,30 @@ def installed_update(start, now):
           and (now["prefix"] != start["prefix"]
                or now["record"] != start["record"]
                or now.get("version") != start.get("version")))
+
+
+def index(start):
+  """FR 9: the running version for an index install, else None."""
+  start = start or {}
+  record = start.get("record")
+  if record is not None:
+    return None
+  return start.get("version") or None
+
+
+def index_version():
+  """FR 9, NFR Timeout: info.version from INDEX_URL, or None on any
+  failure, timeout or malformed answer.  The fetch resolves
+  `urllib.request.urlopen` as an attribute, so the hermetic-tests fixture
+  that patches it substitutes this call.  The catch is a plain Exception:
+  the spec's failure set is every raise this fetch can produce (failed,
+  timed-out, malformed), and a patched urlopen can raise any class."""
+  try:
+    with urllib.request.urlopen(INDEX_URL, timeout=10) as response:
+      answer = json.loads(response.read().decode("utf-8"))
+  except Exception:
+    return None
+  return _mapping(answer.get("info")).get("version") or None
 
 
 def origin(start):
