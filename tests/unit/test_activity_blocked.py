@@ -12,6 +12,7 @@ fixture is a live capture (this container has no claude or codex binary).
 Fixtures use neutral homes (/home/user/..., /Users/dev/...); moots gmap-148.
 """
 import curses
+import re
 import sys
 import time
 from pathlib import Path
@@ -405,6 +406,85 @@ class BlockedClassification(TestCase):
             sessions.classify_activity("devin", CLAUDE_BASH_PERMISSION),
             "running",
         )
+
+
+class MatchesBlockedDefaults(TestCase):
+    """gmap-171: pins the two untested no-match defaults of matches_blocked —
+    a blank capture and a signature that raises on the text — in both the
+    callable and the compiled-pattern form.  guards from sessions.py:857-872."""
+
+    def _patch_claude(self, blocked):
+        """Substitute claude's blocked signature for one call, restoring after."""
+        return patch.dict(
+            sessions.ACTIVITY_SIGNATURES,
+            {"claude": {**sessions.ACTIVITY_SIGNATURES["claude"], "blocked": blocked}},
+        )
+
+    # AC1-r1: blank "" with a callable that would match — the blank guard saves it
+    def test_blank_capture_callable_is_no_match(self):
+        with self._patch_claude(lambda text: True):
+            self.assertIs(sessions.matches_blocked("claude", ""), False)
+
+    # AC1-r2: None capture with the same matching callable
+    def test_none_capture_callable_is_no_match(self):
+        with self._patch_claude(lambda text: True):
+            self.assertIs(sessions.matches_blocked("claude", None), False)
+
+    # AC1-r3: whitespace-only capture with the same matching callable
+    def test_whitespace_capture_callable_is_no_match(self):
+        with self._patch_claude(lambda text: True):
+            self.assertIs(sessions.matches_blocked("claude", "   \n  "), False)
+
+    # AC1-r4: blank captures against a compiled pattern that would match
+    def test_blank_captures_compiled_pattern_are_no_match(self):
+        with self._patch_claude(re.compile(r"proceed\?")):
+            for screen in ("", None, "  \t\n"):
+                self.assertIs(
+                    sessions.matches_blocked("claude", screen),
+                    False,
+                    f"blank capture {screen!r} must be the no-match default",
+                )
+
+    # AC1-r5: no-signature half of the guard — unpatched spectre has no "blocked"
+    def test_harness_without_blocked_signature_is_no_match(self):
+        self.assertNotIn(
+            "blocked",
+            sessions.ACTIVITY_SIGNATURES["spectre"],
+            "spectre has no blocked signature; the guard's first branch is what answers",
+        )
+        for screen in ("", "   "):
+            self.assertIs(
+                sessions.matches_blocked("spectre", screen),
+                False,
+                f"spectre with screen {screen!r} must be the no-match default",
+            )
+
+    # AC2-r1: callable that raises on the text — the crash is the no-match default
+    def test_raising_callable_is_no_match(self):
+        def explodes(text):
+            raise ValueError("blocked signature failed")
+
+        with self._patch_claude(explodes):
+            self.assertIs(
+                sessions.matches_blocked("claude", "output above\n\n❯ "), False
+            )
+
+    # AC2-r2: pattern-like signature whose .search raises (charter ruling: a
+    # raising fake, not re.compile("(?P<bad>)"), whose .search returns a Match)
+    def test_raising_pattern_search_is_no_match(self):
+        class ExplodingPattern:
+            def search(self, text):
+                raise ValueError("pattern search failed")
+
+        with self._patch_claude(ExplodingPattern()):
+            self.assertIs(
+                sessions.matches_blocked("claude", "output above\n\n❯ "), False
+            )
+
+    # AC2-r3: unpatched built-in positive evidence is unchanged by these pins
+    def test_builtin_claude_positive_evidence_unchanged(self):
+        self.assertIs(sessions.matches_blocked("claude", CLAUDE_BASH_PERMISSION), True)
+        self.assertIs(sessions.matches_blocked("claude", "just prose\n"), False)
 
 
 class PasteGuardBlocked(TestCase):
