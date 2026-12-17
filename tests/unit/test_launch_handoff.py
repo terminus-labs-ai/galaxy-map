@@ -33,7 +33,12 @@ from unittest.mock import patch
 
 from gmap import sessions, sidebar
 from tests.unit.test_background_reads import DRAIN, FakeClock, FakeRunner, Script, text
-from tests.unit.test_launch_detached import PROMPT, TEXT, DetachedFixture, link, started
+from tests.unit.test_launch_detached import NO_INJECT, PROMPT, TEXT, DetachedFixture, link, started
+
+# gmap-130 (FR 8, 10): the result-file line of an `inject = "none"` harness
+# carrying a prompt — the no-inject warning appended to today's exact text
+# (adjudication note 2).
+NO_INJECT_LINE = "started {} (codex); " + NO_INJECT
 
 # The stand-in for a sidebar: it holds the root's controller lock, prints
 # "locked", then acts on the launch directory by the Interfaces alone.
@@ -146,6 +151,22 @@ class CliHandoff(DetachedFixture):
         self.assertEqual(self.files(), [], "request, claimed and result files are gone")
         self.assert_nothing_launched()  # The sidebar launches, not the CLI.
 
+    def test_result_line_with_the_no_inject_warning_prints_whole(self):  # AC7-r1 (gmap-130)
+        # FR 10: the sidebar's line for an `inject = "none"` harness carries
+        # the no-inject warning; the CLI prints "gmap: " + the line it
+        # receives, warning and all, on stdout, and exits 0.  (The stand-in
+        # writes that fixed line, so this half passes already today; the
+        # sidebar-side test drives the real producer.)
+        line = NO_INJECT_LINE.format("work-a")
+        self.stand_in("result", json.dumps({"ok": True, "line": line}))
+        result = self.launch(link("harness=codex&" + TEXT))
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, "gmap: " + line + "\n", ""))
+        self.assertEqual(self.seen()["request"], {"bead": "work-a", "harness": "codex",
+                                                  "agent": None, "prompt": PROMPT})
+        self.assertEqual(self.files(), [], "request, claimed and result files are gone")
+        self.assert_nothing_launched()
+
     def test_failed_result_goes_to_stderr_with_exit_1(self):  # AC7-r2
         self.stand_in("result", json.dumps({"ok": False, "line": "work-a is already starting"}))
         result = self.launch(link())
@@ -225,6 +246,12 @@ class SidebarHandoff(TestCase):
         self.directory = launch_dir(base / "tmp", self.root)
         env = self.enterContext(patch.dict(os.environ))
         env.pop("TMUX_PANE", None)
+        # gmap-130 (FR 10): the no-inject sidebar case runs the REAL
+        # sessions.launch, which needs the harness binary on PATH.  Patched in
+        # setUp, so it is in place whichever order the contexts install in.
+        self.harness_bin = base / "bin"
+        self.harness_bin.mkdir()
+        self.enterContext(patch.dict(os.environ, {"PATH": f"{self.harness_bin}:{env['PATH']}"}))
         self.records = [
             dict(id="work-a", title="Current A", status="open", labels=["gmap:show", "project:a"]),
             dict(id="work-b", title="Current B", status="open", labels=["gmap:show", "project:a"]),
@@ -336,6 +363,24 @@ class SidebarHandoff(TestCase):
         self.drive(bar, DRAIN)
         self.assertEqual(self.launch.call_args.kwargs, {"prompt": "P"},
                          "a launch link is gmap start's warmup plus its prompt")
+
+    def test_result_line_of_a_no_inject_start_carries_the_warning(self):  # AC8-r1 (gmap-130)
+        # FR 10 through the REAL gmap.sessions.launch and gmap.links.report
+        # (only the tracker, tmux and the harness process are mocked): the
+        # result file the sidebar writes for an `inject = "none"` harness
+        # carries the no-inject warning appended to "started <bead>
+        # (<harness>)", so the CLI's line carries it too.
+        codex = self.harness_bin / "codex"
+        codex.write_text("#!" + sys.executable + "\n"
+                         'print("CODEX UP", flush=True)\nfor line in sys.stdin:\n    pass\n')
+        codex.chmod(0o700)
+        self.launch.reset_mock(side_effect=True)
+        bar = self.settled()
+        self.request("1-1.json", harness="codex", bead="work-b", prompt="P")
+        self.drive(bar, DRAIN)
+        self.launch.assert_called_once()
+        self.assertEqual(self.result("1-1.json"),
+                         {"ok": True, "line": NO_INJECT_LINE.format("work-b")})
 
     def test_owned_session_fails_with_fr11_line(self):  # AC8-r2
         bar = self.settled()
