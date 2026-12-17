@@ -190,6 +190,21 @@ def create_assignee():
     return value
 
 
+def create_labels(label, extra=()):
+    """The full label set a picker create gives its record (gmap-50: the one
+    definition; sidebar builds its pending records with it too).  The topic's
+    scope label — during the tracker migration also carrying the matching
+    project: compatibility label (gmap-27) — then the sidebar visibility and
+    session pair, then the caller's labels."""
+    scope = [label]
+    rest = label[len("topic:"):]
+    if label.startswith("topic:") and rest.strip():
+        compat = "project:" + rest
+        if compat not in extra:
+            scope.append(compat)
+    return [*scope, "gmap:show", "gmap:session", *extra]
+
+
 def create(root, title, label, kind="task", labels=(), assignee=None):
     """Create a durable record (a task unless kind says) for the topic,
     selected for a native session, assigned to assignee, else per [tracker]
@@ -198,13 +213,7 @@ def create(root, title, label, kind="task", labels=(), assignee=None):
     matching project: compatibility label (gmap-27)."""
     verify(root)
     assignee = assignee or create_assignee()
-    scope = [label]
-    rest = label[len("topic:"):]
-    if label.startswith("topic:") and rest.strip():
-        compat = "project:" + rest
-        if compat not in labels:
-            scope.append(compat)
-    args = ["create", title, "-t", kind, "-l", ",".join([*scope, "gmap:show", "gmap:session", *labels])]
+    args = ["create", title, "-t", kind, "-l", ",".join(create_labels(label, labels))]
     if assignee is not None:
         args += ["-a", assignee]
     result = invoke(root, *args, readonly=False)
