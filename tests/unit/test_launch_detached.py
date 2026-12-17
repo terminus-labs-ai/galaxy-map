@@ -258,9 +258,9 @@ class Delivery(DetachedFixture):
         self.assertEqual(
             (result.returncode, result.stdout, result.stderr),
             (0, started("work-a", "codex", NO_INJECT), ""))
-        session = self.assert_started(result, "work-a", "codex")
-        self.assertTrue(result.stdout.rstrip().endswith(NO_INJECT), result.stdout)
         self.assertEqual(self.starts(1)[0]["argv"], [])
+        session = sessions.inspect(self.root, "work-a")
+        self.assertEqual((session["state"], session["harness"]), ("Alive", "codex"))
         self.wait_output(session, "RECORDER UP")
         screen = sessions.output(session)
         self.assertNotIn(PROMPT, screen)
