@@ -1037,6 +1037,10 @@ class Sidebar:
     elif isinstance(exc, (OSError, ValueError)):
       if picker["step"] == "record":
         picker.update(step="topic", index=picker["topics"].index(picker["topic"]))
+      else:
+        # gmap-43: '+' advanced off the record step while the read ran; keep
+        # the failure for the Esc back to that step, which would clear it.
+        picker["failed"] = str(exc)
       self.message = str(exc)
     else:
       raise exc
@@ -1918,6 +1922,7 @@ class Sidebar:
         filter="",
         index=0,
         record=None,
+        failed="",  # gmap-43: a candidate-read failure kept for the Esc back to the record step.
       )
       self.keys = False
       self.message = "; ".join(warnings)
@@ -2092,6 +2097,7 @@ class Sidebar:
       return False
     picker = self.picker
     if key == 27:
+      kept = picker.get("failed")  # gmap-43: a candidate read that failed off the record step.
       if picker["step"] == "topic":
         self.picker = None
         self.show()
@@ -2102,7 +2108,7 @@ class Sidebar:
         if picker.get("loading") is not None:
           picker["loading"].cancel()  # FR 18: Esc while loading abandons the read.
         picker.update(step="topic", index=0, loading=None)
-      self.message = ""
+      self.message = kept if kept and picker["step"] == "record" else ""
     elif picker["step"] == "title":
       if key in (10, 13, curses.KEY_ENTER):
         title = picker["title"].strip()
@@ -2128,13 +2134,14 @@ class Sidebar:
             self.pick_record(record)
             self.message = ""
           except (OSError, ValueError) as exc:
+            picker["failed"] = ""  # gmap-43: a create failure clears the kept read failure.
             self.message = str(exc)
       elif key in (curses.KEY_BACKSPACE, 127, 8):
         picker["title"] = picker["title"][:-1]
       elif character.isprintable():
         picker["title"] += character
     elif picker["step"] == "record" and key == ord(keys["create"]):
-      picker.update(step="title", title="")
+      picker.update(step="title", title="", failed="")  # Leaving the record step: the read is over.
       self.message = ""
     elif picker["step"] == "harness":
       if key == ord(keys["warmup"]):
@@ -2159,14 +2166,14 @@ class Sidebar:
           # FR 18: the record step shows loading… until the read completes.
           job = self.runner.submit(tracker.candidates, self.root, choice["label"])
           picker.update(
-            step="record", topic=choice, records=[], filter="", index=0, loading=job
+            step="record", topic=choice, records=[], filter="", index=0, loading=job, failed=""
           )
           self.message = ""
         elif picker["step"] == "topic":
           try:
             records = tracker.candidates(self.root, choice["label"])
             picker.update(
-              step="record", topic=choice, records=records, filter="", index=0
+              step="record", topic=choice, records=records, filter="", index=0, failed=""
             )
             self.message = ""
           except (OSError, ValueError) as exc:
