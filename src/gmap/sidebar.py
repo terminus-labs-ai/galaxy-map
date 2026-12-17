@@ -1236,11 +1236,20 @@ class Sidebar:
       exc = job.exception()
       if exc is None:
         self._launched += 1
-        row["session"], row["starting"]["launched"] = self.briefed(job.result()), self._launched
+        session = job.result()
+        # FR 10 (gmap-130): a no-inject launch's warning rides the result
+        # line, not the status; pop it before briefed() drains "warnings".
+        # A real launch session is a dict; anything but a non-empty string
+        # is no warning.
+        launch_warning = session.pop("launch_warning", None) if isinstance(session, dict) else None
+        if not isinstance(launch_warning, str) or not launch_warning:
+          launch_warning = None
+        row["session"], row["starting"]["launched"] = self.briefed(session), self._launched
         self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
         self.focus_started(row)
         self.report(row["starting"].get("request"), True,
-                    f"started {row['record']['id']} ({row['starting']['launch'][0]})")
+                    f"started {row['record']['id']} ({row['starting']['launch'][0]})"
+                    + (f"; {launch_warning}" if launch_warning else ""))
       elif isinstance(exc, (OSError, ValueError, subprocess.SubprocessError)):
         self.drop_start(row)
         self.message = str(exc)
