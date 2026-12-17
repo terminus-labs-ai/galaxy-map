@@ -154,9 +154,9 @@ class CliHandoff(DetachedFixture):
     def test_result_line_with_the_no_inject_warning_prints_whole(self):  # AC7-r1 (gmap-130)
         # FR 10: the sidebar's line for an `inject = "none"` harness carries
         # the no-inject warning; the CLI prints "gmap: " + the line it
-        # receives, warning and all, on stdout, and exits 0.  (The stand-in
-        # writes that fixed line, so this half passes already today; the
-        # sidebar-side test drives the real producer.)
+        # receives, warning and all, on stdout, and exits 0.  The warning is
+        # produced upstream (the sidebar-side test pins the real producer);
+        # this pins the CLI never to drop or reorder part of the line.
         line = NO_INJECT_LINE.format("work-a")
         self.stand_in("result", json.dumps({"ok": True, "line": line}))
         result = self.launch(link("harness=codex&" + TEXT))
