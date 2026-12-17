@@ -122,11 +122,13 @@ def native_command(harness, record, agent=None, brief=None):
 QUIET = False
 
 
-def briefing(harness, record, warn=None, prompt=None):
+def briefing(harness, record, warn=None, prompt=None, result=None):
   """FR 28-30, 32: (registry entry, rendered warmup briefing, paste_wait) for
   a fresh start of a harness that injects (`argv` or `paste`), else None.
   Render warnings go to `warn`, by default stderr; any failure building the
-  briefing gives None with one warning, so the launch proceeds bare.
+  briefing gives None with one warning, so the launch proceeds bare.  Launch
+  links FR 10 (gmap-130): a `result` list also takes the no-inject warning,
+  the one that rides the launch's result line rather than stderr.
 
   Launch links FR 10: with a `prompt`, the delivered text is the briefing,
   one blank line, then the prompt; when building the briefing fails (its
@@ -138,13 +140,18 @@ def briefing(harness, record, warn=None, prompt=None):
   if warn is None:
     def warn(warning):
       print(mapping.text(warning), file=sys.stderr)
+  def result_line(warning):  # FR 10, row 240: to `result` when given, else `warn`.
+    if result is not None:
+      result.append(warning)
+    else:
+      warn(warning)
   entry, settings = None, {"paste_wait": warmup.PASTE_WAIT}
   try:
     _, registry, _ = harnesses.load()
     entry = registry.get(harness)
     if entry is None or entry["inject"] not in ("argv", "paste"):
       if prompt is not None:
-        warn(f"launch: {harness} has no inject; prompt not delivered")
+        result_line(f"launch: {harness} has no inject; prompt not delivered")
       return None
     settings, warnings = warmup.load()
     brief, rendered = warmup.render(record, settings)
@@ -1077,7 +1084,8 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
   "paste"` the returned session holds the pending paste under "paste":
   paste_briefing's keyword arguments (FR 30), which the caller runs once the
   controller lock is released.  With QUIET set, the briefing warnings ride
-  under "warnings" (FR 30, 32)."""
+  under "warnings" (FR 30, 32).  A prompt launch of a harness that does not
+  inject carries the no-inject warning under "launch_warning" (FR 10)."""
   argv = native_command(harness, record, agent)
   existing = inspect(root, record["id"])
   if existing:
@@ -1096,8 +1104,9 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
   if not native:
     raise ValueError("launch: native harness unavailable")
   warnings = []
+  launch_warnings = []  # FR 10 (gmap-130): the no-inject warning for "launch_warning".
   pending = briefing(harness, record, warnings.append if QUIET else None,
-                     prompt) if warmup else None
+                     prompt, launch_warnings) if warmup else None
   if pending and pending[1] and pending[0]["inject"] == "argv":
     argv = native_command(harness, record, agent, pending[1])
   name = identity(root, record["id"])
@@ -1179,6 +1188,10 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
     session["paste"] = dict(text=pending[1], harness=pending[0], paste_wait=pending[2])
   if session and warnings:
     session["warnings"] = warnings
+  if session and launch_warnings:
+    # FR 10 (gmap-130): the no-inject warning of a prompt-carrying launch,
+    # for the result line (never for the sidebar's briefing-warning status).
+    session["launch_warning"] = launch_warnings[0]
   return session
 
 

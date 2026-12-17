@@ -2,6 +2,11 @@
 `gmap launch` labels an unselected bead, starts it detached with warmup plus
 the link's prompt, and fails on a bead that already has an owned session.
 
+gmap-130 (FR 10, case-table row 240): the no-inject warning of an
+`inject = "none"` harness rides the stdout result line, which ENDS with
+`launch: <harness> has no inject; prompt not delivered`; it no longer goes to
+stderr, since FR 14 reserves stderr for warmup warnings on a successful launch.
+
 Boundaries substituted: the tracker (fixture `bd`, which logs every call to
 <root>/reads.log and keeps its records in <root>/data.json), tmux (a private
 socket), the native harnesses (fixture executables that record their argv or
@@ -78,9 +83,16 @@ def link(query="harness=claude", bead="work-a"):
     return f"gmap://start/vault/{bead}?{query}"
 
 
-def started(bead, harness):
-    """FR 9, 14: the one stdout line of a detached launch."""
-    return f"gmap: started {bead} ({harness}); open with: gmap open {bead}\n"
+def started(bead, harness, warning=None):
+    """FR 9, 14: the one stdout line of a detached launch.  FR 10 (gmap-130):
+    an `inject = "none"` harness carrying a prompt adds the no-inject warning
+    to the line, which then ends with it."""
+    line = f"gmap: started {bead} ({harness}); open with: gmap open {bead}"
+    return line + (f"; {warning}" if warning else "") + "\n"
+
+
+# FR 10 (gmap-130): the no-inject warning of an `inject = "none"` harness.
+NO_INJECT = "launch: codex has no inject; prompt not delivered"
 
 
 class DetachedFixture(Fixture):
@@ -239,11 +251,16 @@ class Delivery(DetachedFixture):
             time.sleep(.05)
         self.assertEqual(read(), expected)
 
-    def test_none_starts_bare_with_warning(self):  # AC5-r4
-        session = self.assert_started(self.launch(link("harness=codex&" + TEXT)), "work-a",
-                                      "codex",
-                                      stderr="launch: codex has no inject; prompt not delivered\n")
+    def test_none_starts_bare_with_warning(self):  # AC5-r4, row 240 (gmap-130)
+        # FR 10, FR 14: the warning rides the stdout result line, which ends
+        # with it; stderr stays empty (only warmup warnings go there).
+        result = self.launch(link("harness=codex&" + TEXT))
+        self.assertEqual(
+            (result.returncode, result.stdout, result.stderr),
+            (0, started("work-a", "codex", NO_INJECT), ""))
         self.assertEqual(self.starts(1)[0]["argv"], [])
+        session = sessions.inspect(self.root, "work-a")
+        self.assertEqual((session["state"], session["harness"]), ("Alive", "codex"))
         self.wait_output(session, "RECORDER UP")
         screen = sessions.output(session)
         self.assertNotIn(PROMPT, screen)

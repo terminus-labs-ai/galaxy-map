@@ -18,7 +18,8 @@ tests/unit/test_background_writes.py builds it; request files are written
 raw into the launch directory under a per-test tempfile.tempdir.  Boundaries
 substituted: the tracker reads and the gmap:show write, the batched tmux
 state read, the owned-session probe (``sessions.inspect``), other tmux
-commands, the launch, the clock and the curses terminal."""
+commands, the launch (its no-inject warning modelled in the fixture per the
+documented data flow), the clock and the curses terminal."""
 import copy
 import curses
 import json
@@ -31,9 +32,14 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
-from gmap import sessions, sidebar
+from gmap import harnesses, sessions, sidebar
 from tests.unit.test_background_reads import DRAIN, FakeClock, FakeRunner, Script, text
-from tests.unit.test_launch_detached import PROMPT, TEXT, DetachedFixture, link, started
+from tests.unit.test_launch_detached import NO_INJECT, PROMPT, TEXT, DetachedFixture, link, started
+
+# gmap-130 (FR 8, 10): the result-file line of an `inject = "none"` harness
+# carrying a prompt — the no-inject warning appended to today's exact text
+# (adjudication note 2).
+NO_INJECT_LINE = "started {} (codex); " + NO_INJECT
 
 # The stand-in for a sidebar: it holds the root's controller lock, prints
 # "locked", then acts on the launch directory by the Interfaces alone.
@@ -146,6 +152,24 @@ class CliHandoff(DetachedFixture):
         self.assertEqual(self.files(), [], "request, claimed and result files are gone")
         self.assert_nothing_launched()  # The sidebar launches, not the CLI.
 
+    def test_result_line_with_the_no_inject_warning_prints_whole(self):  # AC7-r1 (gmap-130)
+        # FR 10: the sidebar's line for an `inject = "none"` harness carries
+        # the no-inject warning; the CLI prints "gmap: " + the line it
+        # receives, warning and all, on stdout, and exits 0.  The warning is
+        # produced upstream (the sidebar-side test pins the real producer);
+        # this pins the CLI never to drop or reorder part of the line.  The
+        # stand-in's payload is the producer analog: it feeds the CLI exactly
+        # the result file the documented producer writes.
+        line = NO_INJECT_LINE.format("work-a")
+        self.stand_in("result", json.dumps({"ok": True, "line": line}))
+        result = self.launch(link("harness=codex&" + TEXT))
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, "gmap: " + line + "\n", ""))
+        self.assertEqual(self.seen()["request"], {"bead": "work-a", "harness": "codex",
+                                                  "agent": None, "prompt": PROMPT})
+        self.assertEqual(self.files(), [], "request, claimed and result files are gone")
+        self.assert_nothing_launched()
+
     def test_failed_result_goes_to_stderr_with_exit_1(self):  # AC7-r2
         self.stand_in("result", json.dumps({"ok": False, "line": "work-a is already starting"}))
         result = self.launch(link())
@@ -225,6 +249,24 @@ class SidebarHandoff(TestCase):
         self.directory = launch_dir(base / "tmp", self.root)
         env = self.enterContext(patch.dict(os.environ))
         env.pop("TMUX_PANE", None)
+        # gmap-130 (FR 10): the no-inject sidebar case models the documented
+        # data flow in the launch mock below (a fixture-side producer), so the
+        # sidebar never spawns a harness here; PATH keeps any stray lookup
+        # failing fast.
+        self.harness_bin = base / "bin"
+        self.harness_bin.mkdir()
+        self.enterContext(patch.dict(os.environ, {"PATH": f"{self.harness_bin}:{env['PATH']}"}))
+        # gmap-130 (FR 10): the harness registry the fixture models.  Loaded
+        # once per test over an isolated config, so the launch mock derives
+        # which harnesses have no inject from the shared registry instead of
+        # hard-coding a name.
+        config_home = base / "config"
+        (config_home / "gmap").mkdir(parents=True)
+        (config_home / "gmap" / "config.toml").write_text("[harness.claude]\n\n[harness.codex]\n")
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_home)}):
+            _, registry, _ = harnesses.load()
+        self.no_inject = {name for name, entry in registry.items() if entry["inject"] == "none"}
+        self.assertIn("codex", self.no_inject)
         self.records = [
             dict(id="work-a", title="Current A", status="open", labels=["gmap:show", "project:a"]),
             dict(id="work-b", title="Current B", status="open", labels=["gmap:show", "project:a"]),
@@ -241,10 +283,18 @@ class SidebarHandoff(TestCase):
         def select(root, bead):
             next(r for r in self.records if r["id"] == bead)["labels"].append("gmap:show")
 
-        def launch(root, record, folder, harness, agent=None, **kwargs):
+        def launch(root, record, folder, harness, agent=None, prompt=None, **kwargs):
             self.at_launch.append((record["id"], self.results()))
             self.states[record["id"]] = (owned(record["id"]), "Alive", "")
-            return owned(record["id"])
+            session = owned(record["id"])
+            # gmap-130 (FR 10): the documented producer's data flow — a
+            # prompt-carrying start of a no-inject harness returns its session
+            # dict carrying the warning under "launch_warning", which the
+            # sidebar folds into the result line.
+            if harness in self.no_inject and prompt is not None:
+                session["launch_warning"] = (
+                    f"launch: {harness} has no inject; prompt not delivered")
+            return session
 
         self.selected = self.enterContext(patch("gmap.tracker.selected", side_effect=selected))
         self.read = self.enterContext(patch(
@@ -336,6 +386,21 @@ class SidebarHandoff(TestCase):
         self.drive(bar, DRAIN)
         self.assertEqual(self.launch.call_args.kwargs, {"prompt": "P"},
                          "a launch link is gmap start's warmup plus its prompt")
+
+    def test_result_line_of_a_no_inject_start_carries_the_warning(self):  # AC8-r1 (gmap-130)
+        # FR 10: the sidebar consumer against a fixture-modeled producer —
+        # setUp's launch mock returns the session dict carrying the no-inject
+        # warning per the documented data flow (gmap.sessions.launch sets
+        # "launch_warning" for a prompt-carrying `inject = "none"` start);
+        # only the sidebar side (result line and result file) is the code
+        # under test, so the result file for an `inject = "none"` harness
+        # carries the warning appended to "started <bead> (<harness>)".
+        bar = self.settled()
+        self.request("1-1.json", harness="codex", bead="work-b", prompt="P")
+        self.drive(bar, DRAIN)
+        self.launch.assert_called_once()
+        self.assertEqual(self.result("1-1.json"),
+                         {"ok": True, "line": NO_INJECT_LINE.format("work-b")})
 
     def test_owned_session_fails_with_fr11_line(self):  # AC8-r2
         bar = self.settled()
