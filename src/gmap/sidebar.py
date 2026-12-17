@@ -613,6 +613,14 @@ def clipped(text, width):
   return result
 
 
+def pick_precheck(record, harness, agent):
+  """gmap-50: the one validation both pick paths (FR 20) run before touching
+  the row: the harness/agent must form a valid native command for this record.
+  Returns whether the gmap:show write is still owed before the launch."""
+  sessions.native_command(harness, record, agent)
+  return "gmap:show" not in record.get("labels", [])
+
+
 # The open view's status order inside a topic: work in hand first.
 STATUS_ORDER = ("in_progress", "blocked", "open", "deferred", "pinned", "hooked", "closed")
 
@@ -1940,8 +1948,8 @@ class Sidebar:
       self.pick_harness_background(record, harness, agent)
       return
     try:
-      sessions.native_command(harness, record, agent)
-      if "gmap:show" not in record.get("labels", []):
+      show_owed = pick_precheck(record, harness, agent)
+      if show_owed:
         tracker.select(self.root, record["id"])
         record.setdefault("labels", []).append("gmap:show")
       self.picker = None
@@ -1965,7 +1973,7 @@ class Sidebar:
     filtered as Alive and selected; the needed write is queued and the launch
     follows it.  A create still running (no ID yet) launches when it settles."""
     try:
-      sessions.native_command(harness, record, agent)
+      show_owed = pick_precheck(record, harness, agent)
     except ValueError as exc:
       self.message = str(exc)
       return
@@ -1987,12 +1995,12 @@ class Sidebar:
     self.filter_rows(row)
     if not record["id"]:
       return
-    if "gmap:show" in record["labels"]:
-      self.launch_start(row)
-    else:
+    if show_owed:
       self.queue_write(
         lambda exc: self.settle_select(row, exc), tracker.select, self.root, record["id"]
       )
+    else:
+      self.launch_start(row)
 
   def quick_start(self, name):
     """[quick.<name>]: create a record in the entry's topic (its label,
@@ -2017,7 +2025,7 @@ class Sidebar:
       self.message = f"{entry['label']}: no topic folder {entry['topic']}"
       return
     pending = dict(id="", title=entry["title"], status="open", issue_type=entry["type"],
-                   labels=[topic["label"], "gmap:show", "gmap:session", *entry["labels"]])
+                   labels=tracker.create_labels(topic["label"], entry["labels"]))
     row = work_rows(self.root, [pending], folders)[0]
     row.update(state="Alive", reason="starting…", starting=dict(
       launch=(entry["harness"], None), reason=row["reason"], launched=None,
@@ -2111,7 +2119,7 @@ class Sidebar:
           topic, created = picker["topic"], []
           pending = dict(
             id="", title=title, status="open",
-            labels=[topic["label"], "gmap:show", "gmap:session"],
+            labels=tracker.create_labels(topic["label"]),
           )
           self.queue_write(
             lambda exc: self.settle_create(pending, created, topic, exc),
