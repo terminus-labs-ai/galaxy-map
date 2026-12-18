@@ -83,9 +83,12 @@ class WheelList(MouseRun):
         index, shown = self.bar.index, self.bar.shown
         max_top = len(self.bar.rows) - self.body
         # Scroll down past the last page, then back up past the first page.
+        # (gmap-32 retarget: every wheel event sits below the selected row —
+        # the selection stays at index 0, visible only while top == 0 — so
+        # the card toggle on the selected row never consumes a sweep event.)
         states = [sidebar.wheel_down()] * (max_top + 4) \
             + [curses.BUTTON4_PRESSED] * (max_top + 4)
-        frames = self.run_events([], [(state, 1) for state in states], self.height)
+        frames = self.run_events([], [(state, 2) for state in states], self.height)
         # Initial frame: first visible row is the first record row.
         self.assertIn(self.title(0), frames[0][1])
         # After scrolling down by one, the first visible row has shifted.
@@ -99,9 +102,11 @@ class WheelList(MouseRun):
 
     def test_wheel_clamps_at_both_ends_and_keeps_a_full_last_page(self):
         max_top = len(self.bar.rows) - self.body
+        # (gmap-32 retarget: y=8 is outside this fixture's drawn rows at any
+        # clamped top, so no wheel event ever lands on the selected row.)
         states = [curses.BUTTON4_PRESSED] * 4 \
             + [sidebar.wheel_down()] * (len(self.bar.rows) + 4)
-        frames = self.run_events([], [(state, 1) for state in states], self.height)
+        frames = self.run_events([], [(state, 8) for state in states], self.height)
         # Clamped at the top: first two frames are identical.
         self.assertEqual(frames[0], frames[1])
         self.assertIn(self.title(0), frames[0][1])
@@ -114,7 +119,10 @@ class WheelList(MouseRun):
     def test_keys_arrows_enter_and_click_follow_after_wheel(self):
         # Wheel down to move the view, then j/k/Enter/click act on the existing selection.
         keys = [curses.KEY_MOUSE, ord("j"), ord("k"), ord("q")]
-        events = [(sidebar.wheel_down(), 1)]
+        # (gmap-32 retarget: the selection starts at index 0, visible only
+        # while top == 0; y=3 keeps the wheel event off it both before the
+        # scroll and while the follow-clamped view returns to the top.)
+        events = [(sidebar.wheel_down(), 3)]
         before = self.bar.selected()["record"]["id"]
         frames = self.run_events(keys, events, self.height)
         # After wheel down, the view scrolled; selection is unchanged.
