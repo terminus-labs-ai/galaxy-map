@@ -2,7 +2,7 @@ from tests.unit.test_filter_hide import drive
 import subprocess
 from fixtures import Fixture
 from test_sidebar_keys import Screen
-from gmap import sessions, sidebar, tracker
+from gmap import errlog, sessions, sidebar, tracker
 
 
 class EmptySelection(Fixture):
@@ -51,7 +51,17 @@ class EmptySelection(Fixture):
         bar.refresh()
         self.assertTrue(bar.error)
         lines = self.draw(bar)
-        self.assertTrue(any(line.startswith("Refresh failed") for line in lines))
+        # gmap-151 (Wanted 2): the single error line ends with the pointer
+        # "see " + the log path; the 29-col pane (draw width 28) is too
+        # narrow for the whole line even with the head dropped entirely
+        # (the pointer alone is ~50+ cells, so "see " + the path cannot
+        # fully fit), so the head is truncated and the surviving fragment
+        # starts with "see " (the pane math guarantees no more than that
+        # plus part of the path).  The legacy head "Refresh failed" is
+        # what the old render pinned; it is gone by design.
+        self.assertTrue(any("see " in line for line in lines))
+        self.assertFalse(any("Refresh failed" in line for line in lines),
+                         "the old head is not drawn on screen")
         self.assertNotIn("No work selected", " ".join(lines))
 
     def test_sidebar_no_hint_with_records(self):

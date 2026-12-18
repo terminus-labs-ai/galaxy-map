@@ -51,6 +51,7 @@ class ErrorLogBase(TestCase):
         self.bin.mkdir()
         # The bd stand-in: always fails with the case's stderr.
         (self.bin / "bd").write_text(
+            "#!" + sys.executable + "\n"
             "import sys\n"
             "print(" + repr(STDERR) + ", file=sys.stderr)\n"
             "sys.exit(3)\n"
@@ -70,6 +71,16 @@ class ErrorLogBase(TestCase):
             "TMPDIR": self.temp.name,
         })
         self.env = env
+        # BEADS_DIR must be gone from the PROCESS environment too, not just
+        # from the env dict env_patch later applies: tracker.beads_dir (which
+        # the test itself calls to compute the expected --db token) reads
+        # the live os.environ, and the runner's own BEADS_DIR points at a
+        # real ledger the test root has nothing to do with.  Restored on
+        # cleanup so no sibling test sees a stripped environment.
+        saved = os.environ.get("BEADS_DIR")
+        os.environ.pop("BEADS_DIR", None)
+        self.addCleanup(lambda: os.environ.__setitem__("BEADS_DIR", saved)
+                        if saved is not None else os.environ.pop("BEADS_DIR", None))
 
     def env_patch(self, state_home=True, home=True):
         """Apply the test env (no BEADS_DIR, scratch PATH, temp HOME /

@@ -10,7 +10,7 @@ import time
 from unittest.mock import patch
 import warnings
 from fixtures import Fixture, back_to_sidebar
-from gmap import sessions, sidebar
+from gmap import errlog, sessions, sidebar
 
 
 class SidebarTerminal(Fixture):
@@ -146,7 +146,13 @@ class SidebarTerminal(Fixture):
         self.data["fail"] = True
         self.save()
         os.write(fd, b"r")
-        self.until(lambda: "Refresh failed: tracker:" in self.screen(), "refresh error")
+        # gmap-151 (Wanted 2): the failure text is no longer on screen; the
+        # single error line ends with "see " + the log path.  The pane is
+        # pinned to sidebar.WIDTH (58 cols, draw width 57) and the log path
+        # resolves from the fixture's $TMPDIR, so "see " + the full path
+        # (<= 54 cells) fits with the head truncated; the pointer is the
+        # guaranteed visible slice.
+        self.until(lambda: "see " + str(errlog.log_path()) in self.screen(), "refresh error")
         os.write(fd, b"jc")  # work-c is listed below both Alive rows; its start must stay disabled.
         self.until(lambda: "Start disabled" in self.screen(), "start disabled")
         self.assertIsNone(sessions.inspect(self.root, "work-c"))
