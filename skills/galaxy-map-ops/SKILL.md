@@ -9,9 +9,12 @@ Galaxy Map (`gmap`) shows live Beads work across a tracker root and runs one man
 
 Repo: `github.com/terminus-labs-ai/galaxy-map` (install from PyPI: `uv tool install galaxy-map`; update: `uv tool upgrade galaxy-map`; the command is `gmap` in `~/.local/bin`). Its `README.md` is the reference for every command and config table. This skill is only about *using* it.
 
+If a `LOCAL.md` sits next to this `SKILL.md`, read it before acting: it holds the installing workspace's own rules for gmap and wins where it differs from this skill.
+
 ## Prerequisites
 
-- Run from a tracker root containing a real `.beads` directory, one root per invocation. No ancestor/global tracker fallback. `gmap launch` is the exception: it takes the root from the link's alias and works from any directory.
+- Run `gmap` on the box you are running on, unless the user asks for another box. Its sessions are tmux terminals on that box and the user's board shows that box's sessions; never reach for SSH to launch.
+- Run from a tracker root containing a real `.beads` directory, one root per invocation. No ancestor/global tracker fallback. `gmap launch` is the exception: it takes the root from the link's alias and works from any directory on this box.
 - Each mapped work folder carries a `.gmap.yaml` manifest (`version: 1`, `label: topic:...`, `name`, optional `description` and `id_prefix`).
 - Requires Beads, tmux, and each configured harness command on PATH.
 - Harnesses are configured per machine in `~/.config/gmap/config.toml` as `[harness.<name>]` tables; gmap offers no harness without one. `claude`, `codex` and `spectre` are presets (a bare table enables one); any other name, such as `devin`, needs at least `key` and `command`.

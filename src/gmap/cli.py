@@ -155,7 +155,16 @@ def main():
             # Launch links FR 9, 14: launch's one result line carries "gmap: ".
             outcome = (f"gmap: started {record['id']} ({args.harness})"
                        if args.command == "launch" else session["state"])
-            print(mapping.text(f"{outcome}; open with: gmap open {record['id']}"), flush=True)
+            launch_warning = session.pop("launch_warning", None)
+            if args.command == "launch":
+                # FR 10 (gmap-130): the warning ends the launch's one result
+                # line, after the open-with hint (FR 14: the success-path
+                # stderr stays reserved for warmup warnings).
+                outcome += ("; open with: gmap open " + record["id"]
+                            + (f"; {launch_warning}" if launch_warning else ""))
+                print(mapping.text(outcome), flush=True)
+            else:
+                print(mapping.text(f"{outcome}; open with: gmap open {record['id']}"), flush=True)
             if paste:
                 # FR 30: gmap start waits out the paste budget before exiting.
                 for warning in sessions.paste_briefing(session["name"], **paste):

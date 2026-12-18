@@ -23,7 +23,7 @@ WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
 RECONCILE_SECONDS = 5  # FR 13 default; config [sidebar] reconcile_seconds.
 TRACKER_SECONDS = 0  # Off by default (reads stay on r and writes); config [sidebar] tracker_seconds.
-ORIGIN_CHECK_SECONDS = 900  # FR 4: a git install's ls-remote cadence.
+UPDATE_CHECK_SECONDS = 900  # FR 10: the origin and index checks' cadence.
 RECONCILE_TICK_MS = 1000  # Bounded key-read timeout so an idle loop still ticks.
 BUSY_TICK_MS = 100  # FR 23: key-read timeout while background work is pending.
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -40,6 +40,7 @@ ACTIVITY_ICONS = {
   "idle": ("□", curses.COLOR_YELLOW),
   "question": ("!", curses.COLOR_RED),
   "waiting": ("⧗", curses.COLOR_CYAN),  # A shell or monitor will wake it; sorts with running.
+  "blocked": ("✋", curses.COLOR_RED),  # gmap-80: a dialog waits on Diego; sorts with question.
 }
 # P0 / P1 beads carry a flag in the row's first cells, carved from the topic column.
 PRIORITY_FLAGS = {0: curses.COLOR_RED, 1: curses.COLOR_YELLOW}
@@ -85,7 +86,7 @@ KEYS = [
   "Ctrl-d              close selected session",
   "q                   quit sidebar; work runs",
   "",
-  "Icons  ▶ Running  □ Idle  ! Question  ■ Exited",
+  "Icons ▶ Running  □ Idle  ! Question  ✋ Blocked  ■ Exited",
   "       ⧗ Waiting  · Not started  ? Unknown",
   "       ○ open  ◐ in_progress  ● blocked",
   "       ‖ deferred  ✓ closed  ▪ pinned",
@@ -162,11 +163,12 @@ def agent_help(keys):
   return [f"Up/Down Choose agent  Enter Launch  Esc Back  {keys['quit']} Quit"]
 
 
-def keys_lines(keys, registry, warmup=True, quick=()):
+def keys_lines(keys, registry, warmup=True, quick=(), version=None):
   """The Keys overlay.  dec-39: one `c / x / s  start Claude / Codex / Spectre`
   line while it fits the sidebar, otherwise one line per harness, each cut to
   the sidebar width; an empty registry has no start line.  FR 31: the warmup
-  toggle's line follows the start lines."""
+  toggle's line follows the start lines.  FR 11: the first line ends with
+  ` · gmap <version>` when the running build has a version."""
   entries = list(registry.values())
   start = []
   if entries:
@@ -179,8 +181,11 @@ def keys_lines(keys, registry, warmup=True, quick=()):
       if len(joined) <= WIDTH - 1
       else [f"{e['key']:<{KEY_COLUMN}}start {e['label']}"[: WIDTH - 1] for e in entries]
     )
+  header = f"Keys ({keys['help']} or Esc closes)"
+  if version:
+    header = f"{header} · gmap {version}"[: WIDTH - 1]
   return [
-    f"Keys ({keys['help']} or Esc closes)",
+    header,
     f"{keys['down']}/{keys['up']}, arrows, click  select work",
     "Enter               focus its terminal",
     "Ctrl-b ; or click   back to this sidebar",
@@ -482,15 +487,18 @@ def turn_ended(row, session, state):
   """A live session left running: its Stop hook (or exit) ended a turn."""
   if row["state"] != "Alive" or (row.get("session") or {}).get("activity") != "running":
     return False
-  return state != "Alive" or (session or {}).get("activity") in ("idle", "question", "waiting")
+  return state != "Alive" or (session or {}).get("activity") in (
+    "idle", "question", "waiting", "blocked"
+  )
 
 
 def tier(row):
   """Priority tier (FR 31): 1 a Question needs Diego now, 7 is closed.  A live
-  row with no activity sorts as Running."""
+  row with no activity sorts as Running.  gmap-80: a Blocked dialog (a
+  question with options) needs Diego now, so it sorts like Question."""
   if row["state"] == "Alive":
     activity = (row.get("session") or {}).get("activity")
-    return {"question": 1, "idle": 4}.get(activity, 3)
+    return {"question": 1, "blocked": 1, "idle": 4}.get(activity, 3)
   if row["state"] in (sessions.UNKNOWN, "Exited"):
     return 2
   if row["record"]["status"] in ("in_progress", "hooked"):
@@ -512,7 +520,7 @@ def work_key(row):
   except (TypeError, ValueError):
     timestamp = None
   position = tier(row)
-  pinned = "gmap:pinned" in record.get("labels", [])
+  pinned = harnesses.DISPATCH_SLOT_LABEL in record.get("labels", [])
   if pinned and position in (5, 6):
     position = 5
   return (
@@ -559,6 +567,18 @@ def children_of(root):
     return {}
 
 
+def tracker_reads(root, ledger):
+  """The refresh's tracker reads, run at once (gmap-164): each bd call has a
+  fixed cost over a slow link, so they overlap instead of queueing.  Returns
+  (selected, open records or None, children); a failed selected or open read
+  raises as before, children_of keeps its own fallback."""
+  with ThreadPoolExecutor(3) as pool:
+    selected = pool.submit(tracker.selected, root)
+    opened = pool.submit(tracker.open_records, root) if ledger else None
+    children = pool.submit(children_of, root)
+    return selected.result(), opened.result() if opened else None, children.result()
+
+
 def child_key(record):
   """Children under their parent: status in STATUS_ORDER, then the ID."""
   status = record.get("status")
@@ -591,6 +611,14 @@ def clipped(text, width):
       break
     result += ch
   return result
+
+
+def pick_precheck(record, harness, agent):
+  """gmap-50: the one validation both pick paths (FR 20) run before touching
+  the row: the harness/agent must form a valid native command for this record.
+  Returns whether the gmap:show write is still owed before the launch."""
+  sessions.native_command(harness, record, agent)
+  return "gmap:show" not in record.get("labels", [])
 
 
 # The open view's status order inside a topic: work in hand first.
@@ -809,16 +837,23 @@ class Sidebar:
     # tracker on this cadence, and when a session's turn ends (apply_read).
     self.tracker_seconds = reconcile_seconds("tracker_seconds", TRACKER_SECONDS, off=True)
     self._tracker_due = time.monotonic() + (self.tracker_seconds or 0)
+    # FR 10: the origin and index checks' cadence, read once at startup like
+    # tracker_seconds; 0 turns both network checks off (the installed check
+    # keeps running).
+    self.update_check_seconds = reconcile_seconds(
+        "update_check_seconds", UPDATE_CHECK_SECONDS, off=True)
     self._reconcile = time.monotonic() + self.reconcile_seconds
     self._held_rows = (
       None  # None = no held read; dict = held states; False = held read failed
     )
-    # Update notice (FR 1-8): the running build, read once; both result flags.
+    # Update notice (FR 1-10): the running build, read once; the result
+    # flags of the installed, origin and index checks.
     self.update_start = update.running()
     self.update_installed = False
     self.update_origin = False
-    self._origin_due = time.monotonic() + ORIGIN_CHECK_SECONDS
-    self._origin_thread = None  # At most one ls-remote in flight (FR 8).
+    self.update_index = False
+    self._origin_due = time.monotonic() + (self.update_check_seconds or 0)
+    self._origin_thread = None  # At most one network check in flight (FR 8).
     self._quit = False  # A result landing after quit is discarded.
     self.refresh()
 
@@ -846,7 +881,8 @@ class Sidebar:
     self.picker_help = picker_help(keys, self.registry)
     self.agent_help = agent_help(keys)
     self.key_lines = keys_lines(keys, self.registry, getattr(self, "warmup", True),
-                                getattr(self, "quick", {}).values())
+                                getattr(self, "quick", {}).values(),
+                                (getattr(self, "update_start", None) or {}).get("version"))
     self.placeholder = placeholder_text(self.registry)
     self.harness_keys = {ord(e["key"]): name for name, e in self.registry.items()}
     self.actions = {
@@ -876,10 +912,8 @@ class Sidebar:
 
   def refresh_now(self):
     try:
-      records = tracker.selected(self.root)
+      records, ledger, children = tracker_reads(self.root, self.wants_ledger())
       folders, warnings = mapping.discover(self.root)
-      ledger = tracker.open_records(self.root) if self.wants_ledger() else None
-      children = children_of(self.root)
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return
@@ -917,10 +951,8 @@ class Sidebar:
 
   def fetch(self, synced):
     """Background read: tracker and manifests (no tmux read)."""
-    records = tracker.selected(self.root)
+    records, ledger, children = tracker_reads(self.root, self.wants_ledger())
     folders, warnings = mapping.discover(self.root)
-    ledger = tracker.open_records(self.root) if self.wants_ledger() else None
-    children = children_of(self.root)
     return work_rows(self.root, records, folders, ledger, children), warnings, synced
 
   def wants_ledger(self):
@@ -1005,6 +1037,10 @@ class Sidebar:
     elif isinstance(exc, (OSError, ValueError)):
       if picker["step"] == "record":
         picker.update(step="topic", index=picker["topics"].index(picker["topic"]))
+      else:
+        # gmap-43: '+' advanced off the record step while the read ran; keep
+        # the failure for the Esc back to that step, which would clear it.
+        picker["failed"] = str(exc)
       self.message = str(exc)
     else:
       raise exc
@@ -1208,11 +1244,20 @@ class Sidebar:
       exc = job.exception()
       if exc is None:
         self._launched += 1
-        row["session"], row["starting"]["launched"] = self.briefed(job.result()), self._launched
+        session = job.result()
+        # FR 10 (gmap-130): a no-inject launch's warning rides the result
+        # line, not the status; pop it before briefed() drains "warnings".
+        # A real launch session is a dict; anything but a non-empty string
+        # is no warning.
+        launch_warning = session.pop("launch_warning", None) if isinstance(session, dict) else None
+        if not isinstance(launch_warning, str) or not launch_warning:
+          launch_warning = None
+        row["session"], row["starting"]["launched"] = self.briefed(session), self._launched
         self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
         self.focus_started(row)
         self.report(row["starting"].get("request"), True,
-                    f"started {row['record']['id']} ({row['starting']['launch'][0]})")
+                    f"started {row['record']['id']} ({row['starting']['launch'][0]})"
+                    + (f"; {launch_warning}" if launch_warning else ""))
       elif isinstance(exc, (OSError, ValueError, subprocess.SubprocessError)):
         self.drop_start(row)
         self.message = str(exc)
@@ -1486,28 +1531,38 @@ class Sidebar:
       self.reconcile_sessions(self.selected())
 
   def update_due(self):
-    """FR 3-8, NFR Cost/Timeout: on each reconcile tick the installed check
+    """FR 3-10, NFR Cost/Timeout: on each reconcile tick the installed check
     compares the PATH gmap's build with the recorded running one, and every
-    ORIGIN_CHECK_SECONDS a git install's remote answers ls-remote on its own
-    daemon thread — never the tracker runner, at most one at a time.  Both
-    are silent: neither ever writes a status message.  A missing gmap or an
-    unreadable installed record clears the installed flag; a failed origin
-    check leaves the previous origin result unchanged."""
+    update_check_seconds a network check runs on its own daemon thread — a
+    git install's remote answers ls-remote (FR 4), an index install the
+    newest PyPI release (FR 9) — never the tracker runner, at most one at a
+    time.  All are silent: none ever writes a status message.  A missing
+    gmap or an unreadable installed record clears the installed flag; a
+    failed origin or index check leaves the previous result unchanged."""
     start = getattr(self, "update_start", None)
     if not update.tracking(start):
       return
     now = time.monotonic()
     if now >= getattr(self, "_reconcile", float("inf")):
       self.update_installed = update.installed_update(start, update.installed())
+    if not getattr(self, "update_check_seconds", 0):
+      return  # FR 10: 0 turns both network checks off; the installed check
+      # above keeps running.
     target = update.origin(start)
+    index_version = None if target is not None else update.index(start)
+    if target is None and index_version is not None:
+      # FR 9: an index install asks PyPI; a git install asks its origin (FR 4).
+      check, args = self._index_check, (index_version,)
+    elif target is not None:
+      check, args = self._origin_check, target
+    else:
+      return  # Neither kind: nothing to ask.
     thread = getattr(self, "_origin_thread", None)
-    if (target is None or now < getattr(self, "_origin_due", float("inf"))
+    if (now < getattr(self, "_origin_due", float("inf"))
         or (thread is not None and thread.is_alive())):
       return
-    self._origin_due = now + ORIGIN_CHECK_SECONDS
-    url, revision, commit = target
-    self._origin_thread = threading.Thread(
-      target=self._origin_check, args=(url, revision, commit), daemon=True)
+    self._origin_due = now + self.update_check_seconds
+    self._origin_thread = threading.Thread(target=check, args=args, daemon=True)
     self._origin_thread.start()
 
   def _origin_check(self, url, revision, commit):
@@ -1515,6 +1570,12 @@ class Sidebar:
     # FR 7-8: a failed check keeps the previous result; a late one is dropped.
     if head is not None and not getattr(self, "_quit", False):
       self.update_origin = head != commit
+
+  def _index_check(self, version):
+    newest = update.index_version()
+    # FR 7-9: a failed check keeps the previous result; a late one is dropped.
+    if newest is not None and not getattr(self, "_quit", False):
+      self.update_index = newest != version
 
   def filter_rows(self, selected):
     if self.wants_ledger():
@@ -1874,6 +1935,7 @@ class Sidebar:
         filter="",
         index=0,
         record=None,
+        failed="",  # gmap-43: a candidate-read failure kept for the Esc back to the record step.
       )
       self.keys = False
       self.message = "; ".join(warnings)
@@ -1899,8 +1961,8 @@ class Sidebar:
       self.pick_harness_background(record, harness, agent)
       return
     try:
-      sessions.native_command(harness, record, agent)
-      if "gmap:show" not in record.get("labels", []):
+      show_owed = pick_precheck(record, harness, agent)
+      if show_owed:
         tracker.select(self.root, record["id"])
         record.setdefault("labels", []).append("gmap:show")
       self.picker = None
@@ -1924,7 +1986,7 @@ class Sidebar:
     filtered as Alive and selected; the needed write is queued and the launch
     follows it.  A create still running (no ID yet) launches when it settles."""
     try:
-      sessions.native_command(harness, record, agent)
+      show_owed = pick_precheck(record, harness, agent)
     except ValueError as exc:
       self.message = str(exc)
       return
@@ -1946,12 +2008,12 @@ class Sidebar:
     self.filter_rows(row)
     if not record["id"]:
       return
-    if "gmap:show" in record["labels"]:
-      self.launch_start(row)
-    else:
+    if show_owed:
       self.queue_write(
         lambda exc: self.settle_select(row, exc), tracker.select, self.root, record["id"]
       )
+    else:
+      self.launch_start(row)
 
   def quick_start(self, name):
     """[quick.<name>]: create a record in the entry's topic (its label,
@@ -1976,7 +2038,7 @@ class Sidebar:
       self.message = f"{entry['label']}: no topic folder {entry['topic']}"
       return
     pending = dict(id="", title=entry["title"], status="open", issue_type=entry["type"],
-                   labels=[topic["label"], "gmap:show", "gmap:session", *entry["labels"]])
+                   labels=tracker.create_labels(topic["label"], entry["labels"]))
     row = work_rows(self.root, [pending], folders)[0]
     row.update(state="Alive", reason="starting…", starting=dict(
       launch=(entry["harness"], None), reason=row["reason"], launched=None,
@@ -2048,6 +2110,7 @@ class Sidebar:
       return False
     picker = self.picker
     if key == 27:
+      kept = picker.get("failed")  # gmap-43: a candidate read that failed off the record step.
       if picker["step"] == "topic":
         self.picker = None
         self.show()
@@ -2058,7 +2121,7 @@ class Sidebar:
         if picker.get("loading") is not None:
           picker["loading"].cancel()  # FR 18: Esc while loading abandons the read.
         picker.update(step="topic", index=0, loading=None)
-      self.message = ""
+      self.message = kept if kept and picker["step"] == "record" else ""
     elif picker["step"] == "title":
       if key in (10, 13, curses.KEY_ENTER):
         title = picker["title"].strip()
@@ -2069,7 +2132,7 @@ class Sidebar:
           topic, created = picker["topic"], []
           pending = dict(
             id="", title=title, status="open",
-            labels=[topic["label"], "gmap:show", "gmap:session"],
+            labels=tracker.create_labels(topic["label"]),
           )
           self.queue_write(
             lambda exc: self.settle_create(pending, created, topic, exc),
@@ -2084,13 +2147,14 @@ class Sidebar:
             self.pick_record(record)
             self.message = ""
           except (OSError, ValueError) as exc:
+            picker["failed"] = ""  # gmap-43: a create failure clears the kept read failure.
             self.message = str(exc)
       elif key in (curses.KEY_BACKSPACE, 127, 8):
         picker["title"] = picker["title"][:-1]
       elif character.isprintable():
         picker["title"] += character
     elif picker["step"] == "record" and key == ord(keys["create"]):
-      picker.update(step="title", title="")
+      picker.update(step="title", title="", failed="")  # Leaving the record step: the read is over.
       self.message = ""
     elif picker["step"] == "harness":
       if key == ord(keys["warmup"]):
@@ -2115,14 +2179,14 @@ class Sidebar:
           # FR 18: the record step shows loading… until the read completes.
           job = self.runner.submit(tracker.candidates, self.root, choice["label"])
           picker.update(
-            step="record", topic=choice, records=[], filter="", index=0, loading=job
+            step="record", topic=choice, records=[], filter="", index=0, loading=job, failed=""
           )
           self.message = ""
         elif picker["step"] == "topic":
           try:
             records = tracker.candidates(self.root, choice["label"])
             picker.update(
-              step="record", topic=choice, records=records, filter="", index=0
+              step="record", topic=choice, records=records, filter="", index=0, failed=""
             )
             self.message = ""
           except (OSError, ValueError) as exc:
@@ -2144,7 +2208,8 @@ class Sidebar:
   def toggle_warmup(self):
     """FR 31: flip this run's warmup; the title line and Keys overlay follow."""
     self.warmup = not self.warmup
-    self.key_lines = keys_lines(self.key_map, self.registry, self.warmup)
+    self.key_lines = keys_lines(self.key_map, self.registry, self.warmup,
+                                version=(getattr(self, "update_start", None) or {}).get("version"))
 
   def mouse(self, row_y, state, x=0):
     """One mouse event: the wheel scrolls, a left press or click selects."""
@@ -2252,7 +2317,9 @@ class Sidebar:
       if getattr(self, "query", "") and not getattr(self, "searching", False):
         title += f" · {keys['search']}{self.query}"
       # FR 5: the update hint follows the warmup segment on the main title.
-      if getattr(self, "update_installed", False) or getattr(self, "update_origin", False):
+      if (getattr(self, "update_installed", False)
+          or getattr(self, "update_origin", False)
+          or getattr(self, "update_index", False)):
         title += update_suffix(keys)
       put(0, title, curses.A_BOLD)
     if self.agent_choice:

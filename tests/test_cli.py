@@ -104,7 +104,8 @@ class InstalledCLI(Fixture):
         self.assertIn("Unfiled", self.cli("list"))
         self.assertNotIn("\x1b", self.cli("list"))
         self.assertIn("Unfiled", self.cli("start", "work-a", "--harness", "claude", ok=False))
-        self.assertIn("closed", self.cli("start", "work-b", "--harness", "codex", ok=False))
+        # A closed record no longer reads as selected, so start rejects it as unselected.
+        self.assertIn("not selected", self.cli("start", "work-b", "--harness", "codex", ok=False))
 
     def test_select_adds_only_show_and_unknown_id_fails(self):
         before = dict(self.records[2], labels=list(self.records[2]["labels"]))

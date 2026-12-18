@@ -68,7 +68,7 @@ class WorkListJourneys(Fixture):
             ("b-progress", "Progress", "in_progress", "b", None),
             ("wrong-7777", "Mismatch", "pinned", "a", "2026-10-09T14:00:00Z"),
             ("z-defer", "Deferred", "deferred", "c", "2026-10-09T13:00:00Z"),
-            ("orphan", "Unmapped", "strange", None, "2026-10-09T12:00:00Z"),
+            ("orphan", "Unmapped", "open", None, "2026-10-09T12:00:00Z"),
             ("a-", "Bare", "open", "a", None),
             ("b-done", "Done", "closed", "b", "2026-10-09T20:00:00Z"),
         ]
@@ -172,7 +172,7 @@ class WorkListJourneys(Fixture):
             ("  VeryLon…", "·", 8, "◐", 6, "progress", "Progress"),
             ("  Alpha   ", "·", 8, "▪", None, "wrong-7777", "Mismatch"),
             ("  Third   ", "·", 8, "‖", 8, "defer", "Deferred"),
-            ("  unfiled ", "·", 8, "-", 8, "orphan", "Unmapped"),
+            ("  unfiled ", "·", 8, "○", None, "orphan", "Unmapped"),
             ("  Alpha   ", "·", 8, "○", None, "a-", "Bare"),
         ]
         self.assertNotIn("Done", self.screen())  # closed work without a session

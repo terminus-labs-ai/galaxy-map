@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 from unittest import TestCase
 from unittest.mock import patch
-from gmap import mapping, sessions, sidebar
+from gmap import harnesses, mapping, sessions, sidebar
 
 GRAY, GREEN, YELLOW, RED, CYAN = 8, curses.COLOR_GREEN, curses.COLOR_YELLOW, curses.COLOR_RED, curses.COLOR_CYAN
 DEFAULT = -1
@@ -540,6 +540,14 @@ class WorkList(TestCase):
                         self.sort_row("new", "open", state, "2026-10-09T00:00:00Z",
                                       activity=activity)]
                 self.assertEqual(self.order(rows), ["pin", "new"])
+
+    # DRY-1: sidebar's pinned check follows harnesses.DISPATCH_SLOT_LABEL.
+    def test_pinned_check_follows_dispatch_slot_label_constant(self):
+        with patch.object(harnesses, "DISPATCH_SLOT_LABEL", "sentinel-label"):
+            rows = [self.sort_row("plain", "open", sessions.NOT_STARTED, "2026-10-09T00:00:00Z"),
+                    self.sort_row("sentinel", "open", sessions.NOT_STARTED, "2026-10-01T00:00:00Z",
+                                  labels=["sentinel-label"])]
+            self.assertEqual(self.order(rows), ["sentinel", "plain"])
 
     # K1-r3: no pinned row leaves its live tier.
     def test_pinned_row_stays_inside_its_live_tier(self):

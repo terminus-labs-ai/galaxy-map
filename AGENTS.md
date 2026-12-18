@@ -22,7 +22,7 @@ Do not treat zero discovered tests as a passing feature validation layer.
   tracker writes are adding gmap:show, removing gmap:show when hiding a row,
   and creating session records; never status,
   assignee, closure or other labels.
-- No automatic task turn, prompt answers, native permission changes or task closure.
+- No automatic task turn, prompt answers, native permission changes or task closure. The one permitted first input is the user-initiated launch briefing: on a fresh start the user launched, gmap may inject the warmup briefing (spec FR 29 argv, FR 30 paste + Enter) or a launch link's prompt; the `w` toggle or `--no-warmup` launches bare.
 - Preserve unrelated processes, tmux sessions, workspace files and native histories.
 - One controller per root and one managed terminal per root/work identity.
 - No deferred event daemon, notification store, plugin framework or recovery system.

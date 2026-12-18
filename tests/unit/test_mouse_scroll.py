@@ -131,7 +131,10 @@ class WheelList(MouseRun):
         # The keys panel is drawn at full height; wheel events do not scroll it.
         self.assertEqual(frames[1], frames[2])
         self.assertEqual(frames[2], frames[3])
-        self.assertIn("Keys (? or Esc closes)", frames[3])
+        # FR 11 (gmap-155): the panel's first line ends with the running
+        # version, so match it as a prefix of the drawn row.
+        self.assertTrue(any(line.startswith("Keys (? or Esc closes)")
+                            for line in frames[3]), frames[3])
 
 
 class WheelOverlay(MouseRun):

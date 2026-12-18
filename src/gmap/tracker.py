@@ -1,4 +1,5 @@
 """Explicitly rooted live Beads reads, selections and session creation."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import os
@@ -11,6 +12,7 @@ import tomllib
 from gmap import errlog, sessions
 
 NONE_SELECTED = "No work selected: label records gmap:show; .gmap.yaml manifests group them (README Setup)"
+SHOWN = "open,in_progress,blocked,deferred,pinned,hooked"  # Every non-closed bd status.
 _reads = set()  # In-flight read children, so stopped_reads can terminate them (FR 24).
 _lock = threading.Lock()
 _stopped = False
@@ -137,12 +139,11 @@ def open_records(root):
 
 
 def children(root):
-    """Parent ID -> its children's records, every status: the sidebar's
-    expand markers and expanded rows.  One read of the whole ledger."""
-    # ponytail: reads every record each refresh; filter by the shown parents if ledgers grow huge.
+    """Parent ID -> its non-closed children's records: the sidebar's expand
+    markers and expanded rows (closed children are no longer listed)."""
     by_parent = {}
-    for record in validate(read(root, "list", "--all", "--flat", "--limit", "0",
-                                "--exclude-type", "decision")):
+    for record in validate(read(root, "list", "--flat", "--limit", "0",
+                                "--exclude-type", "decision", "--status", SHOWN)):
         if record.get("parent"):
             by_parent.setdefault(record["parent"], []).append(record)
     return by_parent
@@ -193,13 +194,30 @@ def create_assignee():
     return value
 
 
+def create_labels(label, extra=()):
+    """The full label set a picker create gives its record (gmap-50: the one
+    definition; sidebar builds its pending records with it too).  The topic's
+    scope label — during the tracker migration also carrying the matching
+    project: compatibility label (gmap-27) — then the sidebar visibility and
+    session pair, then the caller's labels."""
+    scope = [label]
+    rest = label[len("topic:"):]
+    if label.startswith("topic:") and rest.strip():
+        compat = "project:" + rest
+        if compat not in extra:
+            scope.append(compat)
+    return [*scope, "gmap:show", "gmap:session", *extra]
+
+
 def create(root, title, label, kind="task", labels=(), assignee=None):
     """Create a durable record (a task unless kind says) for the topic,
     selected for a native session, assigned to assignee, else per [tracker]
-    assignee (FR 34), else unassigned.  labels are added to the topic's."""
+    assignee (FR 34), else unassigned.  labels are added to the topic's.
+    During the tracker migration a topic: scope label also carries the
+    matching project: compatibility label (gmap-27)."""
     verify(root)
     assignee = assignee or create_assignee()
-    args = ["create", title, "-t", kind, "-l", ",".join([label, "gmap:show", "gmap:session", *labels])]
+    args = ["create", title, "-t", kind, "-l", ",".join(create_labels(label, labels))]
     if assignee is not None:
         args += ["-a", assignee]
     result = invoke(root, *args, readonly=False)
@@ -209,14 +227,28 @@ def create(root, title, label, kind="task", labels=(), assignee=None):
     return records[0]
 
 
-def selected(root):
-    records = read(root, "list", "--all", "--flat", "--limit", "0", "--label", "gmap:show",
-                   "--exclude-type", "decision")
-    wisps = read(root, "mol", "wisp", "list", "--all")
+def selected(root, live=None):
+    if live is None:
+        live = sessions.work_ids(root)
+    # Every bd call has a fixed cost over a slow link, so the wisp read and
+    # the closed live-session read overlap the list read instead of queueing
+    # behind it; covering every live ID keeps it independent of that read
+    # (dedupe-by-id already handles overlap) (gmap-164).
+    with ThreadPoolExecutor(2) as pool:
+        wisps_read = pool.submit(read, root, "mol", "wisp", "list", "--all")
+        extra_read = (pool.submit(read, root, "list", "--all", "--flat", "--limit", "0",
+                                  "--id", ",".join(sorted(live)), "--label", "gmap:show",
+                                  "--exclude-type", "decision")
+                      if live else None)
+        records = read(root, "list", "--flat", "--limit", "0", "--label", "gmap:show",
+                       "--exclude-type", "decision", "--status", SHOWN)
+        wisps = wisps_read.result()
+        extra = extra_read.result() if extra_read else []
+    if not isinstance(records, list) or not isinstance(extra, list):
+        raise ValueError("tracker: invalid record list")
+    records += extra
     if not isinstance(wisps, dict) or not isinstance(wisps.get("wisps"), list):
         raise ValueError("tracker: invalid live wisp response")
-    if not isinstance(records, list):
-        raise ValueError("tracker: invalid record list")
     for wisp in wisps["wisps"]:
         if not isinstance(wisp, dict) or not isinstance(wisp.get("id"), str):
             raise ValueError("tracker: invalid wisp identity")

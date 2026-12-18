@@ -149,7 +149,8 @@ keep running. Starts use the same operations as gmap start.
 
 Each fresh sidebar starts in active mode, showing only Alive, Exited and Unknown
 sessions. Press a to toggle all selected work; the header shows active or all.
-All mode omits closed work without a session.
+All mode omits closed work without a session. The refresh reads skip closed
+records too, except selected ones that still have a session in this root.
 The choice is not persisted. An empty active list shows `No active work. a: show / open`;
 n still opens the picker and launches work from that empty list.
 
@@ -192,7 +193,7 @@ and icon legend.
 | h | Hide the selected row unless its session is Alive |
 | v | Read the selected bead in the right pane (no session) |
 | / | Search by id or title across the whole ledger; Enter keeps the filter, Esc clears it |
-| → / ← | Show or hide the selected bead's children (one level) under it: a row with children shows ▸ in the topic column's last cell, ▾ when open. Children sort by status, then ID; closed ones are gray; a child with a session shows its state. ← from a child closes its parent's list |
+| → / ← | Show or hide the selected bead's children (one level) under it: a row with children shows ▸ in the topic column's last cell, ▾ when open. Only non-closed children list, sorted by status, then ID; a child with a session shows its state. ← from a child closes its parent's list |
 | Ctrl-d | Close the selected row's tmux session after a y confirmation |
 | ? | Toggle the keys panel and icon legend |
 | q | Detach this frontend client and quit its sidebar |
@@ -217,9 +218,14 @@ When a newer gmap is available, the main title ends with
 ` · Update: <quit key>, gmap` after the warmup segment — quit the sidebar and
 run `gmap` to pick it up. The sidebar records its running build at startup,
 compares it each `reconcile_seconds` with the build the `gmap` on PATH runs,
-and for a git install asks the repository's origin every 15 minutes on a
-background thread. Development runs (an editable install, the test suite)
-never check, a failed check stays silent, and gmap never restarts itself.
+and also contacts servers on its own: for a git install it asks the
+repository's origin, and for an index (PyPI) install it asks pypi.org for the
+newest release — each `update_check_seconds` (default 900 seconds) on a
+background thread. Set `update_check_seconds` under `[sidebar]` to change
+that cadence, or `0` to stop both network calls; the local installed check
+keeps running either way. Development runs (an editable install, the test
+suite) never check, a failed check stays silent, and gmap never restarts
+itself.
 
 Press h to remove only gmap:show from a Not started, Exited or Unknown row.
 The row leaves the list at once and the write runs in the background; writes
@@ -304,7 +310,9 @@ and prints the record's list line.
 In the record list, press + to enter a title. All printable characters, including
 q, are title text. Backspace edits it; Enter creates
 a durable task (assigned per [tracker] assignee, unassigned by default) with the topic label, gmap:show and gmap:session,
-then offers the harness keys. Esc or an empty title returns without creating.
+then offers the harness keys. During the tracker migration, a `topic:<name>`
+topic label also carries the matching `project:<name>` compatibility label on
+created records (already-present labels are never duplicated). Esc or an empty title returns without creating.
 The harness keys show at once while the create runs in the background; a
 harness chosen then shows a starting row that launches with the created ID once
 the create succeeds. Esc at the harness step launches nothing, and the create
@@ -761,8 +769,10 @@ The file to edit is `~/.claude/settings.json`. Devin reads user-level hooks from
 
 - Sessions started before installation keep screen-text detection until they are restarted: a harness reads its hooks when the session starts.
 - Codex and spctr are unaffected: they keep screen-text detection.
+- A reported `Running` or `Question` never hides a dialog. Once per refresh, gmap captures that pane's visible screen and checks it against its harness's blocked-dialog signature (the same signature screen detection uses, so an approval prompt, a choice picker and an MCP elicitation or form all count): a match shows ✋ Blocked, sorted with Question, and the warmup paste guard keeps out of it. No match — and a screen it cannot read — keeps the reported value; the capture never turns a row into a guess.
+- A hook never reports Blocked, and hooks miss an MCP elicitation or form: only the screen check above can see one. A row reported `Idle` or `Waiting` is therefore not captured, so a dialog that appears on such a row shows once the next hook event makes it `Running` or `Question`.
 - Stop: a turn whose last message ends in a short question (its last paragraph: at most 3 lines and 240 characters, no code, ending in `?`; trailing Markdown emphasis is ignored) shows Question, the same rule screen detection uses; any other finished turn shows Idle. Claude passes that message as `last_assistant_message`.
-- Esc: Claude runs no hook when you interrupt a turn with Esc, so the row stays Running (`▶`) until you send the next prompt.
+- Esc: Claude runs no hook when you interrupt a turn with Esc, so the row stays Running (`▶`) until you send the next prompt; if a dialog is on the screen meanwhile, the Blocked check above shows it.
 - A Claude row stays Running after its turn ends while background subagents are still working.
 - A Claude turn that ends with only background shells or monitors left (a build, a `tail`, a watch) shows Waiting (`⧗`): the session will wake by itself when they report, so it sorts with Running rather than Idle. A question at the end of the turn still shows Question.
 

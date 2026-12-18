@@ -165,7 +165,12 @@ else:
         records = [r for r in records if r.get("issue_type") not in excluded]
     if "--status" in sys.argv:
         statuses = sys.argv[sys.argv.index("--status") + 1].split(",")
-        records = [r for r in records if r["status"] in statuses]
+        records = [r for r in records if r.get("status") in statuses
+                   or any(key not in r for key in ("id", "title", "status"))]
+    if "--id" in sys.argv:
+        ids = sys.argv[sys.argv.index("--id") + 1].split(",")
+        records = [r for r in records if r.get("id") in ids
+                   or any(key not in r for key in ("id", "title", "status"))]
     if "--sort" in sys.argv:
         records = sorted(records, key=lambda r: r.get("updated_at", ""), reverse=True)
     print(json.dumps(records))

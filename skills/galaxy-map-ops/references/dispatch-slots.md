@@ -54,7 +54,7 @@ Run commands from the slot's tracker root.
 
    Create a `task` with the project's bead-creation command, label `topic:<topic>` plus any label the project requires, and `--body-file <scratch>/dispatch/<slot>.md`. Leave assignee, status, priority and due date at their defaults.
 5. **Write the launch prompt.** With your file tool, write The user's prompt verbatim to `<prompt_dir>/dispatch-<slot>.txt` (`[launch] prompt_dir` in `~/.config/gmap/config.toml`, default `~/artifacts/copy`). A prompt over 4000 characters becomes the single line `The prompt is in this bead's description; start from it.`
-6. **Launch.** Alias: the `[roots]` key whose path is this tracker root. Harness: the one the user names; otherwise the slot session's own harness when it has a `[harness.<h>]` table; otherwise ask which harness to use.
+6. **Launch** on the box you are running on, unless the user names another. Alias: the `[roots]` key whose path is this tracker root. Harness: the one the user names; otherwise the slot session's own harness when it has a `[harness.<h>]` table; otherwise ask which harness to use.
 
    ```sh
    gmap launch 'gmap://start/<alias>/<bead-id>?harness=<harness>&prompt=dispatch-<slot>'
