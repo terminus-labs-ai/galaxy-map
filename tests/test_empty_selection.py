@@ -51,15 +51,16 @@ class EmptySelection(Fixture):
         bar.refresh()
         self.assertTrue(bar.error)
         lines = self.draw(bar)
-        # gmap-151 (Wanted 2): the single error line ends with the pointer
-        # "see " + the log path; the 29-col pane (draw width 28) is too
-        # narrow for the whole line even with the head dropped entirely
-        # (the pointer alone is ~50+ cells, so "see " + the path cannot
-        # fully fit), so the head is truncated and the surviving fragment
-        # starts with "see " (the pane math guarantees no more than that
-        # plus part of the path).  The legacy head "Refresh failed" is
-        # what the old render pinned; it is gone by design.
-        self.assertTrue(any("see " in line for line in lines))
+        # gmap-151 (Wanted 2 / D pass 1 mandate): the pointer is wider than
+        # this 29-col pane (draw width 28), so the head is dropped
+        # entirely and the 28-cell slice is FRONT-clipped: it ends with
+        # the tail of the log path, never mid-path.  At this width the
+        # "see " label and the legacy head "Refresh failed" are both
+        # provably gone (the slice starts in the middle of the path);
+        # the drawn slice must terminate at the path's end.
+        self.assertTrue(any(line.endswith("gmap/errors.log") for line in lines),
+                        "the 28-cell slice ends at the tail of the log "
+                        "path, not mid-path")
         self.assertFalse(any("Refresh failed" in line for line in lines),
                          "the old head is not drawn on screen")
         self.assertNotIn("No work selected", " ".join(lines))
