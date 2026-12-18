@@ -183,7 +183,7 @@ and icon legend.
 | Key (sidebar focused) | Action |
 |---|---|
 | Up/Down or k/j, mouse click | Select a record and show its terminal |
-| Mouse wheel | Scroll the sidebar list and the agent window |
+| Mouse wheel | Scroll the sidebar list and the agent window; on the selected row without a session in the right pane, open and close that bead's card |
 | Enter | Focus the native terminal |
 | c / x / s | Start Claude / Codex, or choose a Spectre agent; the session takes the focus (not while a paste briefing is pending) |
 | n | Pick a topic and work record, then a harness |
@@ -250,7 +250,12 @@ be on PATH) with mouse-wheel scrolling.
 
 Press v to focus the card: arrows, PgUp/PgDn, `/` search and the wheel work at
 once, and its prompt line says so. q (or Esc Esc, where `less` supports
-`--lesskey-content`) closes it and returns focus to the sidebar. On a row with
+`--lesskey-content`) closes it and returns focus to the sidebar. The mouse wheel
+opens and closes the card too: a wheel event over the selected row while the
+pane shows its fallback details opens the card, and a wheel event over that same
+row while the card shows closes it and puts the details back; a wheel over the
+card itself stays `less`'s scrolling, and a row whose session is in the pane
+keeps the wheel for the list. On a row with
 a session, v shows the card in place of the terminal, its line names the
 session's agent and state (`Claude session: Idle`), and q puts the terminal
 back. Reading starts no session, writes no label and changes nothing in the

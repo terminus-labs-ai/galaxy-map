@@ -2207,6 +2207,23 @@ class Sidebar:
     self.key_lines = keys_lines(self.key_map, self.registry, self.warmup,
                                 version=(getattr(self, "update_start", None) or {}).get("version"))
 
+  def wheel_card(self):
+    """gmap-32: the wheel on the selected row cycles the bead card: fallback
+    details -> card -> fallback (the viewer's own q closes a card too).  True
+    when it toggled, False when the row shows a live session (then the wheel
+    stays the list scroll).  Reuses read and show: no new tracker or tmux read."""
+    row = self.selected()
+    if row is None or not row["record"].get("id"):
+      return False
+    if row["session"] and row["state"] != sessions.UNKNOWN:
+      return False  # A live session keeps the pane and the wheel.
+    if getattr(self, "_bead_view", None) is not None:
+      self._bead_view = None  # The card shows: show() puts the fallback details back.
+      self.show()
+    else:
+      self.read()
+    return True
+
   def mouse(self, row_y, state, x=0):
     """One mouse event: the wheel scrolls, a left press or click selects."""
     if state & (curses.BUTTON4_PRESSED | wheel_down()):
@@ -2217,6 +2234,8 @@ class Sidebar:
         self.picker_key(step)
       elif self.keys:
         pass  # The keys panel has no scrollable list.
+      elif row_y >= 1 and self.top + row_y - 1 == self.index and self.wheel_card():
+        pass  # gmap-32: the wheel on the selected session-less row cycles its card.
       else:
         self.wheel(-1 if step == curses.KEY_UP else 1)
     elif state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
