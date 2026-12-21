@@ -1071,12 +1071,18 @@ def status_all(root, work_ids):
   return results
 
 
-def start(root, record, folder, harness, agent=None, warmup=True, prompt=None):
+UNCERTAIN_LAUNCH = "tmux: uncertain launch; inspect owned pane before retry"
+
+
+def start(root, record, folder, harness, agent=None, warmup=True, prompt=None,
+          fresh_only=False):
   with controller(root):
-    return launch(root, record, folder, harness, agent, warmup, prompt)
+    return launch(root, record, folder, harness, agent, warmup, prompt,
+                  fresh_only=fresh_only)
 
 
-def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
+def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None,
+           fresh_only=False):
   """Start or reuse the owned terminal; the caller holds controller(root).
   Only a fresh start with `warmup` on carries the briefing (FR 28), followed
   by a launch link's `prompt` when one is given (launch links FR 10,
@@ -1085,12 +1091,21 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
   paste_briefing's keyword arguments (FR 30), which the caller runs once the
   controller lock is released.  With QUIET set, the briefing warnings ride
   under "warnings" (FR 30, 32).  A prompt launch of a harness that does not
-  inject carries the no-inject warning under "launch_warning" (FR 10)."""
+  inject carries the no-inject warning under "launch_warning" (FR 10).
+
+  When *fresh_only* is True (the detached-launch path), an existing session
+  raises the FR 11 refusal instead of returning it, so a session that appeared
+  between the CLI's pre-lock check and the lock acquisition still fails."""
   argv = native_command(harness, record, agent)
   existing = inspect(root, record["id"])
   if existing:
     if existing["state"] == UNKNOWN:
-      raise ValueError("tmux: uncertain launch; inspect owned pane before retry")
+      raise ValueError(UNCERTAIN_LAUNCH)
+    if fresh_only:
+      raise ValueError(
+          f"{record['id']} already has a session ({existing['state']},"
+          f" {existing['harness']}); open with: gmap open {record['id']}"
+      )
     return existing
   if record["status"] == "closed":
     raise ValueError("launch: closed record")

@@ -7,6 +7,11 @@ gmap-130 (FR 10, case-table row 240): the no-inject warning of an
 `launch: <harness> has no inject; prompt not delivered`; it no longer goes to
 stderr, since FR 14 reserves stderr for warmup warnings on a successful launch.
 
+gmap-128 (FR 11, AC1): the existing-session check runs under the controller
+lock inside sessions.launch(fresh_only=True), so a session that appears
+between the CLI's pre-lock check and lock acquisition still fails with the
+FR 11 error instead of reporting success.
+
 Boundaries substituted: the tracker (fixture `bd`, which logs every call to
 <root>/reads.log and keeps its records in <root>/data.json), tmux (a private
 socket), the native harnesses (fixture executables that record their argv or
@@ -18,13 +23,13 @@ import contextlib
 import io
 import json
 import os
-import sys
 import subprocess
+import sys
 import time
 from pathlib import Path
 from unittest import mock
 
-from gmap import cli, sessions
+from gmap import cli, links, sessions
 from tests.fixtures import Fixture
 
 # One JSON line per start: the argv, and every record's labels at that moment
@@ -346,3 +351,90 @@ class ExistingSession(DetachedFixture):
         self.assert_refused(session, link("harness=claude&" + TEXT))
         self.assertEqual(self.updates(), [])
         self.assertEqual(self.labels("work-a"), ["project:a"])
+
+
+class RaceCondition(DetachedFixture):
+    """AC1/gmap-128: a session that appears after the CLI's pre-lock check but
+    before sessions.start acquires the lock must still fail with the FR 11
+    error (exit 1, no session started), not report success."""
+
+    def test_fresh_only_raises_when_session_appears_under_lock(self):
+        """Simulate the race: no session at pre-lock check time, but a session
+        exists by the time sessions.start(fresh_only=True) acquires the lock.
+        The under-lock check in launch() must raise the FR 11 error."""
+        record = self.records[0]  # work-a, open, has gmap:show
+        folder = {"path": self.root / "a", "name": "A", "label": "project:a"}
+
+        # First, create a real session so there IS one to find under the lock.
+        result = subprocess.run(
+            [self.gmap, "start", "work-a", "--harness", "claude"],
+            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        session = sessions.inspect(self.root, "work-a")
+        self.assertIsNotNone(session)
+        self.assertEqual(session["state"], "Alive")
+
+        # Now call sessions.start with fresh_only=True: the under-lock check
+        # must see the existing session and raise the FR 11 error, not reuse it.
+        with self.assertRaises(ValueError) as ctx:
+            sessions.start(self.root, record, folder, "claude", fresh_only=True)
+        self.assertIn("already has a session", str(ctx.exception))
+        self.assertIn("work-a", str(ctx.exception))
+        self.assertIn("Alive", str(ctx.exception))
+
+    def test_fresh_only_false_reuses_existing_session(self):
+        """gmap start (fresh_only=False) still reuses an existing session."""
+        record = self.records[0]
+        folder = {"path": self.root / "a", "name": "A", "label": "project:a"}
+
+        result = subprocess.run(
+            [self.gmap, "start", "work-a", "--harness", "claude"],
+            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first = sessions.inspect(self.root, "work-a")
+
+        # gmap start (not launch) should reuse, not raise.
+        reused = sessions.start(self.root, record, folder, "claude")
+        self.assertEqual(reused["pane"], first["pane"])
+
+    def test_uncertain_launch_literal_appears_once_in_src(self):
+        """AC2: the uncertain-launch error message appears in exactly one
+        place in src/gmap/*.py (the UNCERTAIN_LAUNCH constant in sessions.py),
+        not duplicated in links.py."""
+        import glob
+        src_dir = Path(__file__).resolve().parents[2] / "src" / "gmap"
+        literal = "tmux: uncertain launch; inspect owned pane before retry"
+        occurrences = []
+        for path in sorted(src_dir.glob("*.py")):
+            text = path.read_text()
+            count = text.count(literal)
+            if count:
+                occurrences.append((path.name, count))
+        # The literal must appear exactly once total across all src/gmap/*.py.
+        total = sum(count for _, count in occurrences)
+        self.assertEqual(total, 1,
+                         f"'uncertain launch' literal found {total} times in "
+                         f"{occurrences}, expected exactly 1")
+        # And it must be in sessions.py (the canonical location).
+        self.assertIn("sessions.py", [name for name, _ in occurrences])
+
+    def test_launch_fresh_only_rejects_unknown_session(self):
+        """FR 12: an Unknown-state session under fresh_only raises the
+        uncertain-launch error, not the FR 11 already-has-a-session error."""
+        record = self.records[0]
+        folder = {"path": self.root / "a", "name": "A", "label": "project:a"}
+
+        # Create a session, then make it Unknown by clearing the ready tag.
+        result = subprocess.run(
+            [self.gmap, "start", "work-a", "--harness", "claude"],
+            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        session = sessions.inspect(self.root, "work-a")
+        sessions.tmux("set-option", "-p", "-t", session["pane"], "@gmap-ready", "unknown")
+
+        with self.assertRaises(ValueError) as ctx:
+            sessions.start(self.root, record, folder, "claude", fresh_only=True)
+        self.assertEqual(str(ctx.exception), sessions.UNCERTAIN_LAUNCH)
+
+        # Cleanup: kill the session.
+        sessions.tmux("kill-session", "-t", session["name"])
