@@ -21,6 +21,7 @@ import curses
 import os
 import tempfile
 from concurrent.futures import Future
+from contextlib import nullcontext
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import call, patch
@@ -262,22 +263,30 @@ class PickerLoading(TestCase):
 
     # -- gmap-43: a failed read stays visible across the title-step Esc -------
     def test_failed_read_stays_visible_after_the_title_step_esc(self):
-        for error in (OSError("candidates down"), ValueError("tracker: bad candidates")):
-            with self.subTest(error=type(error).__name__):
-                self.reset()
-                bar = self.settled()
-                self.errors["project:a"] = error
-                # '+' advances record -> title while the read is loading; the
-                # failed read then leaves the title step showing its error, and
-                # Esc back to the record step must keep that error visible.
-                self.drive(bar, "n", ENTER, "+", self.snap, DRAIN, self.snap, ESC, self.snap)
-                loading, failed, at_record = self.snaps
-                self.assert_step(loading, "New: title", "'+' advances before the read completes")
-                self.assertNotIn(LOADING, failed, "the finished read ends loading…")
-                self.assertIn(str(error), failed, "the failure shows on the title step")
-                self.assertIn(str(error), at_record, "the failure stays visible on the frame after Esc")
-                self.assert_step(at_record, RECORD_STEP, "that frame is the record step")
-                self.assert_reads_off_the_loop()
+        for remap in (None, "*"):
+            for error in (OSError("candidates down"), ValueError("tracker: bad candidates")):
+                with self.subTest(error=type(error).__name__, remap=remap):
+                    self.reset()
+                    keys, registry, warnings = sidebar.harnesses.load()
+                    if remap is not None:
+                        keys = dict(keys, create=remap)
+                    load = patch("gmap.sidebar.harnesses.load",
+                                 return_value=(keys, registry, warnings)) if remap else nullcontext()
+                    with load:
+                        bar = self.settled()
+                        self.errors["project:a"] = error
+                        create = bar.key_map["create"]
+                        # The effective create key advances record -> title while the read is loading; the
+                        # failed read then leaves the title step showing its error, and
+                        # Esc back to the record step must keep that error visible.
+                        self.drive(bar, "n", ENTER, create, self.snap, DRAIN, self.snap, ESC, self.snap)
+                    loading, failed, at_record = self.snaps
+                    self.assert_step(loading, "New: title", f"{create!r} advances before the read completes")
+                    self.assertNotIn(LOADING, failed, "the finished read ends loading…")
+                    self.assertIn(str(error), failed, "the failure shows on the title step")
+                    self.assertIn(str(error), at_record, "the failure stays visible on the frame after Esc")
+                    self.assert_step(at_record, RECORD_STEP, "that frame is the record step")
+                    self.assert_reads_off_the_loop()
 
     # -- B3: Esc while loading -----------------------------------------------
     def test_esc_while_loading_returns_to_the_topic_list(self):
