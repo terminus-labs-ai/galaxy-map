@@ -828,6 +828,8 @@ class Sidebar:
     self.confirm = None
     self.query, self.searching = "", False  # The / search over the work list.
     self.ledger = False  # a's third state: first-level open records of the ledger.
+    self.pane_width = WIDTH  # Sidebar pane width; the user's divider drag updates it.
+    self._window_cols = None  # Last seen window width, to tell a drag from a window resize.
     self.warmup = True  # FR 31: per sidebar run, kept across refreshes.
     self._pastes = []  # FR 30: pending pastes of this run's starts, polled by run().
     self._tokens = set()  # FR 26: unknown-token warnings already shown this run.
@@ -1756,7 +1758,7 @@ class Sidebar:
       if not pane or self.viewer in sessions.tmux("list-panes", "-t", pane, "-F", "#{pane_id}").split():
         raise
     self.viewer = split_viewer(pane, *command)
-    sessions.tmux("resize-pane", "-t", pane, "-x", str(WIDTH))
+    sessions.tmux("resize-pane", "-t", pane, "-x", str(self.pane_width))
 
   def read(self, record=None):
     """v: the whole bead (description, notes, comments) in the right pane,
@@ -2559,8 +2561,23 @@ class Sidebar:
         self.keys = False
         actions[key]()
       elif key == curses.KEY_RESIZE and os.environ.get("TMUX_PANE"):
+        pane = os.environ["TMUX_PANE"]
         try:  # gmap-47: a failed resize keeps the loop; the next resize retries.
-          sessions.tmux("resize-pane", "-t", os.environ["TMUX_PANE"], "-x", str(WIDTH))
+          try:
+            # A divider drag redistributes width between the panes without
+            # changing the window width; adopt the new pane width so the drag
+            # sticks. A terminal/window resize changes the window width: keep the
+            # user's pane_width across it instead. window_width (unlike
+            # client_width) is always set, even with no client attached.
+            win, width = map(int, sessions.tmux(
+              "display-message", "-p", "-t", pane, "#{window_width} #{pane_width}"
+            ).split())
+            if win == self._window_cols and width != self.pane_width:
+              self.pane_width = width
+            self._window_cols = win
+          except ValueError:
+            pass  # No readable size: fall back to re-pinning the known width.
+          sessions.tmux("resize-pane", "-t", pane, "-x", str(self.pane_width))
         except ValueError as exc:
           self.message = str(exc)
 
