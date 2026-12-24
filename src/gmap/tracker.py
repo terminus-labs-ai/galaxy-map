@@ -13,6 +13,7 @@ from gmap import sessions
 
 NONE_SELECTED = "No work selected: label records gmap:show; .gmap.yaml manifests group them (README Setup)"
 SHOWN = "open,in_progress,blocked,deferred,pinned,hooked"  # Every non-closed bd status.
+OPEN_VIEW = "open,in_progress,blocked,deferred,pinned"  # Open-view/search and picker reads: every non-closed status except hooked (gmap-163).
 _reads = set()  # In-flight read children, so stopped_reads can terminate them (FR 24).
 _lock = threading.Lock()
 _stopped = False
@@ -124,14 +125,14 @@ def candidates(root, label):
     """Read active non-decision records of a topic, newest updated first."""
     return validate(read(root, "list", "--flat", "--limit", "0", "--label", label,
                          "--exclude-type", "decision",
-                         "--status", "open,in_progress,blocked,deferred", "--sort", "updated"))
+                         "--status", OPEN_VIEW, "--sort", "updated"))
 
 
 def open_records(root):
     """Every active non-decision record of the ledger, selected or not: the
     open view and the / search read them (each record carries its parent)."""
     return validate(read(root, "list", "--flat", "--limit", "0", "--exclude-type", "decision",
-                         "--status", "open,in_progress,blocked,deferred", "--sort", "updated"))
+                         "--status", OPEN_VIEW, "--sort", "updated"))
 
 
 def children(root):

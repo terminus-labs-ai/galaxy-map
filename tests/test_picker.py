@@ -55,7 +55,7 @@ class Picker(Fixture):
         self.assertEqual(call[call.index("list"):], ["list", "--flat", "--limit", "0", "--label",
                                                    "project:a", "--exclude-type", "decision",
                                                    "--status",
-                                                   "open,in_progress,blocked,deferred", "--sort", "updated"])
+                                                   "open,in_progress,blocked,deferred,pinned", "--sort", "updated"])
 
     def test_candidate_read_survives_interloping_background_read(self):
         # gmap-157 regression (Requirement 1.2): trailing reads logged by
