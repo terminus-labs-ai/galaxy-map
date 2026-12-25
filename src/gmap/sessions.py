@@ -714,7 +714,9 @@ def work_ids(root):
   are left out."""
   works = set()
   for row in list_panes():
-    if len(row) == 12 and row[2] == json.dumps(str(root)):
+    # The tag indices (0..10) are stable; a row from a read that pre-dates
+    # the agent field (11 fields) still names its root and work.
+    if len(row) >= 11 and row[2] == json.dumps(str(root)):
       try:
         work = json.loads(row[3])
       except ValueError:
