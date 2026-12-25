@@ -340,6 +340,128 @@ def stop_scope(unit):
     raise ValueError(f"systemctl: {result.stderr.strip()}")
 
 
+def snapshot_path():
+  """The session snapshot file: $XDG_STATE_HOME/gmap/sessions.json (default
+  ~/.local/state), resolved fresh per call like config_path()."""
+  return (
+    Path(
+      os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state"))
+    )
+    / "gmap"
+    / "sessions.json"
+  )
+
+
+def snapshot_read():
+  """The snapshot's session entries.  A missing or corrupt file reads as no
+  sessions (AC 8): the sidebar must run without a snapshot.  Any other IO
+  failure raises ValueError naming the path, like sessions.tmux."""
+  try:
+    text = snapshot_path().read_bytes().decode("utf-8")
+  except (FileNotFoundError, UnicodeDecodeError):
+    return []
+  except OSError as exc:
+    raise ValueError(f"snapshot: cannot read {snapshot_path()}") from exc
+  try:
+    data = json.loads(text)
+  except (ValueError, UnicodeDecodeError):
+    return []
+  sessions_list = data.get("sessions") if isinstance(data, dict) else None
+  return sessions_list if isinstance(sessions_list, list) else []
+
+
+def snapshot_write(entries):
+  """Write the entries as {"version": 1, "sessions": [...]} to a 0600 file
+  atomically: a dot-named temporary (which a concurrent reader never takes
+  for the snapshot) renamed into place, the links.py pattern.  A failure
+  raises ValueError naming the path and leaves no partial file."""
+  path = snapshot_path()
+  temporary = path.with_name("." + path.name + ".tmp")
+  try:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(
+      temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW, 0o600
+    )
+    with os.fdopen(fd, "w", encoding="utf-8") as file:
+      json.dump(dict(version=1, sessions=entries), file)
+    os.replace(temporary, path)
+  except OSError as exc:
+    try:
+      temporary.unlink()
+    except OSError:
+      pass
+    raise ValueError(f"snapshot: cannot write {path}") from exc
+
+
+def snapshot_upsert(entry):
+  """Insert or replace the entry keyed on (root, work_id)."""
+  entries = [
+    held
+    for held in snapshot_read()
+    if not (
+      isinstance(held, dict)
+      and held.get("root") == entry["root"]
+      and held.get("work_id") == entry["work_id"]
+    )
+  ]
+  entries.append(entry)
+  snapshot_write(entries)
+
+
+def snapshot_remove(root, work_id):
+  """Drop the (root, work_id) entry; an absent entry is a no-op."""
+  root = str(root)
+  snapshot_write(
+    [
+      held
+      for held in snapshot_read()
+      if not (
+        isinstance(held, dict)
+        and held.get("root") == root
+        and held.get("work_id") == work_id
+      )
+    ]
+  )
+
+
+def snapshot_sync(root, rows):
+  """One snapshot refresh over a batched read_panes row list: every live
+  owned pane of this root upserts its entry (root, work ID, harness, agent),
+  entries of panes not in the read survive (a directly killed pane's entry
+  waits for its own removal), and rows failing the ownership check
+  (_session's tag rules) are skipped."""
+  from gmap import harnesses
+
+  fresh = {}
+  for row in rows:
+    if len(row) != 12 or row[2] != json.dumps(str(root)):
+      continue
+    try:
+      work_id = json.loads(row[3])
+    except ValueError:
+      continue
+    if (
+      not isinstance(work_id, str)
+      or not work_id
+      or work_id == "controller"
+      or work_id.startswith("\0")
+      or not harnesses.NAME_RULE.match(row[4])
+    ):
+      continue
+    fresh[(str(root), work_id)] = dict(
+      root=str(root), work_id=work_id, harness=row[4], agent=row[11] or None
+    )
+  kept = [
+    held
+    for held in snapshot_read()
+    if not (
+      isinstance(held, dict)
+      and (held.get("root"), held.get("work_id")) in fresh
+    )
+  ]
+  snapshot_write(kept + list(fresh.values()))
+
+
 def ps(*args):
   try:
     return subprocess.run(
@@ -427,7 +549,8 @@ def cleanup(root, work_id, session, kill):
   """Close the work's session through kill() (called exactly once; its
   ValueError propagates) and return the status-line suffix, never raising
   after a successful kill.  Linux stops the work's scope after the kill;
-  darwin reads its candidates while the pane is alive, kills, then sweeps."""
+  darwin reads its candidates while the pane is alive, kills, then sweeps.
+  The work's snapshot entry is dropped once the kill succeeded."""
   system = platform()
   if system == "darwin":
     pane_pid = int(session["pid"]) if session["state"] == "Alive" else None
@@ -436,20 +559,26 @@ def cleanup(root, work_id, session, kill):
     except ValueError as exc:
       candidates = exc
   kill()
+  try:
+    snapshot_remove(root, work_id)
+  except ValueError as exc:
+    suffix = f"; {exc}"
+  else:
+    suffix = ""
   if system == "linux":
     try:
       stop_scope(scope_unit(identity(root, work_id)))
     except ValueError as exc:
-      return f"; scope stop failed: {exc}"
+      return suffix + f"; scope stop failed: {exc}"
   elif system == "darwin":
     if isinstance(candidates, ValueError):
-      return f"; sweep failed: {candidates}"
+      return suffix + f"; sweep failed: {candidates}"
     killed, survivors = sweep(candidates)
     if survivors:
-      return f"; {len(survivors)} owned processes still running: {_pids(survivors)}"
+      return suffix + f"; {len(survivors)} owned processes still running: {_pids(survivors)}"
     if killed:
-      return f"; swept {len(killed)} processes"
-  return ""
+      return suffix + f"; swept {len(killed)} processes"
+  return suffix
 
 
 @contextmanager
@@ -521,7 +650,7 @@ def read_panes():
       (
         "#{pane_id}\t#{session_name}\t#{@gmap-root}\t#{@gmap-work}\t"
         "#{@gmap-harness}\t#{@gmap-workspace}\t#{@gmap-ready}\t#{pane_dead}\t#{pane_pid}\t#{session_id}\t"
-        "#{@gmap-activity}"
+        "#{@gmap-activity}\t#{@gmap-agent}"
       ),
     ),
     capture_output=True,
@@ -580,6 +709,7 @@ def _session(pane, row, root, work_id):
     workspace=folder,
     harness=tags["harness"],
     hook=row[10],
+    agent=row[11] or None,
   )
 
 
@@ -589,7 +719,9 @@ def work_ids(root):
   are left out."""
   works = set()
   for row in list_panes():
-    if len(row) == 11 and row[2] == json.dumps(str(root)):
+    # The tag indices (0..10) are stable; a row from a read that pre-dates
+    # the agent field (11 fields) still names its root and work.
+    if len(row) >= 11 and row[2] == json.dumps(str(root)):
       try:
         work = json.loads(row[3])
       except ValueError:
@@ -605,7 +737,7 @@ def _matches(rows, root, work_id):
   return [
     row
     for row in rows
-    if len(row) == 11
+    if len(row) == 12
     and (row[1] == name or row[2:4] == [json.dumps(str(root)), json.dumps(work_id)])
   ]
 
@@ -1186,6 +1318,9 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None,
         harness=harness,
         workspace=json.dumps(str(cwd)),
         ready="unknown",
+        # An agent-less launch leaves @gmap-agent unset (an unset option
+        # must stay unset, not be written empty).
+        **({"agent": agent} if agent is not None else {}),
       ).items()
       for part in (";", "set-option", "-p", "-t", reserved, "@gmap-" + key, value)
     ],
