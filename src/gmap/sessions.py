@@ -357,8 +357,8 @@ def snapshot_read():
   sessions (AC 8): the sidebar must run without a snapshot.  Any other IO
   failure raises ValueError naming the path, like sessions.tmux."""
   try:
-    text = snapshot_path().read_text(encoding="utf-8")
-  except FileNotFoundError:
+    text = snapshot_path().read_bytes().decode("utf-8")
+  except (FileNotFoundError, UnicodeDecodeError):
     return []
   except OSError as exc:
     raise ValueError(f"snapshot: cannot read {snapshot_path()}") from exc
@@ -559,21 +559,26 @@ def cleanup(root, work_id, session, kill):
     except ValueError as exc:
       candidates = exc
   kill()
-  snapshot_remove(root, work_id)
+  try:
+    snapshot_remove(root, work_id)
+  except ValueError as exc:
+    suffix = f"; {exc}"
+  else:
+    suffix = ""
   if system == "linux":
     try:
       stop_scope(scope_unit(identity(root, work_id)))
     except ValueError as exc:
-      return f"; scope stop failed: {exc}"
+      return suffix + f"; scope stop failed: {exc}"
   elif system == "darwin":
     if isinstance(candidates, ValueError):
-      return f"; sweep failed: {candidates}"
+      return suffix + f"; sweep failed: {candidates}"
     killed, survivors = sweep(candidates)
     if survivors:
-      return f"; {len(survivors)} owned processes still running: {_pids(survivors)}"
+      return suffix + f"; {len(survivors)} owned processes still running: {_pids(survivors)}"
     if killed:
-      return f"; swept {len(killed)} processes"
-  return ""
+      return suffix + f"; swept {len(killed)} processes"
+  return suffix
 
 
 @contextmanager
