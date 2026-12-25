@@ -94,6 +94,7 @@ class SessionSnapshot(Fixture):
         data = json.loads(self.snapshot().read_text(encoding="utf-8"))
         self.assertEqual(set(data), {"version", "sessions"})
         self.assertEqual(data["version"], 1)
+        self.assertEqual(len(data["sessions"]), 2)
         entries = {entry["work_id"]: entry for entry in data["sessions"]}
         self.assertEqual(set(entries), {"work-a", "work-b"})
         self.assertEqual(entries["work-a"],
