@@ -152,8 +152,8 @@ for line in sys.stdin:
         self.assertIn("spectre", listing)
         self.assertIn("miranda", listing)
         os.write(fd, b"q")
-        self.wait_screen(lambda t: "Galaxy Map" in t and "work-a" in t,
-                         "back to the work list")
+        self.wait_screen(lambda t: "Galaxy Map" in t and "enter select" in self.footer(t),
+                         "restore list closed; main help restored")
         os.write(fd, b"q")
         self.assertEqual(self.exit_code(pid), 0)
 
