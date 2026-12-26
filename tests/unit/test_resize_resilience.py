@@ -156,6 +156,43 @@ class ResizeLoop(TestCase):
     bar.run(screen)
     self.assertEqual(len(calls("resize-pane")), 1)
 
+  def drag_run(self, sizes):
+    """A subprocess fake that answers display-message with scripted
+    "window_width pane_width" strings and records every resize-pane -x width."""
+    repins = []
+    feed = iter(sizes)
+
+    def run(argv, **kwargs):
+      CALLS.append(("run", list(argv)))
+      if argv[0] == "tmux" and argv[1] == "display-message":
+        return subprocess.CompletedProcess(argv, 0, next(feed, sizes[-1]), "")
+      if argv[0] == "tmux" and argv[1] == "resize-pane":
+        repins.append(argv[argv.index("-x") + 1])
+      return subprocess.CompletedProcess(argv, 0, "", "")
+
+    self.enterContext(patch("gmap.sidebar.subprocess.run", side_effect=run))
+    return repins
+
+  def test_divider_drag_width_is_adopted(self):
+    """A pane resize that leaves the window width unchanged is the user
+    dragging the divider: its width is adopted and re-pinned, so it sticks."""
+    repins = self.drag_run(["200 70"])  # window still 200, pane dragged to 70.
+    bar = self.sidebar()
+    bar._window_cols = 200  # the window width seen before the drag
+    bar.run(Screen([curses.KEY_RESIZE, "q"]))
+    self.assertEqual(bar.pane_width, 70)
+    self.assertEqual(repins[-1], "70")
+
+  def test_window_resize_keeps_the_pinned_width(self):
+    """A resize that changes the window width is a terminal resize, not a drag:
+    the pane_width (default WIDTH) is kept and re-pinned, not overwritten."""
+    repins = self.drag_run(["150 40"])  # window shrank 200->150; pane squeezed.
+    bar = self.sidebar()
+    bar._window_cols = 200
+    bar.run(Screen([curses.KEY_RESIZE, "q"]))
+    self.assertEqual(bar.pane_width, sidebar.WIDTH)
+    self.assertEqual(repins[-1], str(sidebar.WIDTH))
+
   def test_other_tmux_failures_still_propagate(self):
     """AC2: a tmux failure from the open action (its select-pane, on the
     viewer path) is not swallowed — it escapes run() exactly as before; only
