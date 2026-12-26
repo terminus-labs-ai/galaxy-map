@@ -30,6 +30,7 @@ ACTIONS = {
   "warmup": "w",  # FR 31: the sidebar's warmup toggle.
   "view": "v",  # Read the whole bead in the right pane, no session.
   "search": "/",  # Filter the work list by id or title.
+  "restore": "u",  # Open the restore list when snapshot candidates exist.
 }
 
 # FR 5: a harness name, and FR 12's session-tag rule, is lowercase ASCII
