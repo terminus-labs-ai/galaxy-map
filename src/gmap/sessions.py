@@ -462,6 +462,28 @@ def snapshot_sync(root, rows):
   snapshot_write(kept + list(fresh.values()))
 
 
+def restore_candidates(root, entries):
+  """The snapshot entries this root can restore: an entry is a candidate
+  when it belongs to this root and its session has no live owned pane
+  (inspect reads as None).  Entries of another root and entries whose
+  session is still alive never appear."""
+  root = str(root)
+  candidates = []
+  for entry in entries:
+    if not isinstance(entry, dict) or entry.get("root") != root:
+      continue
+    work_id = entry.get("work_id")
+    if not isinstance(work_id, str) or not work_id:
+      continue
+    try:
+      live = inspect(root, work_id)
+    except ValueError:
+      continue  # An unverifiable pane is not proof of a dead session.
+    if live is None:
+      candidates.append(entry)
+  return candidates
+
+
 def ps(*args):
   try:
     return subprocess.run(
