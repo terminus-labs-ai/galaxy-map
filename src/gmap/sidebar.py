@@ -1410,8 +1410,13 @@ class Sidebar:
     reads are routed through it row by row."""
     if sessions.status is _status:
       results = sessions.status_all(self.root, [row["record"]["id"] for row in rows])
-      return [(row,) + results[row["record"]["id"]] for row in rows]
-    return [(row,) + sessions.status(self.root, row["record"]["id"]) for row in rows]
+      values = [results[row["record"]["id"]] for row in rows]
+    else:
+      values = [sessions.status(self.root, row["record"]["id"]) for row in rows]
+    warning = sessions.take_snapshot_warning(self.root)
+    if warning:
+      self.message = warning
+    return [(row,) + value for row, value in zip(rows, values)]
 
   def reconcile_sessions(self, selected, apply=True):
     """FR 13/FR 15: one batched tmux read over the full selected dataset,
@@ -1425,6 +1430,7 @@ class Sidebar:
     sync keeps the list the sidebar holds (and the frozen tests capture)
     authoritative across the reconciliation: surviving rows keep their
     identity, new rows are appended, dropped rows vanish."""
+    sessions.take_snapshot_warning(self.root)  # A stale read's warning is superseded.
     try:
       # The full selected dataset from the bead track (work_rows over
       # tracker.selected): records selected outside gmap reach

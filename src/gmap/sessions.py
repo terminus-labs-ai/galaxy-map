@@ -484,6 +484,32 @@ def restore_candidates(root, entries):
   return candidates
 
 
+# Snapshot IO failures are kept until the sidebar's next status update.  The
+# read helpers cannot return a warning without changing their established
+# (rows, error) contract; a failed merge must not become a tmux read failure.
+_snapshot_warnings = {}
+_snapshot_warned = set()
+
+
+def _merge_snapshot(root, rows):
+  """Merge one successful read, reporting an IO failure once per failure run."""
+  key = str(root)
+  try:
+    snapshot_sync(root, rows)
+  except ValueError as exc:
+    if key not in _snapshot_warned:
+      _snapshot_warnings[key] = str(exc)
+      _snapshot_warned.add(key)
+  else:
+    # A later failure after a successful retry is a new warning episode.
+    _snapshot_warned.discard(key)
+
+
+def take_snapshot_warning(root):
+  """Return and clear this root's pending snapshot IO warning, if any."""
+  return _snapshot_warnings.pop(str(root), "")
+
+
 def ps(*args):
   try:
     return subprocess.run(
@@ -647,14 +673,15 @@ def _read_failure(message):
   return ReportedFailure(f"tmux: cannot verify ownership: {message}")
 
 
-def list_panes():
+def list_panes(root=None):
   """The read's rows under the base folding rules: a failed read contributes
-  no rows, exactly as inspect has always seen it."""
-  rows, error = read_panes()
+  no rows, exactly as inspect has always seen it.  A root enables the
+  refresh merge without changing the raw read's public signature."""
+  rows, error = read_panes(root)
   return [] if error else rows
 
 
-def read_panes():
+def read_panes(root=None):
   """One batched list-panes read over every session: pane ID, session name,
   the ownership tags, pane state, the session's live-pane count and the
   hook-reported activity, so a batched verification needs only this single
@@ -663,7 +690,7 @@ def read_panes():
   ("no server running") carries its message up as the distinct failure the
   callers report once per read, a missing socket directory is the plain
   empty read, and any other failure carries its raw message for the caller
-  to report."""
+  to report.  A root enables the refresh merge after a successful read."""
   result = subprocess.run(
     command(
       "list-panes",
@@ -687,7 +714,10 @@ def read_panes():
     if "No such file" in message:
       return [], ""
     return [], message
-  return [row.split("\t") for row in result.stdout.splitlines()], ""
+  rows = [row.split("\t") for row in result.stdout.splitlines()]
+  if root is not None:
+    _merge_snapshot(root, rows)
+  return rows, ""
 
 
 def _state(dead, pid, ready):
@@ -740,7 +770,7 @@ def work_ids(root):
   list-panes read (a failed read reads as no sessions); internal identities
   are left out."""
   works = set()
-  for row in list_panes():
+  for row in list_panes(root):
     # The tag indices (0..10) are stable; a row from a read that pre-dates
     # the agent field (11 fields) still names its root and work.
     if len(row) >= 11 and row[2] == json.dumps(str(root)):
@@ -787,7 +817,7 @@ def inspect(root, work_id):
   """The owned session for one work ID (base folding rules: an unverifiable
   match raises, a failed read reads as no session); open and launch build on
   this."""
-  rows = list_panes()
+  rows = list_panes(root)
   matches = _matches(rows, root, work_id)
   if not matches:
     return None
@@ -1158,7 +1188,7 @@ def _load_registry():
 
 def status(root, work_id):
   """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable.  Ownership uncertainty folds into Unknown as always (the per-row probe keeps its inspect seam); a failed batched read is reported instead of folded, so the operator paths exit nonzero with a message and no traceback (FR 13 failure outcomes)."""
-  rows, error = read_panes()
+  rows, error = read_panes(root)
   if error:
     raise _read_failure(error)
   try:
@@ -1190,7 +1220,7 @@ def status_all(root, work_ids):
   unreachable tmux server raises ValueError once per batched read, the same
   outcome the per-row probe reports."""
   results = {}
-  rows, error = read_panes()
+  rows, error = read_panes(root)
   if error:
     # Same distinct outcome as the per-row probe's read failure: reported
     # once per batched read.

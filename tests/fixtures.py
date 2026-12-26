@@ -76,6 +76,12 @@ class Fixture(TestCase):
         self.old_env = dict(os.environ)
         os.environ.clear()
         os.environ.update(self.env)
+        # gmap-186: the refresh merge writes the snapshot on every successful
+        # pane read.  Keep that IO inside this test's temporary state directory;
+        # tests with their own snapshot pin replace it after setUp.
+        self.fixture_state_dir = Path(self.temp.name) / "state"
+        self.env["XDG_STATE_HOME"] = str(self.fixture_state_dir)
+        os.environ["XDG_STATE_HOME"] = str(self.fixture_state_dir)
         # Spectre agents are discovered from $SR2_HOME/agents (gmap.sessions);
         # point it at a fixture roster so no test reads the developer's ~/.sr2.
         self.sr2_home = Path(self.temp.name) / "sr2-home"
