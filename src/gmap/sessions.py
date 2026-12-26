@@ -462,6 +462,54 @@ def snapshot_sync(root, rows):
   snapshot_write(kept + list(fresh.values()))
 
 
+def restore_candidates(root, entries):
+  """The snapshot entries this root can restore: an entry is a candidate
+  when it belongs to this root and its session has no live owned pane
+  (inspect reads as None).  Entries of another root and entries whose
+  session is still alive never appear."""
+  root = str(root)
+  candidates = []
+  for entry in entries:
+    if not isinstance(entry, dict) or entry.get("root") != root:
+      continue
+    work_id = entry.get("work_id")
+    if not isinstance(work_id, str) or not work_id:
+      continue
+    try:
+      live = inspect(root, work_id)
+    except ValueError:
+      continue  # An unverifiable pane is not proof of a dead session.
+    if live is None:
+      candidates.append(entry)
+  return candidates
+
+
+# Snapshot IO failures are kept until the sidebar's next status update.  The
+# read helpers cannot return a warning without changing their established
+# (rows, error) contract; a failed merge must not become a tmux read failure.
+_snapshot_warnings = {}
+_snapshot_warned = set()
+
+
+def _merge_snapshot(root, rows):
+  """Merge one successful read, reporting an IO failure once per failure run."""
+  key = str(root)
+  try:
+    snapshot_sync(root, rows)
+  except ValueError as exc:
+    if key not in _snapshot_warned:
+      _snapshot_warnings[key] = str(exc)
+      _snapshot_warned.add(key)
+  else:
+    # A later failure after a successful retry is a new warning episode.
+    _snapshot_warned.discard(key)
+
+
+def take_snapshot_warning(root):
+  """Return and clear this root's pending snapshot IO warning, if any."""
+  return _snapshot_warnings.pop(str(root), "")
+
+
 def ps(*args):
   try:
     return subprocess.run(
@@ -625,10 +673,20 @@ def _read_failure(message):
   return ReportedFailure(f"tmux: cannot verify ownership: {message}")
 
 
-def list_panes():
-  """The read's rows under the base folding rules: a failed read contributes
-  no rows, exactly as inspect has always seen it."""
+def _read_panes(root):
+  """Read panes and merge a successful result for this root (FR 3).  The raw
+  read keeps its established signature and (rows, error) contract."""
   rows, error = read_panes()
+  if not error:
+    _merge_snapshot(root, rows)
+  return rows, error
+
+
+def list_panes(root=None):
+  """The read's rows under the base folding rules: a failed read contributes
+  no rows, exactly as inspect has always seen it.  A root enables the
+  refresh merge without changing the raw read's public signature."""
+  rows, error = _read_panes(root) if root is not None else read_panes()
   return [] if error else rows
 
 
@@ -718,7 +776,7 @@ def work_ids(root):
   list-panes read (a failed read reads as no sessions); internal identities
   are left out."""
   works = set()
-  for row in list_panes():
+  for row in list_panes(root):
     # The tag indices (0..10) are stable; a row from a read that pre-dates
     # the agent field (11 fields) still names its root and work.
     if len(row) >= 11 and row[2] == json.dumps(str(root)):
@@ -765,7 +823,7 @@ def inspect(root, work_id):
   """The owned session for one work ID (base folding rules: an unverifiable
   match raises, a failed read reads as no session); open and launch build on
   this."""
-  rows = list_panes()
+  rows = list_panes(root)
   matches = _matches(rows, root, work_id)
   if not matches:
     return None
@@ -1136,7 +1194,7 @@ def _load_registry():
 
 def status(root, work_id):
   """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable.  Ownership uncertainty folds into Unknown as always (the per-row probe keeps its inspect seam); a failed batched read is reported instead of folded, so the operator paths exit nonzero with a message and no traceback (FR 13 failure outcomes)."""
-  rows, error = read_panes()
+  rows, error = _read_panes(root)
   if error:
     raise _read_failure(error)
   try:
@@ -1168,7 +1226,7 @@ def status_all(root, work_ids):
   unreachable tmux server raises ValueError once per batched read, the same
   outcome the per-row probe reports."""
   results = {}
-  rows, error = read_panes()
+  rows, error = _read_panes(root)
   if error:
     # Same distinct outcome as the per-row probe's read failure: reported
     # once per batched read.
