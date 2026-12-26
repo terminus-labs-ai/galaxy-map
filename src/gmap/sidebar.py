@@ -2236,7 +2236,7 @@ class Sidebar:
   RESTORE_HELP = ["j/k, arrows move  Enter Restore  Esc/q Dismiss"]
 
   def open_restore(self):
-    """u: open the restore list over the candidates computed at start.  Each
+    """The restore key: open the list over the candidates computed at start.  Each
     candidate's record is re-resolved from the tracker so a deleted or closed
     record renders as skipped with its reason."""
     if not getattr(self, "restore_entries", None):
@@ -2462,7 +2462,8 @@ class Sidebar:
       else [f"{getattr(self, 'key_map', harnesses.ACTIONS)['search']}{self.query}▏ Enter keep  Esc clear"]
       if getattr(self, "searching", False)
       else self.help + (
-        [f"u: restore {len(self.restore_entries)} sessions"]
+        [f"{getattr(self, 'key_map', harnesses.ACTIONS)['restore']}: "
+         f"restore {len(self.restore_entries)} sessions"]
         if getattr(self, "restore_entries", None) and not (
           self.agent_choice or self.picker or self.keys or self.confirm or self.searching
           or getattr(self, "restore", None)
@@ -2719,7 +2720,7 @@ class Sidebar:
       if self.search_key(code, key if isinstance(key, str) else chr(key) if 32 <= key < 127 else ""):
         continue
       key = code
-      if key == ord('u') and not (self.picker or self.agent_choice or self.keys or self.confirm or getattr(self, "restore", None)):
+      if key == ord(keys['restore']) and not (self.picker or self.agent_choice or self.keys or self.confirm or getattr(self, "restore", None)):
         self.open_restore()
         continue
       if key == ord(keys["quit"]):

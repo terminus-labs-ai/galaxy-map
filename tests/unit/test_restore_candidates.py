@@ -67,6 +67,14 @@ class RestoreCandidates(Fixture):
     def write_snapshot(self, *entries):
         sessions.snapshot_write(list(entries))
 
+    def config(self, text):
+        home = Path(self.temp.name) / "config-home"
+        directory = home / "gmap"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "config.toml").write_text(text)
+        self.pin("XDG_CONFIG_HOME", str(home))
+        self.env["XDG_CONFIG_HOME"] = str(home)
+
     def snapshot(self):
         return sessions.snapshot_path()
 
@@ -164,6 +172,37 @@ class RestoreCandidates(Fixture):
         bar = self.bar()
         screen = self.run_keys(bar, "q")
         self.assertNotIn("restore", self.footer(screen, 0).lower())
+
+    # gmap-191 AC2/3: the restore key rides the effective action key map.
+    def test_default_restore_key_opens_the_list_and_is_noop_without_candidates(self):  # AC2-r1/r2
+        """AC2: with two candidates the default footer offers u and u opens
+        the real restore list; with no candidates u consumes no action."""
+        self.write_snapshot(self.entry("work-a"), self.entry("work-b"))
+        bar = self.bar()
+        screen = self.run_keys(bar, "u", "q", "q")
+        self.assertIn("u: restore 2 sessions", self.footer(screen, 0))
+        self.assertIn("Restore sessions", self.frame(screen, 1))
+        self.assertIn("work-a", self.frame(screen, 1))
+        self.assertIn("work-b", self.frame(screen, 1))
+
+        self.write_snapshot()  # No candidates: the same key is a no-op.
+        bar = self.bar()
+        screen = self.run_keys(bar, "u", "q")
+        self.assertIsNone(bar.restore)
+        self.assertNotIn("restore", self.footer(screen, 0).lower())
+
+    def test_remap_restore_to_r_and_old_u_does_nothing(self):  # AC3-r1
+        """AC3-r1: [keys] restore = "R" changes both the footer offer and
+        the main-view key; the old u key no longer opens the list."""
+        self.config('[keys]\nrestore = "R"\n')
+        self.write_snapshot(self.entry("work-a"))
+        bar = self.bar()
+        screen = self.run_keys(bar, "u", "R", "q", "q")
+        self.assertIn("R: restore 1 sessions", self.footer(screen, 0))
+        self.assertNotIn("u: restore", self.footer(screen, 0))
+        self.assertNotIn("Restore sessions", self.frame(screen, 1))
+        self.assertIn("Restore sessions", self.frame(screen, 2))
+        self.assertIn("work-a", self.frame(screen, 2))
 
     # AC 4 ----------------------------------------------------------------
     def test_closed_record_row_is_refused_and_drops_its_entry(self):  # AC4-r1
