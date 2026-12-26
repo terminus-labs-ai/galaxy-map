@@ -673,15 +673,24 @@ def _read_failure(message):
   return ReportedFailure(f"tmux: cannot verify ownership: {message}")
 
 
+def _read_panes(root):
+  """Read panes and merge a successful result for this root (FR 3).  The raw
+  read keeps its established signature and (rows, error) contract."""
+  rows, error = read_panes()
+  if not error:
+    _merge_snapshot(root, rows)
+  return rows, error
+
+
 def list_panes(root=None):
   """The read's rows under the base folding rules: a failed read contributes
   no rows, exactly as inspect has always seen it.  A root enables the
   refresh merge without changing the raw read's public signature."""
-  rows, error = read_panes(root)
+  rows, error = _read_panes(root) if root is not None else read_panes()
   return [] if error else rows
 
 
-def read_panes(root=None):
+def read_panes():
   """One batched list-panes read over every session: pane ID, session name,
   the ownership tags, pane state, the session's live-pane count and the
   hook-reported activity, so a batched verification needs only this single
@@ -690,7 +699,7 @@ def read_panes(root=None):
   ("no server running") carries its message up as the distinct failure the
   callers report once per read, a missing socket directory is the plain
   empty read, and any other failure carries its raw message for the caller
-  to report.  A root enables the refresh merge after a successful read."""
+  to report."""
   result = subprocess.run(
     command(
       "list-panes",
@@ -714,10 +723,7 @@ def read_panes(root=None):
     if "No such file" in message:
       return [], ""
     return [], message
-  rows = [row.split("\t") for row in result.stdout.splitlines()]
-  if root is not None:
-    _merge_snapshot(root, rows)
-  return rows, ""
+  return [row.split("\t") for row in result.stdout.splitlines()], ""
 
 
 def _state(dead, pid, ready):
@@ -1188,7 +1194,7 @@ def _load_registry():
 
 def status(root, work_id):
   """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable.  Ownership uncertainty folds into Unknown as always (the per-row probe keeps its inspect seam); a failed batched read is reported instead of folded, so the operator paths exit nonzero with a message and no traceback (FR 13 failure outcomes)."""
-  rows, error = read_panes(root)
+  rows, error = _read_panes(root)
   if error:
     raise _read_failure(error)
   try:
@@ -1220,7 +1226,7 @@ def status_all(root, work_ids):
   unreachable tmux server raises ValueError once per batched read, the same
   outcome the per-row probe reports."""
   results = {}
-  rows, error = read_panes(root)
+  rows, error = _read_panes(root)
   if error:
     # Same distinct outcome as the per-row probe's read failure: reported
     # once per batched read.

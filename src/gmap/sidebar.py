@@ -941,6 +941,7 @@ class Sidebar:
     self.all_rows = self.unhidden(work_rows(self.root, records, folders, ledger, children))
     self._synced = getattr(self, "_synced", 0) + 1
     self.reconcile_sessions(selected)
+    self.snapshot_warning()
 
   def request_read(self):
     """FR 17: the tracker+discovery read (startup, r, post-write); at most
@@ -1347,6 +1348,7 @@ class Sidebar:
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return
+    self.snapshot_warning()
     if warnings is not None and synced[1] != self._epoch:
       # FR 21: requested before the latest write completed; discard it.
       if self._read is None:
@@ -1413,10 +1415,14 @@ class Sidebar:
       values = [results[row["record"]["id"]] for row in rows]
     else:
       values = [sessions.status(self.root, row["record"]["id"]) for row in rows]
+    return [(row,) + value for row, value in zip(rows, values)]
+
+  def snapshot_warning(self):
+    """A snapshot IO warning from the latest pane read, shown once."""
     warning = sessions.take_snapshot_warning(self.root)
     if warning:
       self.message = warning
-    return [(row,) + value for row, value in zip(rows, values)]
+    return warning
 
   def reconcile_sessions(self, selected, apply=True):
     """FR 13/FR 15: one batched tmux read over the full selected dataset,
@@ -1430,7 +1436,6 @@ class Sidebar:
     sync keeps the list the sidebar holds (and the frozen tests capture)
     authoritative across the reconciliation: surviving rows keep their
     identity, new rows are appended, dropped rows vanish."""
-    sessions.take_snapshot_warning(self.root)  # A stale read's warning is superseded.
     try:
       # The full selected dataset from the bead track (work_rows over
       # tracker.selected): records selected outside gmap reach
@@ -1453,6 +1458,7 @@ class Sidebar:
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return False
+    self.snapshot_warning()
     if apply:
       for item in read:
         row, (session, state, reason) = item[0], item[1:]
