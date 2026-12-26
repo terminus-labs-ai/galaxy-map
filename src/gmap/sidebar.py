@@ -2227,7 +2227,7 @@ class Sidebar:
     """u: open the restore list over the candidates computed at start.  Each
     candidate's record is re-resolved from the tracker so a deleted or closed
     record renders as skipped with its reason."""
-    if not self.restore_entries:
+    if not getattr(self, "restore_entries", None):
       return
     ids = [entry["work_id"] for entry in self.restore_entries]
     try:
@@ -2254,7 +2254,7 @@ class Sidebar:
 
   def restore_key(self, key):
     """Keys while the restore list is open; True when the key was consumed."""
-    if self.restore is None:
+    if getattr(self, "restore", None) is None:
       return False
     keys = self.key_map
     if key == 27 or key == ord(keys["quit"]):
@@ -2274,7 +2274,7 @@ class Sidebar:
   def restore_dismiss(self):
     """Esc/q: remove every listed entry from the snapshot permanently (FR 9)
     and close the list; the next start offers nothing for them."""
-    restore, self.restore = self.restore, None
+    restore, self.restore = getattr(self, "restore", None), None
     if restore is None:
       return
     for row in restore["rows"]:
@@ -2293,7 +2293,7 @@ class Sidebar:
     """Enter on the selected row: a skipped row (closed/missing record) drops
     its entry and can never launch; a normal row activates through the
     existing Sidebar.start path with its recorded harness and agent."""
-    restore = self.restore
+    restore = getattr(self, "restore", None)
     if restore is None:
       return
     rows = restore["rows"]
@@ -2446,13 +2446,14 @@ class Sidebar:
       else self.picker_help[self.picker["step"]]
       if self.picker
       else self.RESTORE_HELP
-      if self.restore
+      if getattr(self, "restore", None)
       else [f"{getattr(self, 'key_map', harnesses.ACTIONS)['search']}{self.query}▏ Enter keep  Esc clear"]
       if getattr(self, "searching", False)
       else self.help + (
         [f"u: restore {len(self.restore_entries)} sessions"]
         if getattr(self, "restore_entries", None) and not (
           self.agent_choice or self.picker or self.keys or self.confirm or self.searching
+          or getattr(self, "restore", None)
         )
         else []
       )
@@ -2472,7 +2473,7 @@ class Sidebar:
       except curses.error:
         pass
 
-    if not (self.agent_choice or self.picker or self.restore):
+    if not (self.agent_choice or self.picker or getattr(self, "restore", None)):
       # FR 31: the title ends with the warmup toggle's effective key and state.
       keys = getattr(self, "key_map", harnesses.ACTIONS)
       view = "active" if self.active else "open" if getattr(self, "ledger", False) else "show"
@@ -2533,7 +2534,7 @@ class Sidebar:
             1,
             "No mapped topics" if picker["step"] == "topic" else "No matching records",
           )
-    elif self.restore:
+    elif getattr(self, "restore", None):
       restore = self.restore
       put(0, "Restore sessions" + warmup_suffix(self.key_map, self.warmup), curses.A_BOLD)
       rows = restore["rows"]
@@ -2553,7 +2554,7 @@ class Sidebar:
         palette.draw(screen, y, keys_segments(line))
     drawn = (
       []
-      if self.keys or self.picker or self.agent_choice or self.restore
+      if self.keys or self.picker or self.agent_choice or getattr(self, "restore", None)
       else self.rows[self.top : self.top + body]
     )
     if drawn:
@@ -2574,7 +2575,7 @@ class Sidebar:
           None if row.get("child") or not row.get("children")
           else row["record"]["id"] in getattr(self, "expanded", ()),
         )
-    if not (self.keys or self.picker or self.agent_choice or self.restore or self.error) and not any(
+    if not (self.keys or self.picker or self.agent_choice or getattr(self, "restore", None) or self.error) and not any(
       row["record"] for row in self.rows
     ):
       empty = ("No active work. a: show / open" if self.active else tracker.NONE_SELECTED)
@@ -2701,12 +2702,12 @@ class Sidebar:
         continue
       if self.picker_key(key):
         continue
-      if self.restore is not None and self.restore_key(code):
+      if getattr(self, "restore", None) is not None and self.restore_key(code):
         continue
       if self.search_key(code, key if isinstance(key, str) else chr(key) if 32 <= key < 127 else ""):
         continue
       key = code
-      if key == ord('u') and not (self.picker or self.agent_choice or self.keys or self.confirm):
+      if key == ord('u') and not (self.picker or self.agent_choice or self.keys or self.confirm or getattr(self, "restore", None)):
         self.open_restore()
         continue
       if key == ord(keys["quit"]):
