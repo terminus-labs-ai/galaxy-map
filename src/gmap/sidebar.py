@@ -828,6 +828,8 @@ class Sidebar:
     self.confirm = None
     self.query, self.searching = "", False  # The / search over the work list.
     self.ledger = False  # a's third state: first-level open records of the ledger.
+    self.pane_width = WIDTH  # Sidebar pane width; the user's divider drag updates it.
+    self._window_cols = None  # Last seen window width, to tell a drag from a window resize.
     self.warmup = True  # FR 31: per sidebar run, kept across refreshes.
     self._pastes = []  # FR 30: pending pastes of this run's starts, polled by run().
     self._tokens = set()  # FR 26: unknown-token warnings already shown this run.
@@ -1794,7 +1796,7 @@ class Sidebar:
       if not pane or self.viewer in sessions.tmux("list-panes", "-t", pane, "-F", "#{pane_id}").split():
         raise
     self.viewer = split_viewer(pane, *command)
-    sessions.tmux("resize-pane", "-t", pane, "-x", str(WIDTH))
+    sessions.tmux("resize-pane", "-t", pane, "-x", str(self.pane_width))
 
   def read(self, record=None):
     """v: the whole bead (description, notes, comments) in the right pane,
@@ -2247,7 +2249,7 @@ class Sidebar:
   ]
 
   def open_restore(self):
-    """u: open the restore list over the candidates computed at start.  Each
+    """The restore key: open the restore list over the candidates computed at start.  Each
     candidate's record is re-resolved from the tracker so a deleted or closed
     record renders as skipped with its reason."""
     if not getattr(self, "restore_entries", None):
@@ -2622,7 +2624,8 @@ class Sidebar:
       else [f"{getattr(self, 'key_map', harnesses.ACTIONS)['search']}{self.query}▏ Enter keep  Esc clear"]
       if getattr(self, "searching", False)
       else self.help + (
-        [f"u: restore {len(self.restore_entries)} sessions"]
+        [f"{getattr(self, 'key_map', harnesses.ACTIONS)['restore']}: "
+         f"restore {len(self.restore_entries)} sessions"]
         if getattr(self, "restore_entries", None) and not (
           self.agent_choice or self.picker or self.keys or self.confirm or self.searching
           or getattr(self, "restore", None)
@@ -2883,7 +2886,7 @@ class Sidebar:
       if self.search_key(code, key if isinstance(key, str) else chr(key) if 32 <= key < 127 else ""):
         continue
       key = code
-      if key == ord('u') and not (self.picker or self.agent_choice or self.keys or self.confirm or getattr(self, "restore", None)):
+      if key == ord(keys['restore']) and not (self.picker or self.agent_choice or self.keys or self.confirm or getattr(self, "restore", None)):
         self.open_restore()
         continue
       if key == ord(keys["quit"]):
@@ -2905,8 +2908,23 @@ class Sidebar:
         self.keys = False
         actions[key]()
       elif key == curses.KEY_RESIZE and os.environ.get("TMUX_PANE"):
+        pane = os.environ["TMUX_PANE"]
         try:  # gmap-47: a failed resize keeps the loop; the next resize retries.
-          sessions.tmux("resize-pane", "-t", os.environ["TMUX_PANE"], "-x", str(WIDTH))
+          try:
+            # A divider drag redistributes width between the panes without
+            # changing the window width; adopt the new pane width so the drag
+            # sticks. A terminal/window resize changes the window width: keep the
+            # user's pane_width across it instead. window_width (unlike
+            # client_width) is always set, even with no client attached.
+            win, width = map(int, sessions.tmux(
+              "display-message", "-p", "-t", pane, "#{window_width} #{pane_width}"
+            ).split())
+            if win == self._window_cols and width != self.pane_width:
+              self.pane_width = width
+            self._window_cols = win
+          except ValueError:
+            pass  # No readable size: fall back to re-pinning the known width.
+          sessions.tmux("resize-pane", "-t", pane, "-x", str(self.pane_width))
         except ValueError as exc:
           self.message = str(exc)
 

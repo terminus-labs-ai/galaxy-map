@@ -466,6 +466,7 @@ in the same config file:
 | `warmup` | `w` | Toggle the warmup briefing for this sidebar run |
 | `view` | `v` | Read the bead in the right pane |
 | `search` | `/` | Search the ledger by id or title |
+| `restore` | `u` | Open the restore list after a reboot |
 
 Arrows, Enter, Esc, Ctrl-d and the mouse are fixed and cannot be remapped.
 

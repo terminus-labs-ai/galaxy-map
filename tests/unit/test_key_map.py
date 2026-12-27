@@ -26,6 +26,7 @@ DEFAULTS = {
   "warmup": "w",
   "view": "v",
   "search": "/",
+  "restore": "u",
 }
 
 
@@ -112,6 +113,33 @@ class KeyMap(KeyCase):
     self.assertEqual(keys["down"], "k")
     self.assertEqual(keys["up"], "j")
     self.assertEqual(warnings, [])
+
+  def test_restore_default_is_u_and_a_harness_on_u_loses_to_it(self):  # AC1-r2
+    """AC1-r2: FR 19/21 - u belongs to restore at its default, so a harness
+    asking for u is skipped and the warning names restore."""
+    self.config('[harness.devin]\nkey = "u"\ncommand = ["devin"]\n')
+    keys, registry, warnings = harnesses.load()
+    self.assertEqual(keys, DEFAULTS)
+    self.assertEqual(keys["restore"], "u")
+    self.assertEqual(list(registry), [])
+    self.assertEqual(
+      warnings,
+      ['keys: restore = "u" takes harness devin\'s key; devin skipped. '
+       "Change the default for restore or [harness.devin].key"],
+    )
+
+  def test_restore_remap_to_r_frees_u_for_a_harness(self):  # AC3-r2
+    """AC3-r2: FR 19-21 - [keys] restore = "R" moves restore off u, so the
+    same config allows a harness on u and leaves every other default intact."""
+    self.config(
+      '[keys]\nrestore = "R"\n'
+      '[harness.devin]\nkey = "u"\ncommand = ["devin"]\n'
+    )
+    keys, registry, warnings = harnesses.load()
+    self.assertEqual(warnings, [])
+    self.assertEqual(keys, {**DEFAULTS, "restore": "R"})
+    self.assertEqual(list(registry), ["devin"])
+    self.assertEqual(registry["devin"]["key"], "u")
 
   def test_a_key_taken_from_a_harness_skips_it_with_the_fr_21_text(self):
     """AC11-r6 (FR 21): quit = "c" moves quit to c and drops Claude, with the
