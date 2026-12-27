@@ -393,16 +393,23 @@ def snapshot_write(entries):
     raise ValueError(f"snapshot: cannot write {path}") from exc
 
 
+def _entry_key(held):
+  """(root, work_id) of a snapshot entry, or None when held is not a dict
+  carrying both keys.  The single (root, work_id) match predicate shared by
+  snapshot_upsert, snapshot_remove and snapshot_sync: a held entry matches
+  only when _entry_key(held) equals the target pair, so non-dict items and
+  dicts missing either key never match and are always kept."""
+  if not isinstance(held, dict) or "root" not in held or "work_id" not in held:
+    return None
+  return held["root"], held["work_id"]
+
+
 def snapshot_upsert(entry):
   """Insert or replace the entry keyed on (root, work_id)."""
   entries = [
     held
     for held in snapshot_read()
-    if not (
-      isinstance(held, dict)
-      and held.get("root") == entry["root"]
-      and held.get("work_id") == entry["work_id"]
-    )
+    if _entry_key(held) != (entry["root"], entry["work_id"])
   ]
   entries.append(entry)
   snapshot_write(entries)
@@ -415,11 +422,7 @@ def snapshot_remove(root, work_id):
     [
       held
       for held in snapshot_read()
-      if not (
-        isinstance(held, dict)
-        and held.get("root") == root
-        and held.get("work_id") == work_id
-      )
+      if _entry_key(held) != (root, work_id)
     ]
   )
 
@@ -454,10 +457,7 @@ def snapshot_sync(root, rows):
   kept = [
     held
     for held in snapshot_read()
-    if not (
-      isinstance(held, dict)
-      and (held.get("root"), held.get("work_id")) in fresh
-    )
+    if _entry_key(held) not in fresh
   ]
   snapshot_write(kept + list(fresh.values()))
 
