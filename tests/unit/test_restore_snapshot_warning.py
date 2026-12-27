@@ -13,7 +13,19 @@ substitution inside the sidebar run is the curses terminal (Screen).
 The unwritable-path input keeps snapshot reads working: the snapshot's
 parent directory becomes non-writable (mode 0555), so every atomic write
 (temp-file create + rename) raises `snapshot: cannot write <path>` while
-reads of the existing snapshot still succeed.
+reads of the existing snapshot still succeed.  (Replacing the parent with a
+regular file would instead make every read fail too, `snapshot: cannot
+read <path>`, and the entries would no longer be readable in the snapshot —
+that is a different scenario than the case table's `cannot write` outcome,
+so the non-writable parent is the input that realizes the row.)
+
+Amended dismiss semantics (dec-1338): a failed dismiss CLOSES the list — an
+open list consumes every key and would lock the sidebar — keeps the entries
+it did not remove in the snapshot and in the offer, and `u` opens the list
+again for a retry.  Every key script below therefore ends with `q` pressed
+at the top level (the modal is closed by then); no script depends on a key
+the open modal would swallow, and the Screen substitute raises IndexError
+past the end of the script instead of repeating the last key.
 """
 import os
 import sys
@@ -80,12 +92,13 @@ class RestoreSnapshotWarning(Fixture):
 
     def make_snapshot_unwritable(self):
         """Make every snapshot write raise `snapshot: cannot write <path>`
-        (the case table's AC8-r1 input) while reads still succeed: the
-        snapshot's parent directory becomes a non-writable directory (mode
-        0555), so the atomic temp-file create and rename both fail with
-        EACCES.  Replaced with a regular file it would instead make every
-        read fail too (`snapshot: cannot read <path>`), which is a different
-        scenario than the case table's unwritable-write input.
+        (the case table's AC8 unwritable-write input) while reads still
+        succeed: the snapshot's parent directory becomes a non-writable
+        directory (mode 0555), so the atomic temp-file create and rename
+        both fail with EACCES.  Replaced with a regular file it would
+        instead make every read fail too (`snapshot: cannot read <path>`),
+        which is a different scenario than the case table's `cannot write`
+        outcome with the entries still in the snapshot.
         """
         parent = self.snapshot().parent
         parent.mkdir(parents=True, exist_ok=True)
@@ -111,10 +124,11 @@ class RestoreSnapshotWarning(Fixture):
     def run_keys(self, bar, *keys):
         """Replay real sidebar input, substituting only the curses terminal.
 
-        The script must end the run by itself: every scenario ends in q, and
-        a key the scenario never supplied raises IndexError instead of
-        repeating the last one.  The last key quits, so no key script needs a
-        trailing key beyond the quit.
+        The script must end the run by itself: every scenario ends in q at
+        the top level (the restore modal is closed by then), and a key the
+        scenario never supplied raises IndexError instead of repeating the
+        last one.  The last key quits, so no key script needs a trailing key
+        beyond the quit.
         """
         codes = [ord(k) if isinstance(k, str) else k for k in keys]
         self.assertTrue(codes, "a scenario must supply its terminating key")
@@ -130,6 +144,13 @@ class RestoreSnapshotWarning(Fixture):
 
     def footer(self, screen, index=-1):
         return " ".join(screen.frames[index][-4:]).strip()
+
+    def listing_frames(self, screen, *texts):
+        """Frames showing the open restore list (its help line names Enter
+        Restore) whose rows contain every given text."""
+        return [i for i, frame in enumerate(screen.frames)
+                if "Enter Restore" in "\n".join(frame)
+                and all(text in "\n".join(frame) for text in texts)]
 
     def warning_text(self):
         """The status-line warning FR 10 wants: `snapshot: cannot write
@@ -156,6 +177,12 @@ class RestoreSnapshotWarning(Fixture):
                 sum(line.count(self.warning_text()) for line in screen.frames[index]), 1,
                 f"frame {index} duplicates the warning")
         return frames
+
+    def assert_no_warning(self, screen):
+        """No frame carries this root's snapshot warning: a later failure in
+        the same warning episode must not warn again."""
+        self.assertEqual(self.warning_frames(screen), [],
+                         "the same failure episode warned again")
 
     def tracebacks(self, screen):
         return [i for i, frame in enumerate(screen.frames)
@@ -209,32 +236,48 @@ class RestoreSnapshotWarning(Fixture):
         self.assertEqual([e["work_id"] for e in sessions.snapshot_read()], [])
 
     # AC 8 ----------------------------------------------------------------
-    def test_dismiss_with_an_unwritable_snapshot_warns_and_keeps_retry(self):  # AC8-r1
+    def test_dismiss_with_an_unwritable_snapshot_warns_closes_and_keeps_retry(self):  # AC8-r1
         self.write_snapshot(self.entry("work-a"), self.entry("work-b"))
         bar = self.bar()
         synced_before = bar._synced
         self.make_snapshot_unwritable()
-        # Esc dismisses into the failed write; the list and entries must stay
-        # open for retry.  `r` then runs the refresh while the list is still
-        # open and the refresh must complete (the warning is the status line,
-        # not a refresh failure); q then quits the sidebar, not the modal.
+        # Esc dismisses into the failed write: the list CLOSES (an open list
+        # would swallow every key), both entries stay in the snapshot and in
+        # the offer, and exactly one warning is shown.  With the list closed
+        # `r` is a real refresh key: it runs and completes; q then quits.
         screen = self.run_keys(bar, "u", "\x1b", "r", "q")
         self.assert_warning_visible(screen)
         self.assertEqual(self.tracebacks(screen), [])
         self.assertGreater(bar._synced, synced_before,
                            "the `r` refresh must run and complete")
         self.assertEqual(bar.error, "")
-        self.assertIsNotNone(bar.restore)
-        self.assertEqual([e["work_id"] for e in bar.restore["rows"]],
+        self.assertIsNone(bar.restore, "a failed dismiss closes the list")
+        self.assertEqual([e["work_id"] for e in sessions.snapshot_read()],
                          ["work-a", "work-b"])
         self.assertEqual([e["work_id"] for e in bar.restore_entries],
                          ["work-a", "work-b"])
-        # Retry: once the path is writable again the same dismiss removes
-        # both entries permanently (the retained list is still open).
+        self.assertTrue(
+            any("u: restore 2 sessions" in line
+                for frame in screen.frames for line in frame[-4:]),
+            "both entries stay in the offer")
+        # `u` opens the list with both retained entries again.  A second
+        # failed dismiss is the SAME warning episode: no warning is drawn
+        # again, and the list closes once more so q quits at the top level.
+        screen2 = self.run_keys(bar, "u", "\x1b", "q")
+        self.assertTrue(self.listing_frames(screen2, "work-a", "work-b"),
+                        "`u` must reopen the list with both retained entries")
+        self.assert_no_warning(screen2)
+        self.assertEqual(self.tracebacks(screen2), [])
+        self.assertIsNone(bar.restore)
+        self.assertEqual([e["work_id"] for e in sessions.snapshot_read()],
+                         ["work-a", "work-b"])
+        # Retry once the path is writable: the same dismiss removes both
+        # entries permanently and the next start offers nothing.
         self.restore_snapshot_parent()
-        screen2 = self.run_keys(bar, "\x1b", "q")
+        screen3 = self.run_keys(bar, "u", "\x1b", "q")
         self.assertEqual([e["work_id"] for e in sessions.snapshot_read()], [])
-        self.assertNotIn("restore", self.footer(screen2, 1).lower())
+        self.assertEqual(bar.restore_entries, [])
+        self.assertNotIn("restore", self.footer(screen3, -1).lower())
 
     def test_closed_row_with_an_unwritable_snapshot_warns_and_keeps_the_entry(self):  # AC8-r2
         self.close_record(0)
@@ -242,25 +285,30 @@ class RestoreSnapshotWarning(Fixture):
         bar = self.bar()
         synced_before = bar._synced
         self.make_snapshot_unwritable()
-        # Enter on the closed row: the skipped row's entry drop fails, the
-        # row and its entry stay; `r` refreshes with the list still open and
-        # completes; q quits the sidebar.
-        screen = self.run_keys(bar, "u", "\r", "r", "q")
+        # Enter on the closed row: the skipped row's entry drop fails, exactly
+        # one warning is shown, and the list STAYS OPEN with the skipped row
+        # and its entry.  Esc then dismisses (the same episode, no duplicate
+        # warning) and closes the list; with it closed `r` refreshes for real
+        # and completes, and q quits.
+        screen = self.run_keys(bar, "u", "\r", "\x1b", "r", "q")
         self.assert_warning_visible(screen)
         self.assertEqual(self.tracebacks(screen), [])
+        self.assertGreaterEqual(
+            len(self.listing_frames(screen, "work-a", "closed")), 2,
+            "the failed activation must leave the list open with the skipped row")
         self.assertGreater(bar._synced, synced_before,
                            "the `r` refresh must run and complete")
         self.assertEqual(bar.error, "")
-        self.assertIsNotNone(bar.restore)
-        self.assertEqual([e["work_id"] for e in bar.restore["rows"]], ["work-a"])
+        self.assertIsNone(bar.restore, "Esc closes the list after the failure")
+        self.assertEqual([e["work_id"] for e in sessions.snapshot_read()], ["work-a"])
         self.assertEqual([e["work_id"] for e in bar.restore_entries], ["work-a"])
-        self.assertIn("closed", self.frame(screen, 1))
         self.assertIsNone(sessions.inspect(self.root, "work-a"))
-        # Retry: once the path is writable again the same activation drops
-        # the entry permanently (the retained list is still open).
+        # Retry once the path is writable: the same activation drops the
+        # entry permanently.
         self.restore_snapshot_parent()
-        screen2 = self.run_keys(bar, "\r", "q")
+        self.run_keys(bar, "u", "\r", "q")
         self.assertEqual([e["work_id"] for e in sessions.snapshot_read()], [])
+        self.assertEqual(bar.restore_entries, [])
 
     def test_missing_row_with_an_unwritable_snapshot_warns_and_keeps_the_entry(self):  # AC8-r2
         self.delete_record("work-a")
@@ -268,53 +316,65 @@ class RestoreSnapshotWarning(Fixture):
         bar = self.bar()
         synced_before = bar._synced
         self.make_snapshot_unwritable()
-        screen = self.run_keys(bar, "u", "\r", "r", "q")
+        screen = self.run_keys(bar, "u", "\r", "\x1b", "r", "q")
         self.assert_warning_visible(screen)
         self.assertEqual(self.tracebacks(screen), [])
+        self.assertGreaterEqual(
+            len(self.listing_frames(screen, "work-a", "missing")), 2,
+            "the failed activation must leave the list open with the skipped row")
         self.assertGreater(bar._synced, synced_before,
                            "the `r` refresh must run and complete")
         self.assertEqual(bar.error, "")
-        self.assertIsNotNone(bar.restore)
-        self.assertEqual([e["work_id"] for e in bar.restore["rows"]], ["work-a"])
+        self.assertIsNone(bar.restore, "Esc closes the list after the failure")
+        self.assertEqual([e["work_id"] for e in sessions.snapshot_read()], ["work-a"])
         self.assertEqual([e["work_id"] for e in bar.restore_entries], ["work-a"])
         self.assertIn("missing", self.frame(screen, 1))
-        # Retry: once the path is writable again the same activation drops
-        # the entry permanently (the retained list is still open).
+        # Retry once the path is writable: the same activation drops the
+        # entry permanently.
         self.restore_snapshot_parent()
-        screen2 = self.run_keys(bar, "\r", "q")
+        self.run_keys(bar, "u", "\r", "q")
         self.assertEqual([e["work_id"] for e in sessions.snapshot_read()], [])
+        self.assertEqual(bar.restore_entries, [])
 
     def test_repeated_refresh_warns_once_per_episode_and_success_rearms(self):  # AC8-r3
         self.write_snapshot(self.entry("work-a"), self.entry("work-b"))
         bar = self.bar()
         synced_before = bar._synced
         self.make_snapshot_unwritable()
-        # Esc dismisses into the failure episode, then `r` refreshes repeat
-        # it while the list is still open: one episode, no duplicated
-        # warning in any frame, and the refresh completes each time.
-        screen = self.run_keys(bar, "u", "\x1b", "r", "r", "r", "q")
+        # Esc dismisses into the failure episode (the list closes, both
+        # entries stay), then `r` refreshes repeat the failure: one episode,
+        # no duplicated warning, and every refresh completes.
+        screen = self.run_keys(bar, "u", "\x1b", "r", "r", "q")
         self.assert_warning_visible(screen)
         self.assertEqual(self.tracebacks(screen), [])
         self.assertGreater(bar._synced, synced_before,
                            "the `r` refreshes must run and complete")
         self.assertEqual(bar.error, "")
-        # The list survives the whole failed episode for retry.
-        self.assertIsNotNone(bar.restore)
-        self.assertEqual([e["work_id"] for e in bar.restore["rows"]],
+        self.assertIsNone(bar.restore, "a failed dismiss closes the list")
+        self.assertEqual([e["work_id"] for e in sessions.snapshot_read()],
                          ["work-a", "work-b"])
         self.assertEqual([e["work_id"] for e in bar.restore_entries],
                          ["work-a", "work-b"])
-        # A successful write starts a new episode: make the path writable and
-        # dismiss for real (both entries removed), then break the path again
-        # so the next failure is a later episode that can warn again.
+        # Repeated refresh in the SAME episode warns no again: a fresh run
+        # whose only action is another failing refresh draws no warning.
+        screen2 = self.run_keys(bar, "r", "q")
+        self.assert_no_warning(screen2)
+        self.assertEqual(self.tracebacks(screen2), [])
+        # A successful write rearms the episode: with the path writable again
+        # the refresh's snapshot write succeeds.
         self.restore_snapshot_parent()
-        screen2 = self.run_keys(bar, "\x1b", "q")
-        self.assertEqual([e["work_id"] for e in sessions.snapshot_read()], [])
-        self.write_snapshot(self.entry("work-a"), self.entry("work-b"))
-        bar2 = self.bar()
-        self.assertEqual([e["work_id"] for e in bar2.restore_entries],
-                         ["work-a", "work-b"])
-        self.make_snapshot_unwritable()
-        screen3 = self.run_keys(bar2, "u", "\x1b", "q")
-        self.assert_warning_visible(screen3)
+        screen3 = self.run_keys(bar, "r", "q")
         self.assertEqual(self.tracebacks(screen3), [])
+        self.assertNotIn(str(self.root), sessions._snapshot_warned,
+                         "a successful write must start a new warning episode")
+        self.assertEqual([e["work_id"] for e in sessions.snapshot_read()],
+                         ["work-a", "work-b"])
+        # A later failure after that success is a new episode and warns again.
+        self.make_snapshot_unwritable()
+        screen4 = self.run_keys(bar, "u", "\x1b", "r", "q")
+        self.assert_warning_visible(screen4)
+        self.assertEqual(self.tracebacks(screen4), [])
+        self.assertIn(str(self.root), sessions._snapshot_warned)
+        self.assertIsNone(bar.restore)
+        self.assertEqual([e["work_id"] for e in sessions.snapshot_read()],
+                         ["work-a", "work-b"])
