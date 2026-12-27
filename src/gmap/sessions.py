@@ -491,15 +491,21 @@ _snapshot_warnings = {}
 _snapshot_warned = set()
 
 
+def report_snapshot_warning(root, exc):
+  """Record this root's snapshot IO warning once per failure episode."""
+  key = str(root)
+  if key not in _snapshot_warned:
+    _snapshot_warnings[key] = str(exc)
+    _snapshot_warned.add(key)
+
+
 def _merge_snapshot(root, rows):
   """Merge one successful read, reporting an IO failure once per failure run."""
   key = str(root)
   try:
     snapshot_sync(root, rows)
   except ValueError as exc:
-    if key not in _snapshot_warned:
-      _snapshot_warnings[key] = str(exc)
-      _snapshot_warned.add(key)
+    report_snapshot_warning(root, exc)
   else:
     # A later failure after a successful retry is a new warning episode.
     _snapshot_warned.discard(key)
