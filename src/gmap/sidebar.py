@@ -2287,19 +2287,30 @@ class Sidebar:
 
   def restore_dismiss(self):
     """Esc/q: remove every listed entry from the snapshot permanently (FR 9)
-    and close the list; the next start offers nothing for them."""
+    and close the list; the next start offers nothing for them.  A write
+    failure stops at the first error: the list closes anyway (an open list
+    would swallow every key), the entries not yet removed stay for a retry
+    through u, and the failure reports through the once-per-root snapshot
+    warning path instead of the status message."""
     restore, self.restore = getattr(self, "restore", None), None
     if restore is None:
       return
-    for row in restore["rows"]:
+    rows = restore["rows"]
+    for index, row in enumerate(rows):
       entry = row["entry"]
       try:
         sessions.snapshot_remove(self.root, entry["work_id"])
       except ValueError as exc:
-        self.message = str(exc)
+        sessions.report_snapshot_warning(self.root, exc)
+        removed = [row["entry"] for row in rows[:index]]
+        self.restore_entries = [
+          e for e in self.restore_entries if e not in removed
+        ]
+        self.snapshot_warning()
+        return
+    removed = [row["entry"] for row in rows]
     self.restore_entries = [
-      entry for entry in self.restore_entries
-      if entry not in [row["entry"] for row in restore["rows"]]
+      entry for entry in self.restore_entries if entry not in removed
     ]
     self.message = ""
 
@@ -2317,11 +2328,15 @@ class Sidebar:
     entry = row["entry"]
     if row["skip"]:
       # A record that no longer resolves (deleted) or is closed drops its
-      # entry: those never recover (FR 8).
+      # entry: those never recover (FR 8).  A failed drop keeps the row and
+      # its entry in the open list for a retry, and reports through the
+      # once-per-root snapshot warning path.
       try:
         sessions.snapshot_remove(self.root, entry["work_id"])
       except ValueError as exc:
-        self.message = str(exc)
+        sessions.report_snapshot_warning(self.root, exc)
+        self.snapshot_warning()
+        return
       restore["rows"] = [r for r in rows if r is not row]
       self.restore_entries = [
         e for e in self.restore_entries if e is not entry
