@@ -338,9 +338,17 @@ class RestoreRelaunchJourney(Fixture):
         )
         remaining = {entry["work_id"] for entry in self.snapshot_entries()}
         self.assertIn("work-z", remaining)
-        self.assertNotIn("work-a", remaining)
         self.until(lambda: ALIVE_GLYPH in (self.row_line("work-a") or ""),
                    "good restored row drawn Alive")
+        # Amendment 1 (FR 3): every live pane is in the snapshot, so work-a's
+        # entry stays — but a live session is no longer offered for restore.
+        # Reopen the list: only the failing work-z row is offered.
+        sessions.tmux("select-pane", "-t", self.sidebar_pane())
+        os.write(fd, b"u")
+        self.wait_screen(
+            lambda t: "Restore sessions" in t and "work-z" in t, "restore list reopened")
+        self.assertNotIn("work-a", self.screen())
+        os.write(fd, b"q")  # Dismiss the reopened list; close() quits next.
         self.close(pid, fd)
 
     # AC7-r1

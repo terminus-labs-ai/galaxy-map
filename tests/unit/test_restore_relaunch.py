@@ -149,7 +149,11 @@ class RestoreRelaunch(Fixture):
         self.assertIn("launch: native harness unavailable", self.frame())
         remaining = {entry["work_id"] for entry in sessions.snapshot_read()}
         self.assertIn("work-a", remaining)
-        self.assertNotIn("work-b", remaining)
+        offered = {
+            entry["work_id"]
+            for entry in sessions.restore_candidates(self.root, sessions.snapshot_read())
+        }
+        self.assertNotIn("work-b", offered)
 
     def test_double_activation_reports_starting_guard_without_duplicate(self):  # AC6-r6
         self.open_restore(self.entry("work-a"))
