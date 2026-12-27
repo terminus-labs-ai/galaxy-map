@@ -78,6 +78,7 @@ BRIEF_A = (
     "State may be stale — run `bd show work-a` to verify"
     " and confirm your plan before acting."
 )
+ALIVE_GLYPH = "▶"  # SESSION_ICONS["Alive"]; rows never render the word "Alive".
 
 
 class RestoreRelaunchJourney(Fixture):
@@ -198,6 +199,12 @@ class RestoreRelaunchJourney(Fixture):
             description,
         )
 
+    def row_line(self, work_id):
+        """The screen row naming work_id, or None while it is not drawn."""
+        return next(
+            (line for line in self.screen().splitlines()[1:] if work_id in line), None
+        )
+
     def start_sidebar(self, gate=False):
         if gate:
             self.gate_armed.touch()
@@ -239,7 +246,14 @@ class RestoreRelaunchJourney(Fixture):
         return json.loads(self.argv_log.read_text())
 
     def close(self, pid, fd):
-        back_to_sidebar(self.root)
+        # A relaunched session takes the focus only when the sidebar loop
+        # collects its launch; in a failing run (relaunch not implemented) no
+        # session ever takes it.  Select the sidebar directly when no work
+        # session holds the focus, else wait for the focus to land.
+        try:
+            back_to_sidebar(self.root, timeout=3)
+        except AssertionError:
+            sessions.tmux("select-pane", "-t", self.sidebar_pane())
         os.write(fd, b"q")
         self.assertEqual(self.exit_code(pid), 0)
 
@@ -254,8 +268,8 @@ class RestoreRelaunchJourney(Fixture):
         self.assertEqual(self.pane_option("work-a", "work"), "work-a")
         self.assertEqual(self.pane_option("work-a", "harness"), "spectre")
         self.assertEqual(self.pane_option("work-a", "agent"), "miranda")
-        self.wait_screen(lambda t: "work-a" in t and "Alive" in t,
-                         "restored row visible as alive")
+        self.until(lambda: ALIVE_GLYPH in (self.row_line("work-a") or ""),
+                   "restored row drawn Alive")
         self.close(pid, fd)
 
     # AC6-r2: space toggles rows, j moves, Enter activates the toggled set.
@@ -274,8 +288,11 @@ class RestoreRelaunchJourney(Fixture):
         self.assertEqual(self.pane_option("work-a", "harness"), "claude")
         self.assertEqual(self.pane_option("work-b", "harness"), "spectre")
         self.assertEqual(self.pane_option("work-b", "agent"), "edi")
-        self.wait_screen(lambda t: "work-a" in t and "work-b" in t and "Alive" in t,
-                         "both restored rows visible")
+        self.until(
+            lambda: all(ALIVE_GLYPH in (self.row_line(w) or "")
+                        for w in ("work-a", "work-b")),
+            "both restored rows drawn Alive",
+        )
         self.close(pid, fd)
 
     # AC6-r3
@@ -294,8 +311,11 @@ class RestoreRelaunchJourney(Fixture):
         for work_id in ("work-a", "work-b", "work-c"):
             self.assertEqual(self.pane_option(work_id, "work"), work_id)
             self.assertEqual(self.pane_option(work_id, "harness"), "claude")
-        self.wait_screen(lambda t: all(work in t for work in ("work-a", "work-b", "work-c"))
-                         and "Alive" in t, "all restored rows visible")
+        self.until(
+            lambda: all(ALIVE_GLYPH in (self.row_line(w) or "")
+                        for w in ("work-a", "work-b", "work-c")),
+            "all restored rows drawn Alive",
+        )
         self.close(pid, fd)
 
     # AC6-r4: work-z is a real open record with no matching manifest folder.
@@ -311,6 +331,7 @@ class RestoreRelaunchJourney(Fixture):
         os.write(fd, b"u")
         self.wait_screen(lambda t: "work-a" in t and "work-z" in t, "restore list open")
         os.write(fd, b"a")
+        # The good row launches first; the failing row reports on its own.
         self.assertEqual(self.pane_option("work-a", "work"), "work-a")
         self.wait_screen(
             lambda t: "launch: Unfiled record" in t, "unfiled row error"
@@ -318,8 +339,8 @@ class RestoreRelaunchJourney(Fixture):
         remaining = {entry["work_id"] for entry in self.snapshot_entries()}
         self.assertIn("work-z", remaining)
         self.assertNotIn("work-a", remaining)
-        self.wait_screen(lambda t: "work-a" in t and "Alive" in t,
-                         "good restored row visible as alive")
+        self.until(lambda: ALIVE_GLYPH in (self.row_line("work-a") or ""),
+                   "good restored row drawn Alive")
         self.close(pid, fd)
 
     # AC7-r1
@@ -366,6 +387,6 @@ class RestoreRelaunchJourney(Fixture):
         restored_screen = sessions.tmux("capture-pane", "-p", "-J", "-t", session["pane"])
         self.assertIn("ready> " + BRIEF_A, restored_screen)
         self.assertEqual(self.pane_option("work-a", "agent"), "miranda")
-        self.wait_screen(lambda t: "work-a" in t and "Alive" in t,
-                         "restored row visible as alive")
+        self.until(lambda: ALIVE_GLYPH in (self.row_line("work-a") or ""),
+                   "restored row drawn Alive")
         self.close(pid, fd)
