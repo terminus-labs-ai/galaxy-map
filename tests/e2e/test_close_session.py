@@ -420,3 +420,44 @@ class CloseSessionJourneys(Fixture):
         self.assertTrue(self.has_session(self.frontend))
         self.assert_killed_only(target)
         self.assert_tracker_untouched()
+
+    def test_j7_card_view_q_then_close_keeps_viewer_pane_and_sidebar_width(self):
+        # gmap-196: a bead card view (v) hands the pane back to the session's
+        # own client on q without the sidebar noticing (shown stays None); the
+        # close must still release the viewer first, or the killed session's
+        # client destroys the pane, tmux re-flows the window and the sidebar
+        # expands over nearly the whole screen.
+        target = self.start("work-a")
+        other = self.start("work-b")
+        self.open()
+        self.view(("Current A", "Current B"))
+        self.select("Current A")
+        viewers = [p for p in sessions.tmux("list-panes", "-t", "=" + self.frontend,
+                                            "-F", "#{pane_id}").split() if p != self.pane]
+        self.assertEqual(len(viewers), 1)
+
+        def width(pane):
+            return int(sessions.tmux("display-message", "-p", "-t", pane, "#{pane_width}"))
+        before = (width(self.pane), width(viewers[0]))
+        self.keys("v")
+
+        def command(pane):
+            rows = sessions.tmux("list-panes", "-t", "=" + self.frontend, "-F",
+                                 "#{pane_id}\t#{pane_current_command}").splitlines()
+            return next((r.split("\t")[1] for r in rows if r.startswith(pane + "\t")), None)
+        self.until(lambda: command(viewers[0]) == "sh", "the bead card replaces the viewer's client")
+        sessions.tmux("send-keys", "-t", viewers[0], "q")
+        self.until(lambda: command(viewers[0]) == "tmux",
+                   "q returned the session's client to the viewer pane")
+        self.keys("C-d")
+        self.prompt("work-a", "Current A")
+        self.keys("y")
+        self.until(lambda: not self.has_session(self.target), "selected session killed")
+        self.until(lambda: self.has_session(self.frontend) and self.screen().startswith("Galaxy Map"),
+                   "sidebar survives the close and keeps browsing")
+        # The viewer pane survived the close: same pane, no re-flow, widths held.
+        after = [p for p in sessions.tmux("list-panes", "-t", "=" + self.frontend,
+                                          "-F", "#{pane_id}").split() if p != self.pane]
+        self.assertEqual(after, viewers)
+        self.assertEqual((width(self.pane), width(after[0])), before)
+        self.assert_killed_only(target)

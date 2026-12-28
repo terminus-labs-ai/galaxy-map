@@ -158,7 +158,8 @@ class ResizeLoop(TestCase):
 
   def drag_run(self, sizes):
     """A subprocess fake that answers display-message with scripted
-    "window_width pane_width" strings and records every resize-pane -x width."""
+    "window_width pane_width window_panes" strings and records every
+    resize-pane -x width."""
     repins = []
     feed = iter(sizes)
 
@@ -176,7 +177,7 @@ class ResizeLoop(TestCase):
   def test_divider_drag_width_is_adopted(self):
     """A pane resize that leaves the window width unchanged is the user
     dragging the divider: its width is adopted and re-pinned, so it sticks."""
-    repins = self.drag_run(["200 70"])  # window still 200, pane dragged to 70.
+    repins = self.drag_run(["200 70 2"])  # window still 200, pane dragged to 70.
     bar = self.sidebar()
     bar._window_cols = 200  # the window width seen before the drag
     bar.run(Screen([curses.KEY_RESIZE, "q"]))
@@ -186,7 +187,18 @@ class ResizeLoop(TestCase):
   def test_window_resize_keeps_the_pinned_width(self):
     """A resize that changes the window width is a terminal resize, not a drag:
     the pane_width (default WIDTH) is kept and re-pinned, not overwritten."""
-    repins = self.drag_run(["150 40"])  # window shrank 200->150; pane squeezed.
+    repins = self.drag_run(["150 40 2"])  # window shrank 200->150; pane squeezed.
+    bar = self.sidebar()
+    bar._window_cols = 200
+    bar.run(Screen([curses.KEY_RESIZE, "q"]))
+    self.assertEqual(bar.pane_width, sidebar.WIDTH)
+    self.assertEqual(repins[-1], str(sidebar.WIDTH))
+
+  def test_pane_death_reflow_is_not_adopted_as_a_drag(self):
+    """gmap-196: after the viewer pane died, tmux re-flows the window holding
+    the window width while the sidebar grows — that is not a divider drag
+    (the drag keeps both panes), so the blown-up width is not adopted."""
+    repins = self.drag_run(["200 118 1"])  # viewer gone: one pane, grown wide.
     bar = self.sidebar()
     bar._window_cols = 200
     bar.run(Screen([curses.KEY_RESIZE, "q"]))

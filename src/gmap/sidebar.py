@@ -1919,10 +1919,27 @@ class Sidebar:
     """gmap-150: the background close finished; report it and re-read."""
     if exc is None:
       self.message = f"Closed session for {work_id}" + result.get("suffix", "")
+      self.restore_viewer()
     else:
       self.message = f"Close failed for {work_id}: {exc}"
     if not self.saving:
       self.request_read()
+
+  def restore_viewer(self):
+    """gmap-196: the killed session's client can take the viewer pane down
+    with it; a missing pane is recreated beside the sidebar (re-pinning its
+    width) instead of leaving the sidebar expanded over the whole window."""
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+      return
+    try:
+      panes = sessions.tmux("list-panes", "-t", pane, "-F", "#{pane_id}").split()
+    except ValueError:
+      return
+    if self.viewer in panes:
+      return
+    self.respawn_viewer(*PLACEHOLDER, "Session closed. Select work in the sidebar.")
+    self.shown = self._viewing = None
 
   def close(self):
     """Kill the confirmed row's session only if ownership re-verifies now."""
@@ -1937,7 +1954,13 @@ class Sidebar:
         message = f"Not closed: {work_id} session not found"
       else:
         try:
-          if self.shown == session["name"]:
+          shown = self.shown == session["name"] or (
+            # gmap-196: a bead card view of this record hands the pane back to
+            # the session's own client on its q without updating shown, so a
+            # close must release the viewer even though shown is stale-None.
+            getattr(self, "_viewing", None) == "read"
+            and getattr(self, "_bead_view", None) and self._bead_view[1] == work_id)
+          if shown:
             # Release the viewer first: its nested client exiting would destroy the pane.
             self.respawn_viewer(*PLACEHOLDER, "Session closed. Select work in the sidebar.")
             self.shown = None
@@ -1955,6 +1978,7 @@ class Sidebar:
           else:
             message = f"Closed session for {work_id}"
             message += sessions.cleanup(self.root, work_id, session, kill)
+            self.restore_viewer()
         except ValueError as exc:
           message = f"Close failed for {work_id}: {exc}"
     self.refresh()
@@ -2941,10 +2965,14 @@ class Sidebar:
             # sticks. A terminal/window resize changes the window width: keep the
             # user's pane_width across it instead. window_width (unlike
             # client_width) is always set, even with no client attached.
-            win, width = map(int, sessions.tmux(
-              "display-message", "-p", "-t", pane, "#{window_width} #{pane_width}"
+            win, width, panes = map(int, sessions.tmux(
+              "display-message", "-p", "-t", pane,
+              "#{window_width} #{pane_width} #{window_panes}"
             ).split())
-            if win == self._window_cols and width != self.pane_width:
+            # gmap-196: a divider drag keeps both panes; a re-flow after a
+            # pane died also holds the window width while the sidebar grows,
+            # and adopting that would pin the blown-up layout.
+            if win == self._window_cols and width != self.pane_width and panes == 2:
               self.pane_width = width
             self._window_cols = win
           except ValueError:
