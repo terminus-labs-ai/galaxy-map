@@ -127,7 +127,7 @@ class PickerWrites(TestCase):
         def select(root, work_id):
             next(r for r in self.records if r["id"] == work_id)["labels"].append("gmap:show")
 
-        def create(root, title, label):
+        def create(root, title, label, id_prefix=None):
             record = dict(id="work-n", title=title, status="open",
                           labels=[label, "gmap:show", "gmap:session"])
             self.records.append(record)
@@ -228,7 +228,8 @@ class PickerWrites(TestCase):
                     *before, ESC, self.step("finish", "create"), DRAIN, ESC, ESC, DRAIN)
                 self.assertIn("New: harness", harness[0], "Enter moves to the harness step at once")
                 self.assertIn("Fresh idea", harness[0])
-                self.create.assert_called_once_with(self.root, "Fresh idea", "project:a")
+                self.create.assert_called_once_with(self.root, "Fresh idea", "project:a",
+                                                    id_prefix="a")
                 self.assertFalse(jobs[0].cancelled(), "the create is never cancelled")
                 self.assertIn("work-n", [r["id"] for r in self.records], "the create completes")
                 self.launch.assert_not_called()

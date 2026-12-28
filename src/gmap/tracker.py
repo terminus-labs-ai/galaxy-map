@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import threading
@@ -206,15 +207,37 @@ def create_labels(label, extra=()):
     return [*scope, "gmap:show", "gmap:session", *extra]
 
 
-def create(root, title, label, kind="task", labels=(), assignee=None):
+def next_id(root, prefix):
+    """The next free <prefix>-<N> for the topic (BEADS-CONVENTIONS Rule 1b):
+    the highest N of every <prefix>-<digits> record the tracker can see plus
+    one, closed records included, so an explicit ID never collides.  Raises
+    ValueError naming the cause when it cannot be determined; the caller must
+    never fall back to an auto-generated ID."""
+    prefix = str(prefix).strip()
+    if not prefix:
+        raise ValueError("tracker: no manifest id_prefix for the topic")
+    pattern = re.compile(re.escape(prefix) + r"-(\d+)$")
+    numbers = [int(match.group(1)) for record in validate(invoke(root, "list", "--all", "--flat",
+                                                                 "--limit", "0"))
+               for match in [pattern.fullmatch(record["id"])] if match]
+    return f"{prefix}-{max(numbers, default=0) + 1}"
+
+
+def create(root, title, label, kind="task", labels=(), assignee=None, id_prefix=None):
     """Create a durable record (a task unless kind says) for the topic,
     selected for a native session, assigned to assignee, else per [tracker]
     assignee (FR 34), else unassigned.  labels are added to the topic's.
     During the tracker migration a topic: scope label also carries the
-    matching project: compatibility label (gmap-27)."""
+    matching project: compatibility label (gmap-27).  id_prefix (Rule 1b):
+    when given, the record takes the next free <prefix>-<N> explicitly, so it
+    never carries an auto-generated ID; the gmap creation paths always pass
+    the topic's manifest prefix and fail when it cannot be determined."""
     verify(root)
     assignee = assignee or create_assignee()
-    args = ["create", title, "-t", kind, "-l", ",".join(create_labels(label, labels))]
+    args = ["create", title]
+    if id_prefix is not None:
+        args += ["--id", next_id(root, id_prefix)]
+    args += ["-t", kind, "-l", ",".join(create_labels(label, labels))]
     if assignee is not None:
         args += ["-a", assignee]
     result = invoke(root, *args, readonly=False)

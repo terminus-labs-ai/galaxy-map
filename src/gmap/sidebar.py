@@ -483,6 +483,19 @@ def short_id(work_id, folder):
   return work_id
 
 
+def create_prefix(topic):
+  """The prefix (BEADS-CONVENTIONS Rule 1b) a create in this topic must take:
+  the manifest id_prefix, else the project: label remainder exactly as
+  short_id strips it.  None when the topic has neither, which must fail the
+  create rather than let the record carry an auto-generated ID."""
+  prefix = topic.get("id_prefix")
+  if prefix and str(prefix).strip():
+    return str(prefix).strip()
+  label = topic.get("label", "")
+  rest = label[len("project:"):]
+  return rest if label.startswith("project:") and rest.strip() else None
+
+
 def turn_ended(row, session, state):
   """A live session left running: its Stop hook (or exit) ended a turn."""
   if row["state"] != "Alive" or (row.get("session") or {}).get("activity") != "running":
@@ -2097,6 +2110,10 @@ class Sidebar:
     if topic is None:
       self.message = f"{entry['label']}: no topic folder {entry['topic']}"
       return
+    prefix = create_prefix(topic)
+    if prefix is None:
+      self.message = f"{entry['label']}: no manifest id_prefix for {entry['topic']}"
+      return
     pending = dict(id="", title=entry["title"], status="open", issue_type=entry["type"],
                    labels=tracker.create_labels(topic["label"], entry["labels"]))
     row = work_rows(self.root, [pending], folders)[0]
@@ -2111,7 +2128,7 @@ class Sidebar:
       lambda exc: self.settle_create(pending, created, topic, exc),
       lambda: created.append(tracker.create(
         self.root, entry["title"], topic["label"], kind=entry["type"],
-        labels=entry["labels"], assignee=entry["assignee"])),
+        labels=entry["labels"], assignee=entry["assignee"], id_prefix=prefix)),
     )
     self.message = ""
 
@@ -2190,19 +2207,28 @@ class Sidebar:
         elif getattr(self, "runner", None) is not None:
           # FR 20: the harness step shows the title at once while the create runs.
           topic, created = picker["topic"], []
+          prefix = create_prefix(topic)
+          if prefix is None:
+            self.message = f"{topic['name']}: no manifest id_prefix"
+            return
           pending = dict(
             id="", title=title, status="open",
             labels=tracker.create_labels(topic["label"]),
           )
           self.queue_write(
             lambda exc: self.settle_create(pending, created, topic, exc),
-            lambda: created.append(tracker.create(self.root, title, topic["label"])),
+            lambda: created.append(tracker.create(
+              self.root, title, topic["label"], id_prefix=prefix)),
           )
           self.pick_record(pending)
           self.message = ""
         else:
           try:
-            record = tracker.create(self.root, title, picker["topic"]["label"])
+            prefix = create_prefix(picker["topic"])
+            if prefix is None:
+              raise ValueError(f"{picker['topic']['name']}: no manifest id_prefix")
+            record = tracker.create(self.root, title, picker["topic"]["label"],
+                                    id_prefix=prefix)
             picker["records"].insert(0, record)
             self.pick_record(record)
             self.message = ""

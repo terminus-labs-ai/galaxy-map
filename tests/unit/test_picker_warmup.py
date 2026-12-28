@@ -322,7 +322,8 @@ class PickerWarmup(Fixture):
                     queued = next(item for item in runner.pending if item[1] is launch)
                     self.assertEqual(queued[2][1]["id"], "new-1")
                     self.assertEqual(queued[3], expected)
-                create.assert_called_once_with(bar.root, "Queued idea", "project:a")
+                create.assert_called_once_with(bar.root, "Queued idea", "project:a",
+                                               id_prefix="a")
 
     def test_ac18_r12_chooser_on_created_record_off_and_on(self):
         # gmap-138 (AC18/r12): the agent chooser on a record created with +
