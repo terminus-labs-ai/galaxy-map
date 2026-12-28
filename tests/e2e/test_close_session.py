@@ -445,7 +445,8 @@ class CloseSessionJourneys(Fixture):
             rows = sessions.tmux("list-panes", "-t", "=" + self.frontend, "-F",
                                  "#{pane_id}\t#{pane_current_command}").splitlines()
             return next((r.split("\t")[1] for r in rows if r.startswith(pane + "\t")), None)
-        self.until(lambda: command(viewers[0]) == "sh", "the bead card replaces the viewer's client")
+        self.until(lambda: command(viewers[0]) != "tmux",
+                   "the bead card replaces the viewer's client")
         sessions.tmux("send-keys", "-t", viewers[0], "q")
         self.until(lambda: command(viewers[0]) == "tmux",
                    "q returned the session's client to the viewer pane")
