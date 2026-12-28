@@ -162,7 +162,7 @@ for line in sys.stdin:
         before_quit = self.durable()
         writes = [call for call in self.calls() if "--readonly" not in call]
         self.assertEqual(writes, [["--sandbox", "--db", str(self.root / ".beads"), "--json",
-                                   "create", name, "-t", "task", "-l",
+                                   "create", name, "--id", "a-1", "-t", "task", "-l",
                                    "project:a,gmap:show,gmap:session"]])
         self.assertTrue(all(call[call.index("--db") + 1] == str(self.root / ".beads")
                             for call in self.calls()))

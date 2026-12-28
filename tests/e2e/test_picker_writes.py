@@ -315,7 +315,7 @@ class PickerWriteJourneys(Fixture):
 
     def create_argv(self, title):
         return ["--sandbox", "--db", str(self.root / ".beads"), "--json", "create", title,
-                "-t", "task", "-l", "project:a,gmap:show,gmap:session"]  # FR 34: unassigned.
+                "--id", "a-1", "-t", "task", "-l", "project:a,gmap:show,gmap:session"]  # FR 34: unassigned.
 
     def test_j12_starting_row_launches_after_the_add_label_write_and_a_failed_write_launches_nothing(self):
         """J12: B6 and B6a."""

@@ -45,7 +45,8 @@ class Creation(Fixture):
         self.assertEqual(record["status"], "open")
         self.assertEqual(record["labels"], ["project:a", "gmap:show", "gmap:session"])
         self.assertEqual(self.writes(), [["--sandbox", "--db", str(self.root / ".beads"),
-                                         "--json", "create", "quick café", "-t", "task",
+                                         "--json", "create", "quick café", "--id", "a-1",
+                                         "-t", "task",
                                          "-l", "project:a,gmap:show,gmap:session"]])
         self.assertEqual(self.bar.selected()["record"]["id"], record["id"])
         self.assertIn(record["id"], [r["id"] for r in tracker.selected(self.root)])
