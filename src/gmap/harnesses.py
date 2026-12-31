@@ -6,6 +6,7 @@ Plain functions over data (repo mandate: no plugin framework): the presets,
 FR 20) and `argv()` substituting the `{work_id}`, `{session_id}` and `{agent}`
 placeholders (FR 10).  Nothing here touches tmux, PATH or the terminal."""
 
+import os
 import re
 import secrets
 import time
@@ -30,6 +31,7 @@ ACTIONS = {
   "warmup": "w",  # FR 31: the sidebar's warmup toggle.
   "view": "v",  # Read the whole bead in the right pane, no session.
   "search": "/",  # Filter the work list by id or title.
+  "default": "D",  # Choose the harness of [quick.*] entries that name none.
   "restore": "u",  # Open the restore list when snapshot candidates exist.
 }
 
@@ -39,7 +41,8 @@ NAME_RULE = re.compile("^[a-z0-9][a-z0-9-]*$")
 
 # FR 5: the fields a `[harness.<name>]` table may name.  There is no `enabled`
 # field: leaving a harness out of the config is how a machine goes without it.
-FIELDS = ("label", "key", "command", "agents", "idle", "question", "busy", "inject")
+FIELDS = ("label", "key", "command", "agents", "idle", "question", "busy", "inject",
+          "inject_flag")
 
 # FR 28: how a fresh start hands the harness its warmup briefing.
 INJECT = ("argv", "paste", "none")
@@ -71,6 +74,17 @@ PRESETS = {
     "agents": "sr2",
     "inject": "none",
   },
+  # --standalone: OpenCode's shared server can open a new folder on the wrong
+  # model when --prompt arrives before the folder's config has loaded, and it
+  # keeps the environment of whichever client started it.
+  "opencode": {
+    "label": "OpenCode",
+    "key": "o",
+    "command": ("opencode", "--standalone"),
+    "agents": None,
+    "inject": "argv",
+    "inject_flag": "--prompt",
+  },
 }
 
 # FR 5a: an invalid override of a preset is skipped and the preset keeps its
@@ -87,7 +101,7 @@ def _preset(name):
   Today's Claude, Codex and Spectre have no separate busy pattern of their
   own: each busy marker is part of their waiting-for-input signature."""
   signatures = sessions.ACTIVITY_SIGNATURES.get(name, {})
-  harness = dict(PRESETS[name])
+  harness = {"inject_flag": None, **PRESETS[name]}
   harness["idle"] = signatures.get("prompt")
   harness["question"] = signatures.get("question")
   harness["busy"] = None
@@ -164,19 +178,20 @@ def _quick_entry(name, fields, registry):
   unknown = [field for field in fields if field not in QUICK_FIELDS]
   if unknown:
     return None, f"unknown field {unknown[0]} (fields: {', '.join(QUICK_FIELDS)})"
-  for field in ("key", "topic", "harness"):
+  for field in ("key", "topic"):
     if field not in fields:
       return None, f"{field} is required"
   if not _valid_key(fields["key"]):
     return None, "key must be one printable non-space ASCII character"
-  harness = registry.get(fields["harness"])
-  if harness is None:
-    return None, f"harness {fields['harness']!r} is not configured"
-  if harness.get("agents"):
-    return None, f"harness {fields['harness']!r} needs an agent choice"
+  if "harness" in fields:
+    reason = _unusable(fields["harness"], registry)
+    if reason:
+      return None, reason
+  elif not default_choices(registry):
+    return None, "no harness can be the default"
   label = fields.get("label", name[:1].upper() + name[1:])
   entry = dict(name=name, key=fields["key"], label=label, topic=fields["topic"],
-               harness=fields["harness"], title=fields.get("title", f"New {label}"),
+               harness=fields.get("harness"), title=fields.get("title", f"New {label}"),
                type=fields.get("type", "task"), assignee=fields.get("assignee"),
                labels=fields.get("labels", []), prompt=fields.get("prompt"))
   for field in ("label", "topic", "title", "type"):
@@ -192,6 +207,66 @@ def _quick_entry(name, fields, registry):
   if prompt is not None and (not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000):
     return None, "prompt must be non-empty text of at most 4000 characters"
   return entry, ""
+
+
+def _unusable(name, registry):
+  """Why a quick entry cannot start this harness, or ""."""
+  harness = registry.get(name) if isinstance(name, str) else None
+  if harness is None:
+    return f"harness {name!r} is not configured"
+  return f"harness {name!r} needs an agent choice" if harness.get("agents") else ""
+
+
+def default_choices(registry):
+  """The harnesses that can be the default: a quick start asks for no agent."""
+  return [name for name, entry in registry.items() if not entry.get("agents")]
+
+
+def default_path():
+  """The sidebar's saved default harness, beside the session snapshot."""
+  return sessions.snapshot_path().with_name("default-harness")
+
+
+def load_default(registry):
+  """(name or None, warnings): the harness of a `[quick.*]` entry that names
+  none.  The sidebar's saved choice wins, then `[defaults] harness`, then the
+  first configured harness.  A saved choice that is no longer configured is
+  ignored silently: the config changed since."""
+  choices, warnings = default_choices(registry), []
+  try:
+    saved = default_path().read_text(encoding="utf-8").strip()
+  except (OSError, UnicodeDecodeError):
+    saved = ""
+  try:
+    table = tomllib.loads(sessions.config_path().read_text()).get("defaults", {})
+  except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+    table = {}
+  configured = None
+  if not isinstance(table, dict):
+    warnings.append("defaults: expected a table")
+  else:
+    warnings += [f"defaults: unknown field {field}" for field in table if field != "harness"]
+    if "harness" in table:
+      reason = _unusable(table["harness"], registry)
+      if reason:
+        warnings.append(f"defaults: {reason}")
+      else:
+        configured = table["harness"]
+  if saved in choices:
+    return saved, warnings
+  return configured or next(iter(choices), None), warnings
+
+
+def save_default(name):
+  """Save the sidebar's choice; ValueError names the path on failure."""
+  path = default_path()
+  temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+  try:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary.write_text(name + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+  except OSError as exc:
+    raise ValueError(f"default harness: cannot write {path}") from exc
 
 
 def _resolve_keys(table, warnings):
@@ -270,6 +345,7 @@ def _entry(name, table, keys, registry, warnings):
       "question": None,
       "busy": None,
       "inject": "none",  # FR 28: a new harness gets no briefing by default.
+      "inject_flag": None,
     }
   else:
     entry = dict(preset)
@@ -375,6 +451,10 @@ def _field(field, value):
   if field == "inject":
     if value not in INJECT:
       return None, 'inject must be "argv", "paste" or "none"'
+    return value, ""
+  if field == "inject_flag":
+    if not isinstance(value, str) or not value.strip():
+      return None, "inject_flag must be a non-empty string"
     return value, ""
   # idle, question, busy
   if not isinstance(value, str):

@@ -93,7 +93,8 @@ def native_command(harness, record, agent=None, brief=None):
   """Build the native harness argv for this work record through the registry
   (FR 9-10): the harness must be configured, and a harness with a roster keeps
   today's discovery, default-agent and rejection rules.  A `brief` is appended
-  as the single final argv element (FR 29)."""
+  as the single final argv element (FR 29), after the harness's `inject_flag`
+  when it has one."""
   from gmap import harnesses
 
   _, registry, _ = harnesses.load()
@@ -112,6 +113,8 @@ def native_command(harness, record, agent=None, brief=None):
       raise ValueError(AGENT_MESSAGE)
     words = harnesses.argv(entry, record, agent)
   if brief is not None:
+    if entry.get("inject_flag"):
+      words.append(entry["inject_flag"])
     words.append(brief)
   return words
 
@@ -997,6 +1000,24 @@ def _codex_blocked(text):
   return False
 
 
+# OpenCode 2.7 (live panes 2026-12-31): the footer under the input box ends in
+# "ctrl+p commands" and starts with "esc interrupt" while a turn runs; a
+# permission or question dialog replaces the box.
+_OPENCODE_BUSY = re.compile(r"\besc (?:again to )?interrupt\b")
+_OPENCODE_FOOTER = re.compile(r"ctrl\+p commands\s*$")
+_OPENCODE_DIALOG = re.compile(
+  r"(?m)^\s*┃\s+(?:△ Permission required\s*$|↑↓ select\s+enter \w+\s+esc dismiss)"
+)
+
+
+def _opencode_waiting(text):
+  return bool(_OPENCODE_FOOTER.search(_bottom_line(text))) and not _OPENCODE_BUSY.search(text)
+
+
+def _opencode_blocked(text):
+  return bool(_OPENCODE_DIALOG.search(text))
+
+
 # FR 27 (Increment 2): per-harness signatures, tuned against live panes.  Data,
 # not control flow.  "prompt" is the waiting-for-input signature: a compiled
 # pattern is searched over the whole screen and its bottom non-blank line; a
@@ -1021,6 +1042,13 @@ ACTIVITY_SIGNATURES = {
   "spectre": {
     "prompt": re.compile(r"(?m)^[ \t]*>\s*\Z"),
     "question": re.compile(r"^[ \t]*>\s*$"),
+  },
+  # Question needs the plugin (`gmap hooks opencode`): the reply above
+  # OpenCode's input box is followed by a model line, not by the prompt.
+  "opencode": {
+    "prompt": _opencode_waiting,
+    "question": None,
+    "blocked": _opencode_blocked,
   },
 }
 # FR 29 precision-first: a Question block is at most this many lines and

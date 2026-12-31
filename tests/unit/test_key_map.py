@@ -26,6 +26,7 @@ DEFAULTS = {
   "warmup": "w",
   "view": "v",
   "search": "/",
+  "default": "D",
   "restore": "u",
 }
 

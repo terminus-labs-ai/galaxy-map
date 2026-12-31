@@ -10,7 +10,7 @@ It is for people who already use Beads and run more than one agent session in pa
 
 ## Quickstart
 
-Requires Python 3.12+, [Beads](https://github.com/gastownhall/beads) (`bd`), tmux, [uv](https://docs.astral.sh/uv/) and at least one agent CLI (`claude`, `codex`, `hermes` or your own) on PATH. Linux and macOS. Claude Code, Codex and Spectre work out of the box; Hermes takes one config table ([Example: Hermes Agent](#example-hermes-agent)).
+Requires Python 3.12+, [Beads](https://github.com/gastownhall/beads) (`bd`), tmux, [uv](https://docs.astral.sh/uv/) and at least one agent CLI (`claude`, `codex`, `hermes` or your own) on PATH. Linux and macOS. Claude Code, Codex, OpenCode 2.x and Spectre work out of the box; Hermes takes one config table ([Example: Hermes Agent](#example-hermes-agent)).
 
 ~~~bash
 uv tool install galaxy-map   # or: pipx install galaxy-map
@@ -378,17 +378,26 @@ says `No harnesses configured: add [harness.<name>] to <config path>` and
 
 ### Presets
 
-gmap ships three built-in presets: `claude`, `codex` and `spectre`. A bare
+gmap ships four built-in presets: `claude`, `codex`, `spectre` and `opencode`. A bare
 table enables a preset with its default fields:
 
 ~~~toml
 [harness.claude]
 [harness.codex]
 [harness.spectre]
+[harness.opencode]
 ~~~
 
-This gives exactly the behavior of earlier versions: keys `c`, `x`, `s`;
-commands `claude`, `codex`, `sr2-spectre`; the built-in activity patterns.
+The first three give exactly the behavior of earlier versions: keys `c`, `x`,
+`s`; commands `claude`, `codex`, `sr2-spectre`; the built-in activity patterns.
+
+`opencode` (key `o`) needs OpenCode 2.x and runs `opencode --standalone`, a
+private server per session. With OpenCode's shared server, a prompt passed at
+launch can reach a folder before its config has loaded, and the session then
+opens on a model you did not configure; the shared server also keeps the
+environment of the client that started it. To use it anyway, set
+`command = ["opencode"]`. For Question and Waiting states, install the
+[OpenCode plugin](#opencode).
 
 ### Fields
 
@@ -403,7 +412,8 @@ Each `[harness.<name>]` table may set these fields:
 | `idle` | regex string | no | The waiting-for-input pattern. When it matches the screen or its bottom non-blank line, the session shows Idle. Without it, the session stays Running. |
 | `question` | regex string | no | Matches the input-prompt line for Question detection: the last output block above the matched line is checked for a short question ending in "?". |
 | `busy` | regex string | no | A busy-marker pattern. When it matches anywhere on screen, the session stays Running even if `idle` matches (a veto against false Idles). |
-| `inject` | `"argv"`, `"paste"` or `"none"` | no | How a fresh start hands over the [warmup briefing](#warmup-briefing). Preset defaults: `"argv"` (claude), `"none"` (codex, spectre). A new harness defaults to `"none"`. `"paste"` needs an idle pattern (the preset's or `idle`). |
+| `inject` | `"argv"`, `"paste"` or `"none"` | no | How a fresh start hands over the [warmup briefing](#warmup-briefing). Preset defaults: `"argv"` (claude, opencode), `"none"` (codex, spectre). A new harness defaults to `"none"`. `"paste"` needs an idle pattern (the preset's or `idle`). |
+| `inject_flag` | non-empty string | no | With `inject = "argv"`, the option placed before the briefing, for a harness that takes its first prompt through a flag. A launch without a briefing omits it. Preset default: `"--prompt"` (opencode), none elsewhere. |
 
 A preset table merges field by field: each field it names replaces the
 preset's field, and every other field keeps the preset's value. A new name
@@ -466,6 +476,7 @@ in the same config file:
 | `warmup` | `w` | Toggle the warmup briefing for this sidebar run |
 | `view` | `v` | Read the bead in the right pane |
 | `search` | `/` | Search the ledger by id or title |
+| `default` | `D` | Choose the [default harness](#default-harness) |
 | `restore` | `u` | Open the restore list after a reboot |
 
 Arrows, Enter, Esc, Ctrl-d and the mouse are fixed and cannot be remapped.
@@ -493,7 +504,7 @@ question. Entries are named freely, and each needs its own key.
 [quick.new]
 key = "+"                    # required; free on the work list (+ creates only inside the picker)
 topic = "inbox"              # required; folder with a .gmap.yaml, relative to the root
-harness = "claude"           # required; a configured harness without an agent roster
+harness = "claude"           # optional; a configured harness without an agent roster (default: the default harness)
 label = "New"                # optional; Keys panel text (default: the name, capitalized)
 title = "New (describing…)"  # optional; the record's title until the agent rewrites it
 type = "task"                # optional; bd issue type
@@ -508,6 +519,24 @@ The record gets the topic's label, `gmap:show`, `gmap:session` and `labels`.
 Something that sweeps the topic (a triage bot, say) can recognize records a
 session is still working on by `gmap:session`. An invalid entry, or one whose
 key is already bound to an action or a harness, is skipped with a warning.
+
+### Default harness
+
+A quick entry without `harness` starts the default harness. Press `D` on the
+work list to choose it: move and press Enter, or press the harness's key. The
+footer marks it with `*`. The choice is saved in
+`$XDG_STATE_HOME/gmap/default-harness` (default `~/.local/state`) for every
+root on the machine. To set it in the config instead:
+
+~~~toml
+[defaults]
+harness = "opencode"
+~~~
+
+The order is: the entry's own `harness`, the choice made with `D`,
+`[defaults]`, then the first configured harness. A harness with an agent
+roster cannot be the default. A saved choice that is no longer configured is
+ignored.
 
 ### Action-wins clash rule
 
@@ -616,7 +645,7 @@ A missing or empty field renders as the empty string. An unknown `{...}` token s
 
 | Value | Delivery | Preset default |
 |---|---|---|
-| `"argv"` | The briefing is appended to the launch argv as one final element. For Claude this is its interactive positional prompt, so the session starts working on it at once. | claude |
+| `"argv"` | The briefing is appended to the launch argv as one final element. For Claude this is its interactive positional prompt, so the session starts working on it at once. With `inject_flag`, that option comes right before it. | claude, opencode |
 | `"paste"` | After the pane starts, gmap polls it once per second. When the harness's idle pattern holds, gmap pastes the briefing into the pane (a tmux buffer and `paste-buffer -p`) and presses Enter. | — |
 | `"none"` | No briefing. | codex, spectre, and every new harness |
 
@@ -770,6 +799,22 @@ The file to edit is `~/.claude/settings.json`. Devin reads user-level hooks from
    ~~~
 
    It prints `running`, `idle` or `question`. `invalid option: @gmap-activity` means no hook has written to that pane: the session predates the install, or the hooks did not run.
+
+### OpenCode
+
+OpenCode 2.x reports through a terminal UI plugin instead of the hooks block:
+
+~~~bash
+mkdir -p ~/.config/opencode/plugins/gmap
+gmap hooks opencode > ~/.config/opencode/plugins/gmap/tui.js
+~~~
+
+Run it again after moving or upgrading gmap. Sessions opened afterwards report
+Running, Idle, Question (a permission request, a question, or a reply that ends
+by asking) and Waiting, and an interrupted turn shows Idle. Only the session on
+screen and its subagents count. Without the plugin, gmap reads the screen:
+Running, Idle and Blocked, but no Question or Waiting. To remove it, delete the
+`gmap` folder.
 
 ### Behavior and limits
 
