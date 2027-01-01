@@ -168,7 +168,7 @@ def check_session(root, bead):
   if session is None:
     return
   if session["state"] == sessions.UNKNOWN:
-    raise ValueError("tmux: uncertain launch; inspect owned pane before retry")
+    raise ValueError(sessions.UNCERTAIN_LAUNCH)
   raise ValueError(f"{bead} already has a session ({session['state']}, {session['harness']});"
                    f" open with: gmap open {bead}")
 

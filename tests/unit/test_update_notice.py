@@ -446,25 +446,41 @@ class UpdateNotice(Fixture):
         the interval-locked one stays at one per interval, partial intervals
         included.
 
-        update.installed is substituted with None (no readable PATH record,
-        silent per FR 7): this row judges how often it is consulted, not what
-        it answers."""
-        now, bar = self.bar({"prefix": str(Path(self.temp.name) / "env-a"),
-                             "record": FILE_RECORD})
+        gmap-149: the real update.installed producer runs against a fixture
+        gmap environment — a counting spy wraps it (wraps=), so the cadence
+        rows judge how often the real producer is consulted.  env_a IS the
+        running build: the producer answers and installed_update is False,
+        so the title stays today's and silent (AC2-r5's invariant).
+
+        Phases (each asserted in order):
+          AC1-r17a  8 idle ticks before the deadline: 0 calls — a per-tick
+                    or bypassed-deadline (Y9) consultation breaks here.
+          AC1-r17b  reconcile_seconds + 1 s, 8 idle ticks: exactly 1 call,
+                    the equal build stays silent.
+          AC1-r17c  a further 1 s partial interval, 8 idle ticks: still 1.
+          AC1-r17d  a further full interval, 8 idle ticks: exactly 2 calls —
+                    a once-per-process consultation mutant fails here."""
+        env_a = self.make_env("env-a", FILE_RECORD, version="0.1.0")
+        os.environ["PATH"] = str(env_a / "bin") + ":" + self.env["PATH"]
+        real_installed = update.installed  # Captured before patching.
         idle = []
-        with self.patched_clock(now), \
-                patch("gmap.update.installed", return_value=None) as installed:
-            frames = self.press(bar, "a", self.ticks(LOOP_TICKS, idle), "q")
-            self.assertEqual(installed.call_count, 0)      # No interval yet.
-            now.advance(bar.reconcile_seconds + 1)
-            frames += self.press(bar, self.ticks(LOOP_TICKS, idle), "q")
-            self.assertEqual(installed.call_count, 1)      # One interval, one.
-            now.advance(1)                                 # A partial interval
-            frames += self.press(bar, self.ticks(LOOP_TICKS, idle), "q")
-            self.assertEqual(installed.call_count, 1)      # buys nothing.
-            now.advance(bar.reconcile_seconds)             # Full interval.
-            frames += self.press(bar, self.ticks(LOOP_TICKS, idle), "q")
-            self.assertEqual(installed.call_count, 2)
+        with patch("gmap.update.installed", wraps=real_installed) as installed:
+            # The spy covers construction too (self.bar patches update.running
+            # only for construction; any installed consult there is counted).
+            now, bar = self.bar({"prefix": self.prefix(env_a),
+                                 "record": FILE_RECORD, "version": "0.1.0"})
+            with self.patched_clock(now):
+                frames = self.press(bar, "a", self.ticks(LOOP_TICKS, idle), "q")
+                self.assertEqual(installed.call_count, 0)   # AC1-r17a: no interval yet.
+                now.advance(bar.reconcile_seconds + 1)
+                frames += self.press(bar, self.ticks(LOOP_TICKS, idle), "q")
+                self.assertEqual(installed.call_count, 1)   # AC1-r17b: one interval, one.
+                now.advance(1)                              # A partial interval
+                frames += self.press(bar, self.ticks(LOOP_TICKS, idle), "q")
+                self.assertEqual(installed.call_count, 1)   # AC1-r17c: buys nothing.
+                now.advance(bar.reconcile_seconds)          # Full interval.
+                frames += self.press(bar, self.ticks(LOOP_TICKS, idle), "q")
+                self.assertEqual(installed.call_count, 2)   # AC1-r17d: two, two.
         self.assertEqual(len(idle), 4 * LOOP_TICKS)  # The idles really ran.
         self.assertFalse(bar.update_installed)
         self.assertEqual(self.title(frames[-1]), TODAYS)

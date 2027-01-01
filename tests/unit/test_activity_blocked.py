@@ -13,18 +13,35 @@ Fixtures use neutral homes (/home/user/..., /Users/dev/...); moots gmap-148.
 """
 import curses
 import re
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))  # tests/ for discovery.
 from tests.unit import test_row_format as rows  # noqa: E402
+from tests.unit.test_activity_detect import SessionFixture  # noqa: E402
 from gmap import sessions, sidebar  # noqa: E402
 
 RED = curses.COLOR_RED
 GRAY = sidebar.GRAY
+
+# gmap-168 AC3 uses the same real-private-tmux seam as the activity-detect
+# suite.  A real launch wraps the native in systemd-run --user --scope; this
+# container has no reachable user manager, so those two rows are skipped by
+# the repository's existing environment idiom rather than reported as red.
+USER_MANAGER = (
+    sys.platform == "linux"
+    and shutil.which("systemctl")
+    and shutil.which("systemd-run")
+    and subprocess.run(
+        ["systemctl", "--user", "show", "-p", "Version"],
+        capture_output=True,
+    ).returncode == 0
+)
 
 # ---------------------------------------------------------------------------
 # Captured-pane fixtures — layout-written from herdr manifests
@@ -252,6 +269,65 @@ PROSE_ECHO = "\n".join([
     "  ⏵⏵ accept edits on (shift+tab to cycle)",
 ])
 
+# gmap-168 AC1: a dynamic-workflow dialog.  Authored from the documented
+# herdr workflow layout; not a live capture.  No approval, MCP, confirm,
+# bash, or esc-footer invariant is present, isolating workflow + accept.
+CLAUDE_DYNAMIC_WORKFLOW = "\n".join([
+    "⏺ Run a dynamic workflow?",
+    "  ❯ Accept",
+    "    Decline",
+])
+
+# gmap-168 AC1-r2: the Decline line alone satisfies the accept alternative.
+CLAUDE_DYNAMIC_WORKFLOW_DECLINE = "\n".join([
+    "⏺ Run a dynamic workflow?",
+    "    Decline",
+])
+
+# gmap-168 AC1-r3: Accept/Decline occur only mid-line in prose, never as a
+# line-start option; the compound workflow gate must not match.
+CLAUDE_DYNAMIC_WORKFLOW_PROSE = "\n".join([
+    "⏺ Run a dynamic workflow?",
+    "The user may accept or decline later.",
+])
+
+# gmap-168 AC2: each Codex fixture omits every other branch's invariants.
+# Authored from documented codex dialog layouts; not a live capture.
+CODEX_TRUST_CONTEXT = "\n".join([
+    "> You are in /home/user/projects/demo",
+    "Do you trust the contents of this directory?",
+])
+CODEX_TRUST_OPTION = "\n".join([
+    "Do you trust the contents of this directory?",
+    "  ❯ Trust",
+])
+CODEX_TRUST_ALONE = "Do you trust the contents of this directory?"
+CODEX_CONTEXT_TRUST_CONTINUE = "\n".join([
+    "> You are in /home/user/projects/demo",
+    "Trust and continue",
+])
+# Charter gate: despite the case-table cell's "❯ 1. Yes (y)", _CODEX_BLOCKED_YN
+# is line-start-only with no ❯ tolerance, so the fixture uses Yes (y)/No (n).
+CODEX_ALLOW_YES_NO = "\n".join([
+    "Allow command?",
+    "Yes (y)",
+    "No (n)",
+])
+CODEX_ALLOW_ALONE = "Allow command?"
+CODEX_FOOTER_ALLOW = "\n".join([
+    "Allow command?",
+    "press enter to confirm or esc to cancel",
+])
+CODEX_FOOTER_YES_NO = "\n".join([
+    "Yes (y)",
+    "No (n)",
+    "press enter to confirm or esc to cancel",
+])
+CODEX_FOOTER_DIRECTORY = "\n".join([
+    "Review files in this directory",
+    "press enter to confirm or esc to cancel",
+])
+
 # r15: fixture_claude_bash_permission_with_busy — background-agent activity
 # line above the dialog.
 # Authored from documented claude bash-permission layout
@@ -405,6 +481,141 @@ class BlockedClassification(TestCase):
         self.assertEqual(
             sessions.classify_activity("devin", CLAUDE_BASH_PERMISSION),
             "running",
+        )
+
+
+class BlockedBranchCalibration(TestCase):
+    """gmap-168 AC1/AC2: each compound blocked alternative in isolation."""
+
+    def test_ac1_r1_workflow_with_accept_is_blocked(self):
+        self.assertEqual(
+            sessions.classify_activity("claude", CLAUDE_DYNAMIC_WORKFLOW),
+            "blocked",
+        )
+
+    def test_ac1_r2_workflow_with_decline_only_is_blocked(self):
+        self.assertEqual(
+            sessions.classify_activity("claude", CLAUDE_DYNAMIC_WORKFLOW_DECLINE),
+            "blocked",
+        )
+
+    def test_ac1_r3_workflow_prose_options_are_not_blocked(self):
+        self.assertNotEqual(
+            sessions.classify_activity("claude", CLAUDE_DYNAMIC_WORKFLOW_PROSE),
+            "blocked",
+        )
+
+    def test_ac2_r1_trust_question_with_context_is_blocked(self):
+        self.assertEqual(
+            sessions.classify_activity("codex", CODEX_TRUST_CONTEXT), "blocked"
+        )
+
+    def test_ac2_r2_trust_question_with_option_is_blocked(self):
+        self.assertEqual(
+            sessions.classify_activity("codex", CODEX_TRUST_OPTION), "blocked"
+        )
+
+    def test_ac2_r3_trust_question_without_partner_is_not_blocked(self):
+        self.assertNotEqual(
+            sessions.classify_activity("codex", CODEX_TRUST_ALONE), "blocked"
+        )
+
+    def test_ac2_r4_context_with_trust_and_continue_is_blocked(self):
+        self.assertEqual(
+            sessions.classify_activity("codex", CODEX_CONTEXT_TRUST_CONTINUE),
+            "blocked",
+        )
+
+    def test_ac2_r5_allow_question_with_line_start_yes_no_is_blocked(self):
+        self.assertEqual(
+            sessions.classify_activity("codex", CODEX_ALLOW_YES_NO), "blocked"
+        )
+
+    def test_ac2_r6_footer_with_allow_is_blocked(self):
+        self.assertEqual(
+            sessions.classify_activity("codex", CODEX_FOOTER_ALLOW), "blocked"
+        )
+
+    def test_ac2_r7_footer_with_yes_no_is_blocked(self):
+        self.assertEqual(
+            sessions.classify_activity("codex", CODEX_FOOTER_YES_NO), "blocked"
+        )
+
+    def test_ac2_r8_footer_with_directory_text_is_blocked(self):
+        self.assertEqual(
+            sessions.classify_activity("codex", CODEX_FOOTER_DIRECTORY), "blocked"
+        )
+
+    def test_ac2_r9_allow_question_without_partner_is_not_blocked(self):
+        self.assertNotEqual(
+            sessions.classify_activity("codex", CODEX_ALLOW_ALONE), "blocked"
+        )
+
+
+@skipUnless(USER_MANAGER, "needs a reachable systemd user manager")
+class VisibleScrollbackBlocked(SessionFixture):
+    """gmap-168 AC3: visible_output excludes history from the verdict."""
+
+    def launch_dialog(self, body):
+        """Launch a native fixture with warmup disabled, as the bead requires."""
+        self.executable("claude", body)
+        return sessions.start(
+            self.root, self.by_id["work-a"], self.folder("work-a"), "claude",
+            warmup=False,
+        )
+
+    @staticmethod
+    def visible_capture(calls, pane):
+        captures = [call for call in calls if "capture-pane" in call]
+        assert len(captures) == 1, captures
+        capture = captures[0][captures[0].index("capture-pane"):]
+        assert capture[capture.index("-t") + 1] == pane, capture
+        assert "-S" not in capture, capture
+        return capture
+
+    def test_ac3_r1_visible_bottom_dialog_is_blocked(self):
+        # Authored native output, not a live capture: 80 ordinary lines put
+        # the workflow dialog at the visible bottom, beyond the pane height.
+        session = self.launch_dialog('''import sys
+for number in range(80):
+    print(f"ordinary {number:02d}", flush=True)
+print("⏺ Run a dynamic workflow?", flush=True)
+print("  ❯ Accept", flush=True)
+print("    Decline", flush=True)
+sys.stdin.read()
+''')
+        self.wait_output(session, "    Decline")
+        calls = self.spy()
+        screen = sessions.visible_output(session)
+        self.visible_capture(calls, session["pane"])
+        self.assertIn("Run a dynamic workflow?", screen)
+        self.assertIn("❯ Accept", screen)
+        self.assertEqual(
+            sessions.classify_activity("claude", screen), "blocked"
+        )
+
+    def test_ac3_r2_history_dialog_does_not_block_visible_screen(self):
+        # Authored native output, not a live capture: the dialog is printed
+        # first, then 80 ordinary lines scroll it into history.
+        session = self.launch_dialog('''import sys
+print("⏺ Run a dynamic workflow?", flush=True)
+print("  ❯ Accept", flush=True)
+print("    Decline", flush=True)
+for number in range(80):
+    print(f"ordinary {number:02d}", flush=True)
+print("SCROLL_DONE", flush=True)
+sys.stdin.read()
+''')
+        self.wait_output(session, "SCROLL_DONE")
+        history = sessions.output(session)
+        self.assertIn("Run a dynamic workflow?", history)
+        calls = self.spy()
+        screen = sessions.visible_output(session)
+        self.visible_capture(calls, session["pane"])
+        self.assertNotIn("Run a dynamic workflow?", screen)
+        self.assertNotIn("❯ Accept", screen)
+        self.assertNotEqual(
+            sessions.classify_activity("claude", screen), "blocked"
         )
 
 

@@ -340,6 +340,182 @@ def stop_scope(unit):
     raise ValueError(f"systemctl: {result.stderr.strip()}")
 
 
+def snapshot_path():
+  """The session snapshot file: $XDG_STATE_HOME/gmap/sessions.json (default
+  ~/.local/state), resolved fresh per call like config_path()."""
+  return (
+    Path(
+      os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state"))
+    )
+    / "gmap"
+    / "sessions.json"
+  )
+
+
+def snapshot_read():
+  """The snapshot's session entries.  A missing or corrupt file reads as no
+  sessions (AC 8): the sidebar must run without a snapshot.  Any other IO
+  failure raises ValueError naming the path, like sessions.tmux."""
+  try:
+    text = snapshot_path().read_bytes().decode("utf-8")
+  except (FileNotFoundError, UnicodeDecodeError):
+    return []
+  except OSError as exc:
+    raise ValueError(f"snapshot: cannot read {snapshot_path()}") from exc
+  try:
+    data = json.loads(text)
+  except (ValueError, UnicodeDecodeError):
+    return []
+  sessions_list = data.get("sessions") if isinstance(data, dict) else None
+  return sessions_list if isinstance(sessions_list, list) else []
+
+
+def snapshot_write(entries):
+  """Write the entries as {"version": 1, "sessions": [...]} to a 0600 file
+  atomically: a dot-named temporary (which a concurrent reader never takes
+  for the snapshot) renamed into place, the links.py pattern.  A failure
+  raises ValueError naming the path and leaves no partial file."""
+  path = snapshot_path()
+  temporary = path.with_name("." + path.name + ".tmp")
+  try:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(
+      temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW, 0o600
+    )
+    with os.fdopen(fd, "w", encoding="utf-8") as file:
+      json.dump(dict(version=1, sessions=entries), file)
+    os.replace(temporary, path)
+  except OSError as exc:
+    try:
+      temporary.unlink()
+    except OSError:
+      pass
+    raise ValueError(f"snapshot: cannot write {path}") from exc
+
+
+def _entry_key(held):
+  """(root, work_id) of a snapshot entry, or None when held is not a dict
+  carrying both keys.  The single (root, work_id) match predicate shared by
+  snapshot_upsert, snapshot_remove and snapshot_sync: a held entry matches
+  only when _entry_key(held) equals the target pair, so non-dict items and
+  dicts missing either key never match and are always kept."""
+  if not isinstance(held, dict) or "root" not in held or "work_id" not in held:
+    return None
+  return held["root"], held["work_id"]
+
+
+def snapshot_upsert(entry):
+  """Insert or replace the entry keyed on (root, work_id)."""
+  entries = [
+    held
+    for held in snapshot_read()
+    if _entry_key(held) != (entry["root"], entry["work_id"])
+  ]
+  entries.append(entry)
+  snapshot_write(entries)
+
+
+def snapshot_remove(root, work_id):
+  """Drop the (root, work_id) entry; an absent entry is a no-op."""
+  root = str(root)
+  snapshot_write(
+    [
+      held
+      for held in snapshot_read()
+      if _entry_key(held) != (root, work_id)
+    ]
+  )
+
+
+def snapshot_sync(root, rows):
+  """One snapshot refresh over a batched read_panes row list: every live
+  owned pane of this root upserts its entry (root, work ID, harness, agent),
+  entries of panes not in the read survive (a directly killed pane's entry
+  waits for its own removal), and rows failing the ownership check
+  (_session's tag rules) are skipped."""
+  from gmap import harnesses
+
+  fresh = {}
+  for row in rows:
+    if len(row) != 12 or row[2] != json.dumps(str(root)):
+      continue
+    try:
+      work_id = json.loads(row[3])
+    except ValueError:
+      continue
+    if (
+      not isinstance(work_id, str)
+      or not work_id
+      or work_id == "controller"
+      or work_id.startswith("\0")
+      or not harnesses.NAME_RULE.match(row[4])
+    ):
+      continue
+    fresh[(str(root), work_id)] = dict(
+      root=str(root), work_id=work_id, harness=row[4], agent=row[11] or None
+    )
+  kept = [
+    held
+    for held in snapshot_read()
+    if _entry_key(held) not in fresh
+  ]
+  snapshot_write(kept + list(fresh.values()))
+
+
+def restore_candidates(root, entries):
+  """The snapshot entries this root can restore: an entry is a candidate
+  when it belongs to this root and its session has no live owned pane
+  (inspect reads as None).  Entries of another root and entries whose
+  session is still alive never appear."""
+  root = str(root)
+  candidates = []
+  for entry in entries:
+    if not isinstance(entry, dict) or entry.get("root") != root:
+      continue
+    work_id = entry.get("work_id")
+    if not isinstance(work_id, str) or not work_id:
+      continue
+    try:
+      live = inspect(root, work_id)
+    except ValueError:
+      continue  # An unverifiable pane is not proof of a dead session.
+    if live is None:
+      candidates.append(entry)
+  return candidates
+
+
+# Snapshot IO failures are kept until the sidebar's next status update.  The
+# read helpers cannot return a warning without changing their established
+# (rows, error) contract; a failed merge must not become a tmux read failure.
+_snapshot_warnings = {}
+_snapshot_warned = set()
+
+
+def report_snapshot_warning(root, exc):
+  """Record this root's snapshot IO warning once per failure episode."""
+  key = str(root)
+  if key not in _snapshot_warned:
+    _snapshot_warnings[key] = str(exc)
+    _snapshot_warned.add(key)
+
+
+def _merge_snapshot(root, rows):
+  """Merge one successful read, reporting an IO failure once per failure run."""
+  key = str(root)
+  try:
+    snapshot_sync(root, rows)
+  except ValueError as exc:
+    report_snapshot_warning(root, exc)
+  else:
+    # A later failure after a successful retry is a new warning episode.
+    _snapshot_warned.discard(key)
+
+
+def take_snapshot_warning(root):
+  """Return and clear this root's pending snapshot IO warning, if any."""
+  return _snapshot_warnings.pop(str(root), "")
+
+
 def ps(*args):
   try:
     return subprocess.run(
@@ -427,7 +603,8 @@ def cleanup(root, work_id, session, kill):
   """Close the work's session through kill() (called exactly once; its
   ValueError propagates) and return the status-line suffix, never raising
   after a successful kill.  Linux stops the work's scope after the kill;
-  darwin reads its candidates while the pane is alive, kills, then sweeps."""
+  darwin reads its candidates while the pane is alive, kills, then sweeps.
+  The work's snapshot entry is dropped once the kill succeeded."""
   system = platform()
   if system == "darwin":
     pane_pid = int(session["pid"]) if session["state"] == "Alive" else None
@@ -436,20 +613,26 @@ def cleanup(root, work_id, session, kill):
     except ValueError as exc:
       candidates = exc
   kill()
+  try:
+    snapshot_remove(root, work_id)
+  except ValueError as exc:
+    suffix = f"; {exc}"
+  else:
+    suffix = ""
   if system == "linux":
     try:
       stop_scope(scope_unit(identity(root, work_id)))
     except ValueError as exc:
-      return f"; scope stop failed: {exc}"
+      return suffix + f"; scope stop failed: {exc}"
   elif system == "darwin":
     if isinstance(candidates, ValueError):
-      return f"; sweep failed: {candidates}"
+      return suffix + f"; sweep failed: {candidates}"
     killed, survivors = sweep(candidates)
     if survivors:
-      return f"; {len(survivors)} owned processes still running: {_pids(survivors)}"
+      return suffix + f"; {len(survivors)} owned processes still running: {_pids(survivors)}"
     if killed:
-      return f"; swept {len(killed)} processes"
-  return ""
+      return suffix + f"; swept {len(killed)} processes"
+  return suffix
 
 
 @contextmanager
@@ -496,10 +679,20 @@ def _read_failure(message):
   return ReportedFailure(f"tmux: cannot verify ownership: {message}")
 
 
-def list_panes():
-  """The read's rows under the base folding rules: a failed read contributes
-  no rows, exactly as inspect has always seen it."""
+def _read_panes(root):
+  """Read panes and merge a successful result for this root (FR 3).  The raw
+  read keeps its established signature and (rows, error) contract."""
   rows, error = read_panes()
+  if not error:
+    _merge_snapshot(root, rows)
+  return rows, error
+
+
+def list_panes(root=None):
+  """The read's rows under the base folding rules: a failed read contributes
+  no rows, exactly as inspect has always seen it.  A root enables the
+  refresh merge without changing the raw read's public signature."""
+  rows, error = _read_panes(root) if root is not None else read_panes()
   return [] if error else rows
 
 
@@ -521,7 +714,7 @@ def read_panes():
       (
         "#{pane_id}\t#{session_name}\t#{@gmap-root}\t#{@gmap-work}\t"
         "#{@gmap-harness}\t#{@gmap-workspace}\t#{@gmap-ready}\t#{pane_dead}\t#{pane_pid}\t#{session_id}\t"
-        "#{@gmap-activity}"
+        "#{@gmap-activity}\t#{@gmap-agent}"
       ),
     ),
     capture_output=True,
@@ -580,6 +773,7 @@ def _session(pane, row, root, work_id):
     workspace=folder,
     harness=tags["harness"],
     hook=row[10],
+    agent=row[11] or None,
   )
 
 
@@ -588,8 +782,10 @@ def work_ids(root):
   list-panes read (a failed read reads as no sessions); internal identities
   are left out."""
   works = set()
-  for row in list_panes():
-    if len(row) == 11 and row[2] == json.dumps(str(root)):
+  for row in list_panes(root):
+    # The tag indices (0..10) are stable; a row from a read that pre-dates
+    # the agent field (11 fields) still names its root and work.
+    if len(row) >= 11 and row[2] == json.dumps(str(root)):
       try:
         work = json.loads(row[3])
       except ValueError:
@@ -605,7 +801,7 @@ def _matches(rows, root, work_id):
   return [
     row
     for row in rows
-    if len(row) == 11
+    if len(row) == 12
     and (row[1] == name or row[2:4] == [json.dumps(str(root)), json.dumps(work_id)])
   ]
 
@@ -633,7 +829,7 @@ def inspect(root, work_id):
   """The owned session for one work ID (base folding rules: an unverifiable
   match raises, a failed read reads as no session); open and launch build on
   this."""
-  rows = list_panes()
+  rows = list_panes(root)
   matches = _matches(rows, root, work_id)
   if not matches:
     return None
@@ -1004,7 +1200,7 @@ def _load_registry():
 
 def status(root, work_id):
   """Return (session, state, reason): session dict or None; state is "Not started", the session's state, or "Unknown"; reason is "" unless unverifiable.  Ownership uncertainty folds into Unknown as always (the per-row probe keeps its inspect seam); a failed batched read is reported instead of folded, so the operator paths exit nonzero with a message and no traceback (FR 13 failure outcomes)."""
-  rows, error = read_panes()
+  rows, error = _read_panes(root)
   if error:
     raise _read_failure(error)
   try:
@@ -1036,7 +1232,7 @@ def status_all(root, work_ids):
   unreachable tmux server raises ValueError once per batched read, the same
   outcome the per-row probe reports."""
   results = {}
-  rows, error = read_panes()
+  rows, error = _read_panes(root)
   if error:
     # Same distinct outcome as the per-row probe's read failure: reported
     # once per batched read.
@@ -1071,12 +1267,18 @@ def status_all(root, work_ids):
   return results
 
 
-def start(root, record, folder, harness, agent=None, warmup=True, prompt=None):
+UNCERTAIN_LAUNCH = "tmux: uncertain launch; inspect owned pane before retry"
+
+
+def start(root, record, folder, harness, agent=None, warmup=True, prompt=None,
+          fresh_only=False):
   with controller(root):
-    return launch(root, record, folder, harness, agent, warmup, prompt)
+    return launch(root, record, folder, harness, agent, warmup, prompt,
+                  fresh_only=fresh_only)
 
 
-def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
+def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None,
+           fresh_only=False):
   """Start or reuse the owned terminal; the caller holds controller(root).
   Only a fresh start with `warmup` on carries the briefing (FR 28), followed
   by a launch link's `prompt` when one is given (launch links FR 10,
@@ -1085,12 +1287,21 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
   paste_briefing's keyword arguments (FR 30), which the caller runs once the
   controller lock is released.  With QUIET set, the briefing warnings ride
   under "warnings" (FR 30, 32).  A prompt launch of a harness that does not
-  inject carries the no-inject warning under "launch_warning" (FR 10)."""
+  inject carries the no-inject warning under "launch_warning" (FR 10).
+
+  When *fresh_only* is True (the detached-launch path), an existing session
+  raises the FR 11 refusal instead of returning it, so a session that appeared
+  between the CLI's pre-lock check and the lock acquisition still fails."""
   argv = native_command(harness, record, agent)
   existing = inspect(root, record["id"])
   if existing:
     if existing["state"] == UNKNOWN:
-      raise ValueError("tmux: uncertain launch; inspect owned pane before retry")
+      raise ValueError(UNCERTAIN_LAUNCH)
+    if fresh_only:
+      raise ValueError(
+          f"{record['id']} already has a session ({existing['state']},"
+          f" {existing['harness']}); open with: gmap open {record['id']}"
+      )
     return existing
   if record["status"] == "closed":
     raise ValueError("launch: closed record")
@@ -1171,6 +1382,9 @@ def launch(root, record, folder, harness, agent=None, warmup=True, prompt=None):
         harness=harness,
         workspace=json.dumps(str(cwd)),
         ready="unknown",
+        # An agent-less launch leaves @gmap-agent unset (an unset option
+        # must stay unset, not be written empty).
+        **({"agent": agent} if agent is not None else {}),
       ).items()
       for part in (";", "set-option", "-p", "-t", reserved, "@gmap-" + key, value)
     ],

@@ -874,6 +874,8 @@ class Sidebar:
     self.confirm = None
     self.query, self.searching = "", False  # The / search over the work list.
     self.ledger = False  # a's third state: first-level open records of the ledger.
+    self.pane_width = WIDTH  # Sidebar pane width; the user's divider drag updates it.
+    self._window_cols = None  # Last seen window width, to tell a drag from a window resize.
     self.warmup = True  # FR 31: per sidebar run, kept across refreshes.
     self._pastes = []  # FR 30: pending pastes of this run's starts, polled by run().
     self._tokens = set()  # FR 26: unknown-token warnings already shown this run.
@@ -901,7 +903,25 @@ class Sidebar:
     self._origin_due = time.monotonic() + (self.update_check_seconds or 0)
     self._origin_thread = None  # At most one network check in flight (FR 8).
     self._quit = False  # A result landing after quit is discarded.
+    # gmap-186 (session restore slice 2): the snapshot candidates for this
+    # root, computed once at start after the first pane read, and the restore
+    # modal state (None when closed).
+    self.restore_entries = []
+    self.restore = None
     self.refresh()
+    self.load_restore_candidates()
+
+  def load_restore_candidates(self):
+    """gmap-186 FR 5: read the snapshot and compute this root's candidates
+    (entries whose session has no live owned pane).  A snapshot IO failure
+    warns once in the status line and leaves no offer; a corrupt file reads
+    as empty (inherited from snapshot_read)."""
+    try:
+      entries = sessions.snapshot_read()
+      self.restore_entries = sessions.restore_candidates(self.root, entries)
+    except ValueError as exc:
+      self.restore_entries = []
+      self.message = str(exc)
 
   def refresh(self):
     try:
@@ -969,6 +989,7 @@ class Sidebar:
     self.all_rows = self.unhidden(work_rows(self.root, records, folders, ledger, children))
     self._synced = getattr(self, "_synced", 0) + 1
     self.reconcile_sessions(selected)
+    self.snapshot_warning()
 
   def request_read(self):
     """FR 17: the tracker+discovery read (startup, r, post-write); at most
@@ -1288,6 +1309,9 @@ class Sidebar:
     for job, row in [item for item in getattr(self, "_launches", []) if item[0].done()]:
       self._launches = [item for item in self._launches if item[0] is not job]
       exc = job.exception()
+      # gmap-187: a restore launch settles its modal row and, on success,
+      # drops the snapshot entry; a failure keeps the entry (FR 8).
+      restore = row["starting"].get("restore") if row.get("starting") else None
       if exc is None:
         self._launched += 1
         session = job.result()
@@ -1304,11 +1328,15 @@ class Sidebar:
         self.report(row["starting"].get("request"), True,
                     f"started {row['record']['id']} ({row['starting']['launch'][0]})"
                     + (f"; {launch_warning}" if launch_warning else ""))
+        if restore is not None:
+          self.restore_settled(restore, None)
       elif isinstance(exc, (OSError, ValueError, subprocess.SubprocessError)):
         self.drop_start(row)
         self.message = str(exc)
         self.request_read()
         self.report(row["starting"].get("request"), False, str(exc))
+        if restore is not None:
+          self.restore_settled(restore, exc)
       else:
         raise exc
 
@@ -1375,6 +1403,7 @@ class Sidebar:
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return
+    self.snapshot_warning()
     if warnings is not None and synced[1] != self._epoch:
       # FR 21: requested before the latest write completed; discard it.
       if self._read is None:
@@ -1426,6 +1455,7 @@ class Sidebar:
     return (
       getattr(self, "picker", None) is not None
       or getattr(self, "agent_choice", None) is not None
+      or getattr(self, "restore", None) is not None
       or getattr(self, "keys", False)
       or getattr(self, "confirm", None) is not None
     )
@@ -1437,8 +1467,17 @@ class Sidebar:
     reads are routed through it row by row."""
     if sessions.status is _status:
       results = sessions.status_all(self.root, [row["record"]["id"] for row in rows])
-      return [(row,) + results[row["record"]["id"]] for row in rows]
-    return [(row,) + sessions.status(self.root, row["record"]["id"]) for row in rows]
+      values = [results[row["record"]["id"]] for row in rows]
+    else:
+      values = [sessions.status(self.root, row["record"]["id"]) for row in rows]
+    return [(row,) + value for row, value in zip(rows, values)]
+
+  def snapshot_warning(self):
+    """A snapshot IO warning from the latest pane read, shown once."""
+    warning = sessions.take_snapshot_warning(self.root)
+    if warning:
+      self.message = warning
+    return warning
 
   def reconcile_sessions(self, selected, apply=True):
     """FR 13/FR 15: one batched tmux read over the full selected dataset,
@@ -1474,6 +1513,7 @@ class Sidebar:
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return False
+    self.snapshot_warning()
     if apply:
       for item in read:
         row, (session, state, reason) = item[0], item[1:]
@@ -1806,7 +1846,7 @@ class Sidebar:
       if not pane or self.viewer in sessions.tmux("list-panes", "-t", pane, "-F", "#{pane_id}").split():
         raise
     self.viewer = split_viewer(pane, *command)
-    sessions.tmux("resize-pane", "-t", pane, "-x", str(WIDTH))
+    sessions.tmux("resize-pane", "-t", pane, "-x", str(self.pane_width))
 
   def read(self, record=None):
     """v: the whole bead (description, notes, comments) in the right pane,
@@ -1929,10 +1969,27 @@ class Sidebar:
     """gmap-150: the background close finished; report it and re-read."""
     if exc is None:
       self.message = f"Closed session for {work_id}" + result.get("suffix", "")
+      self.restore_viewer()
     else:
       self.message = f"Close failed for {work_id}: {exc}"
     if not self.saving:
       self.request_read()
+
+  def restore_viewer(self):
+    """gmap-196: the killed session's client can take the viewer pane down
+    with it; a missing pane is recreated beside the sidebar (re-pinning its
+    width) instead of leaving the sidebar expanded over the whole window."""
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+      return
+    try:
+      panes = sessions.tmux("list-panes", "-t", pane, "-F", "#{pane_id}").split()
+    except ValueError:
+      return
+    if self.viewer in panes:
+      return
+    self.respawn_viewer(*PLACEHOLDER, "Session closed. Select work in the sidebar.")
+    self.shown = self._viewing = None
 
   def close(self):
     """Kill the confirmed row's session only if ownership re-verifies now."""
@@ -1947,7 +2004,13 @@ class Sidebar:
         message = f"Not closed: {work_id} session not found"
       else:
         try:
-          if self.shown == session["name"]:
+          shown = self.shown == session["name"] or (
+            # gmap-196: a bead card view of this record hands the pane back to
+            # the session's own client on its q without updating shown, so a
+            # close must release the viewer even though shown is stale-None.
+            getattr(self, "_viewing", None) == "read"
+            and getattr(self, "_bead_view", None) and self._bead_view[1] == work_id)
+          if shown:
             # Release the viewer first: its nested client exiting would destroy the pane.
             self.respawn_viewer(*PLACEHOLDER, "Session closed. Select work in the sidebar.")
             self.shown = None
@@ -1965,6 +2028,7 @@ class Sidebar:
           else:
             message = f"Closed session for {work_id}"
             message += sessions.cleanup(self.root, work_id, session, kill)
+            self.restore_viewer()
         except ValueError as exc:
           message = f"Close failed for {work_id}: {exc}"
     self.refresh()
@@ -2247,6 +2311,306 @@ class Sidebar:
       picker["index"] = 0
     return True
 
+  # gmap-186/187: the restore list modal (FR 5-10).  Rows show bead id,
+  # harness and agent (or `(no agent)`); a record that no longer resolves
+  # (deleted) or is closed renders as skipped with that reason and can never
+  # be launched.  Enter activates the selected row, space toggles rows and
+  # `a` restores all; every relaunch goes through the background start path
+  # with the recorded harness and agent.  Esc/q dismisses and removes every
+  # listed entry from the snapshot permanently.
+  RESTORE_HELP = [
+    "j/k, arrows move  space Toggle  Enter Restore  a All  Esc/q Dismiss"
+  ]
+
+  def open_restore(self):
+    """The restore key: open the restore list over the candidates computed at start.  Each
+    candidate's record is re-resolved from the tracker so a deleted or closed
+    record renders as skipped with its reason."""
+    if not getattr(self, "restore_entries", None):
+      return
+    ids = [entry["work_id"] for entry in self.restore_entries]
+    try:
+      records = tracker.read(
+        self.root, "list", "--all", "--flat", "--limit", "0",
+        "--id", ",".join(ids), "--exclude-type", "decision",
+      )
+      records = tracker.validate(records)
+    except (OSError, ValueError) as exc:
+      self.message = str(exc)
+      return
+    by_id = {record["id"]: record for record in records}
+    rows = []
+    for entry in self.restore_entries:
+      record = by_id.get(entry["work_id"])
+      if record is None:
+        rows.append(dict(entry=entry, record=None, skip="missing"))
+      elif record["status"] == "closed":
+        rows.append(dict(entry=entry, record=record, skip="closed"))
+      else:
+        rows.append(dict(entry=entry, record=record, skip=""))
+    self.restore = dict(index=0, rows=rows)
+    self.message = ""
+
+  def restore_key(self, key):
+    """Keys while the restore list is open; True when the key was consumed."""
+    if getattr(self, "restore", None) is None:
+      return False
+    keys = self.key_map
+    if key == 27 or key == ord(keys["quit"]):
+      self.restore_dismiss()
+      return True
+    if key in (ord(keys["down"]), curses.KEY_DOWN, ord(keys["up"]), curses.KEY_UP):
+      delta = 1 if key in (ord(keys["down"]), curses.KEY_DOWN) else -1
+      self.restore["index"] = min(
+        max(self.restore["index"] + delta, 0), max(len(self.restore["rows"]) - 1, 0)
+      )
+      return True
+    if key in (10, 13, curses.KEY_ENTER):
+      self.restore_activate()
+      return True
+    if key == ord(" "):
+      # Space toggles the current row; Enter then restores the toggled set.
+      rows = self.restore["rows"]
+      if rows:
+        row = rows[self.restore["index"]]
+        row["marked"] = not row.get("marked")
+      return True
+    if key == ord(keys["active"]):
+      self.restore_all()  # a: restore every listed row.
+      return True
+    return True  # Every other key is consumed while the modal is open.
+
+  def restore_dismiss(self):
+    """Esc/q: remove every listed entry from the snapshot permanently (FR 9)
+    and close the list; the next start offers nothing for them.  A write
+    failure stops at the first error: the list closes anyway (an open list
+    would swallow every key), the entries not yet removed stay for a retry
+    through u, and the failure reports through the once-per-root snapshot
+    warning path instead of the status message."""
+    restore, self.restore = getattr(self, "restore", None), None
+    if restore is None:
+      return
+    rows = restore["rows"]
+    for index, row in enumerate(rows):
+      entry = row["entry"]
+      try:
+        sessions.snapshot_remove(self.root, entry["work_id"])
+      except ValueError as exc:
+        sessions.report_snapshot_warning(self.root, exc)
+        removed = [row["entry"] for row in rows[:index]]
+        self.restore_entries = [
+          e for e in self.restore_entries if e not in removed
+        ]
+        self.snapshot_warning()
+        return
+    removed = [row["entry"] for row in rows]
+    self.restore_entries = [
+      entry for entry in self.restore_entries if entry not in removed
+    ]
+    self.message = ""
+
+  def restore_activate(self):
+    """Enter: restore the toggled rows, else the selected row.  A skipped row
+    (closed/missing record) drops its entry and can never launch; a normal
+    row relaunches with its recorded harness and agent (gmap-187 FR 7)."""
+    restore = getattr(self, "restore", None)
+    if restore is None:
+      return
+    rows = restore["rows"]
+    if not rows:
+      return
+    marked = [row for row in rows if row.get("marked")]
+    self.restore_run(marked or [rows[restore["index"]]])
+
+  def restore_all(self):
+    """a: restore every listed row, each on its own (FR 8: one failure never
+    aborts the batch)."""
+    restore = getattr(self, "restore", None)
+    if restore is None:
+      return
+    self.restore_run(list(restore["rows"]))
+
+  def restore_run(self, items):
+    """Activate the given modal rows.  Without a background runner there is
+    no submission shape: activation keeps slice 2's synchronous Sidebar.start
+    path.  With a runner, each normal row's launch is submitted in the
+    background; the modal stays open while a launch is in flight so a second
+    activation hits the per-row starting guard (FR 10) instead of duplicating
+    the session."""
+    if self.runner is None:
+      for item in items:
+        self.restore_start_sync(item)
+      return
+    restore = self.restore
+    normal = []
+    for item in items:
+      if item["skip"]:
+        # A record that no longer resolves (deleted) or is closed drops its
+        # entry: those never recover (FR 8).  A failed drop keeps the row and
+        # its entry in the open list for a retry, and reports through the
+        # once-per-root snapshot warning path (gmap-189 pattern).
+        try:
+          sessions.snapshot_remove(self.root, item["entry"]["work_id"])
+        except ValueError as exc:
+          sessions.report_snapshot_warning(self.root, exc)
+          self.snapshot_warning()
+          continue
+        restore["rows"] = [r for r in restore["rows"] if r is not item]
+        self.restore_entries = [
+          e for e in self.restore_entries if e is not item["entry"]
+        ]
+      else:
+        normal.append(item)
+    restore["index"] = min(restore["index"], max(len(restore["rows"]) - 1, 0))
+    if not normal:
+      if not restore["rows"]:
+        self.restore = None
+      return
+    try:
+      for item in normal:
+        record = item["record"]
+        if "gmap:show" not in record.get("labels", []):
+          tracker.select(self.root, record["id"])
+          record.setdefault("labels", []).append("gmap:show")
+      # FR 20/21: starting rows outlive the refresh, as apply_read keeps them
+      # across a tracker read; otherwise a second activation would not find
+      # the guard and would submit a duplicate launch.
+      starts = [row for row in self.all_rows if row.get("starting")]
+      self.refresh_now()  # The launches need their rows in all_rows now.
+      if starts:
+        ids = {row["record"]["id"] for row in starts}
+        self.all_rows = [
+          row for row in self.all_rows if row["record"]["id"] not in ids
+        ] + starts
+        self.filter_rows(self.selected())
+      if self.error:
+        self.message = "Start disabled until Refresh succeeds"
+        return
+      held = {row["record"]["id"]: row for row in self.all_rows}
+      for item in normal:
+        try:
+          self.restore_submit(item, held)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+          # FR 8: a row's failure is reported and the batch goes on.
+          self.message = str(exc)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+      self.message = str(exc)
+
+  def restore_submit(self, item, held):
+    """Submit one row's relaunch through the background start path (FR 7):
+    runner.submit of sessions.launch with the recorded harness and agent and
+    the warmup keyword of the current toggle.  The row takes the usual
+    starting state, so collect_launches/apply_read settle it exactly like any
+    other background start and a second activation is refused by the guard."""
+    entry, record = item["entry"], item["record"]
+    row = held.get(record["id"])
+    if row is None:
+      self.message = self.error or "selection: chosen record is absent after Refresh"
+      return
+    if row.get("starting"):
+      self.message = "Starting; wait for its launch"  # FR 10: no duplicate.
+      return
+    harness, agent = entry["harness"], entry.get("agent")
+    if agent is None and self.registry.get(harness, {}).get("agents"):
+      self.choose_agent(record, "work", harness)  # As Sidebar.start does.
+      return
+    if row in self.rows:
+      self.select(self.rows.index(row))
+    reason = row["reason"]
+    row.update(state="Alive", reason="starting…")
+    row["starting"] = dict(
+      launch=(harness, agent), reason=reason, launched=None,
+      warmup=getattr(self, "warmup", True), restore=item,
+    )
+    item["starting"] = True  # The modal row shows its launch is in flight.
+    # FR 8: a submitted launch leaves the snapshot and the pending set at
+    # once; a launch that fails puts its entry back (restore_settled), so the
+    # next start re-offers it.  Removing it now also keeps the refresh's
+    # pane-read merge from resurrecting an entry whose pane is coming up.
+    try:
+      sessions.snapshot_remove(self.root, entry["work_id"])
+    except ValueError as exc:
+      # gmap-189 pattern: a failed remove reports through the once-per-root
+      # snapshot warning path instead of the status message; the launch
+      # proceeds and restore_settled re-offers the entry on failure.
+      sessions.report_snapshot_warning(self.root, exc)
+      self.snapshot_warning()
+    self.restore_entries = [
+      e for e in self.restore_entries if e is not entry
+    ]
+    job = self.runner.submit(
+      sessions.launch, str(self.root), dict(row["record"]), row["folder"],
+      harness, agent, **self.warmup_off(),
+    )
+    self._launches.append((job, row))
+
+  def restore_start_sync(self, item):
+    """Slice 2's synchronous activation, for a sidebar without a runner."""
+    restore = self.restore
+    rows = restore["rows"]
+    row = item
+    entry = row["entry"]
+    if row["skip"]:
+      # A failed drop keeps the row and its entry in the open list for a
+      # retry, and reports through the once-per-root snapshot warning path
+      # (gmap-189 pattern).
+      try:
+        sessions.snapshot_remove(self.root, entry["work_id"])
+      except ValueError as exc:
+        sessions.report_snapshot_warning(self.root, exc)
+        self.snapshot_warning()
+        return
+      restore["rows"] = [r for r in rows if r is not row]
+      self.restore_entries = [
+        e for e in self.restore_entries if e is not entry
+      ]
+      restore["index"] = min(restore["index"], max(len(restore["rows"]) - 1, 0))
+      if not restore["rows"]:
+        self.restore = None
+      self.message = ""
+      return
+    record = row["record"]
+    harness, agent = entry["harness"], entry.get("agent")
+    self.restore = None
+    try:
+      if "gmap:show" not in record.get("labels", []):
+        tracker.select(self.root, record["id"])
+        record.setdefault("labels", []).append("gmap:show")
+      self.refresh_now()  # The launch needs the row in all_rows now.
+      if self.error:
+        self.message = "Start disabled until Refresh succeeds"
+        return
+      for held in self.all_rows:
+        if held["record"]["id"] == record["id"]:
+          if held in self.rows:
+            self.select(self.rows.index(held))
+          self.start(harness, agent, held)
+          return
+      self.message = self.error or "selection: chosen record is absent after Refresh"
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+      self.message = str(exc)
+
+  def restore_settled(self, item, exc):
+    """gmap-187 FR 8: a restore launch settled.  A success already left the
+    snapshot entry when it was submitted; a failure puts the entry back, so
+    the next start re-offers it.  Either way the row leaves the modal list,
+    which closes when it empties."""
+    entry = item["entry"]
+    if exc is not None:
+      try:
+        sessions.snapshot_upsert(entry)
+      except ValueError as error:
+        sessions.report_snapshot_warning(self.root, error)
+        self.snapshot_warning()
+      if entry not in self.restore_entries:
+        self.restore_entries.append(entry)
+    restore = getattr(self, "restore", None)
+    if restore is not None:
+      restore["rows"] = [r for r in restore["rows"] if r is not item]
+      restore["index"] = min(restore["index"], max(len(restore["rows"]) - 1, 0))
+      if not restore["rows"]:
+        self.restore = None
+
   def toggle_keys(self):
     """Show or hide the keys panel in place of the rows."""
     self.keys = not self.keys
@@ -2256,6 +2620,23 @@ class Sidebar:
     self.warmup = not self.warmup
     self.key_lines = keys_lines(self.key_map, self.registry, self.warmup,
                                 version=(getattr(self, "update_start", None) or {}).get("version"))
+
+  def wheel_card(self):
+    """gmap-32: the wheel on the selected row cycles the bead card: fallback
+    details -> card -> fallback (the viewer's own q closes a card too).  True
+    when it toggled, False when the row shows a live session (then the wheel
+    stays the list scroll).  Reuses read and show: no new tracker or tmux read."""
+    row = self.selected()
+    if row is None or not row["record"].get("id"):
+      return False
+    if row["session"] and row["state"] != sessions.UNKNOWN:
+      return False  # A live session keeps the pane and the wheel.
+    if getattr(self, "_bead_view", None) is not None:
+      self._bead_view = None  # The card shows: show() puts the fallback details back.
+      self.show()
+    else:
+      self.read()
+    return True
 
   def mouse(self, row_y, state, x=0):
     """One mouse event: the wheel scrolls, a left press or click selects."""
@@ -2267,6 +2648,8 @@ class Sidebar:
         self.picker_key(step)
       elif self.keys:
         pass  # The keys panel has no scrollable list.
+      elif row_y >= 1 and self.top + row_y - 1 == self.index and self.wheel_card():
+        pass  # gmap-32: the wheel on the selected session-less row cycles its card.
       else:
         self.wheel(-1 if step == curses.KEY_UP else 1)
     elif state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
@@ -2335,9 +2718,19 @@ class Sidebar:
       if self.agent_choice
       else self.picker_help[self.picker["step"]]
       if self.picker
+      else self.RESTORE_HELP
+      if getattr(self, "restore", None)
       else [f"{getattr(self, 'key_map', harnesses.ACTIONS)['search']}{self.query}▏ Enter keep  Esc clear"]
       if getattr(self, "searching", False)
-      else self.help
+      else self.help + (
+        [f"{getattr(self, 'key_map', harnesses.ACTIONS)['restore']}: "
+         f"restore {len(self.restore_entries)} sessions"]
+        if getattr(self, "restore_entries", None) and not (
+          self.agent_choice or self.picker or self.keys or self.confirm or self.searching
+          or getattr(self, "restore", None)
+        )
+        else []
+      )
     )
     # Reserve the title, message/error lines and every footer line.
     body = max(height - len(footer) - 3, 0)
@@ -2354,7 +2747,7 @@ class Sidebar:
       except curses.error:
         pass
 
-    if not (self.agent_choice or self.picker):
+    if not (self.agent_choice or self.picker or getattr(self, "restore", None)):
       # FR 31: the title ends with the warmup toggle's effective key and state.
       keys = getattr(self, "key_map", harnesses.ACTIONS)
       view = "active" if self.active else "open" if getattr(self, "ledger", False) else "show"
@@ -2415,12 +2808,31 @@ class Sidebar:
             1,
             "No mapped topics" if picker["step"] == "topic" else "No matching records",
           )
+    elif getattr(self, "restore", None):
+      restore = self.restore
+      put(0, "Restore sessions" + warmup_suffix(self.key_map, self.warmup), curses.A_BOLD)
+      rows = restore["rows"]
+      top = max(0, restore["index"] - body + 1)
+      for y, item in enumerate(rows[top : top + body], 1):
+        entry = item["entry"]
+        agent = entry.get("agent") or "(no agent)"
+        if item["skip"]:
+          text = f"{entry['work_id']} {entry['harness']} {agent} ({item['skip']})"
+        else:
+          text = f"{entry['work_id']} {entry['harness']} {agent}"
+        if item.get("marked"):
+          text = "* " + text  # Toggled for the next Enter (space toggles).
+        if item.get("starting"):
+          text += " (starting…)"
+        put(y, text, curses.A_REVERSE if top + y - 1 == restore["index"] else 0)
+      if not rows:
+        put(1, "Nothing to restore")
     elif self.keys:
       for y, line in enumerate(self.key_lines[:body], first):
         palette.draw(screen, y, keys_segments(line))
     drawn = (
       []
-      if self.keys or self.picker or self.agent_choice
+      if self.keys or self.picker or self.agent_choice or getattr(self, "restore", None)
       else self.rows[self.top : self.top + body]
     )
     if drawn:
@@ -2441,7 +2853,7 @@ class Sidebar:
           None if row.get("child") or not row.get("children")
           else row["record"]["id"] in getattr(self, "expanded", ()),
         )
-    if not (self.keys or self.picker or self.agent_choice or self.error) and not any(
+    if not (self.keys or self.picker or self.agent_choice or getattr(self, "restore", None) or self.error) and not any(
       row["record"] for row in self.rows
     ):
       empty = ("No active work. a: show / open" if self.active else tracker.NONE_SELECTED)
@@ -2574,9 +2986,14 @@ class Sidebar:
         continue
       if self.picker_key(key):
         continue
+      if getattr(self, "restore", None) is not None and self.restore_key(code):
+        continue
       if self.search_key(code, key if isinstance(key, str) else chr(key) if 32 <= key < 127 else ""):
         continue
       key = code
+      if key == ord(keys['restore']) and not (self.picker or self.agent_choice or self.keys or self.confirm or getattr(self, "restore", None)):
+        self.open_restore()
+        continue
       if key == ord(keys["quit"]):
         if getattr(self, "_writes", None):
           self.saving = True  # FR 24: exit once queued writes complete.
@@ -2596,8 +3013,27 @@ class Sidebar:
         self.keys = False
         actions[key]()
       elif key == curses.KEY_RESIZE and os.environ.get("TMUX_PANE"):
+        pane = os.environ["TMUX_PANE"]
         try:  # gmap-47: a failed resize keeps the loop; the next resize retries.
-          sessions.tmux("resize-pane", "-t", os.environ["TMUX_PANE"], "-x", str(WIDTH))
+          try:
+            # A divider drag redistributes width between the panes without
+            # changing the window width; adopt the new pane width so the drag
+            # sticks. A terminal/window resize changes the window width: keep the
+            # user's pane_width across it instead. window_width (unlike
+            # client_width) is always set, even with no client attached.
+            win, width, panes = map(int, sessions.tmux(
+              "display-message", "-p", "-t", pane,
+              "#{window_width} #{pane_width} #{window_panes}"
+            ).split())
+            # gmap-196: a divider drag keeps both panes; a re-flow after a
+            # pane died also holds the window width while the sidebar grows,
+            # and adopting that would pin the blown-up layout.
+            if win == self._window_cols and width != self.pane_width and panes == 2:
+              self.pane_width = width
+            self._window_cols = win
+          except ValueError:
+            pass  # No readable size: fall back to re-pinning the known width.
+          sessions.tmux("resize-pane", "-t", pane, "-x", str(self.pane_width))
         except ValueError as exc:
           self.message = str(exc)
 

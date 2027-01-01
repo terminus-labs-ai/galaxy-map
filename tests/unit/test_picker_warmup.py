@@ -286,3 +286,71 @@ class PickerWarmup(Fixture):
             ],
         )
         self.assertTrue(bar.warmup)
+
+    def test_ac18_r11_queued_create_uses_state_at_harness_keypress(self):
+        # gmap-138 (AC18/r11): a create whose write is still queued at the
+        # harness keypress launches with the warmup state captured at that
+        # keypress, even though a later toggle flips the state first (FR 31).
+        for initial, toggled, expected in (
+            (True, False, {}),
+            (False, True, {"warmup": False}),
+        ):
+            with self.subTest(initial=initial):
+                self.config(CLAUDE)
+                bar = self.bar()
+                bar.warmup = initial
+                bar.open_picker()
+                runner = ManualRunner()
+                bar.runner = runner
+                created = dict(id="new-1", title="Queued idea", status="open",
+                               labels=["project:a", "gmap:show", "gmap:session"],
+                               issue_type="task")
+                with patch("gmap.sidebar.tracker.create", return_value=dict(created)) as create, \
+                        patch("gmap.sessions.launch") as launch:
+                    bar.picker_key(ENTER)  # topic step -> record step (read queued)
+                    bar.picker_key(ord("+"))  # record step -> title step
+                    for character in "Queued idea":
+                        bar.picker_key(character)
+                    bar.picker_key(ENTER)  # title -> harness step; create queued
+                    self.assertEqual(len(bar._writes), 1, "the create write is queued")
+                    bar.picker_key(ord("c"))  # harness keypress captures the warmup state
+                    self.assertIsNone(bar.picker, "the harness pick closes the picker")
+                    bar.toggle_warmup()  # the main-view w toggle; must not reach the queue
+                    self.assertEqual(bar.warmup, toggled)
+                    runner.finish(bar._writes[0]["work"][0])  # the create settles
+                    bar.collect_writes()
+                    queued = next(item for item in runner.pending if item[1] is launch)
+                    self.assertEqual(queued[2][1]["id"], "new-1")
+                    self.assertEqual(queued[3], expected)
+                create.assert_called_once_with(bar.root, "Queued idea", "project:a")
+
+    def test_ac18_r12_chooser_on_created_record_off_and_on(self):
+        # gmap-138 (AC18/r12): the agent chooser on a record created with +
+        # launches bare while OFF and carries the briefing while ON (FR 31).
+        self.config(SPECTRE)
+        self.executable("spectre-fixture", ARGV_RECORDER)
+        bar = self.bar()
+        self.press(bar, "n", ENTER, "+", *"Created idea", ENTER, "s", "w", ENTER, "q")
+        self.assertEqual(self.argv("new-1"), ["--agent", "miranda"])
+
+        bar = self.bar()
+        self.press(bar, "n", ENTER, "+", *"Briefed idea", ENTER, "s", ENTER, "q")
+        launched = self.argv("new-2")
+        self.assertEqual(launched[:2], ["--agent", "miranda"])
+        self.assertEqual(len(launched), 3, "ON appends the briefing as one final element")
+        self.assertTrue(launched[2].startswith("New gmap session for new-2"))
+
+    def test_ac18_r13_row_chooser_off_carry(self):
+        # gmap-138 (AC18/r13): the row-origin chooser toggling to OFF carries
+        # the state back — the main title shows OFF after Esc (FR 31).
+        bar = self.bar(select="work-b")
+        frames = self.press(bar, "s", "w", ESC, "q")
+        self.assertEqual(
+            [frames[index][0] for index in (1, 2, 3)],
+            [
+                "Spectre: Choose agent · w Warmup: ON",
+                "Spectre: Choose agent · w Warmup: OFF",
+                "Galaxy Map: show · w Warmup: OFF",
+            ],
+        )
+        self.assertFalse(bar.warmup)
