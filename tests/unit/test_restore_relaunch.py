@@ -165,3 +165,31 @@ class RestoreRelaunch(Fixture):
         self.runner.run(sessions.launch)
         self.assertIsNotNone(self.alive("work-a"))
         self.assertEqual(len(self.launches()), 0)
+
+    def test_agent_pick_from_restore_row_launches_that_row(self):  # gmap-202
+        """A restore row without a recorded agent opens the chooser; Enter
+        submits that row's launch with the picked agent, not a no-op."""
+        self.open_restore(self.entry("work-a", harness="spectre"))
+        self.bar.restore_key(10)
+        self.assertEqual(self.launches(), [])  # The chooser intercepted the launch.
+        self.assertIsNotNone(self.bar.agent_choice)
+        self.bar.agent_key(10)  # Enter picks the highlighted (default) agent.
+        self.assertIsNone(self.bar.agent_choice)
+        self.assertEqual(len(self.launches()), 1)
+        args, kwargs = self.launches()[0]
+        self.assertEqual(args[1]["id"], "work-a")
+        self.assertEqual(args[3], "spectre")
+        self.assertEqual(args[4], sessions.default_agent(sessions.spectre_agents()))
+        self.assertEqual(kwargs, {})
+
+    def test_agent_pick_from_restore_row_launches_without_runner(self):  # gmap-202
+        """Same pick on the synchronous path: the restore row launches."""
+        self.open_restore(self.entry("work-a", harness="spectre"))
+        bar = sidebar.Sidebar(self.root, self.viewer)
+        bar.load_restore_candidates()
+        bar.open_restore()
+        bar.restore_key(10)
+        self.assertIsNotNone(bar.agent_choice)
+        bar.agent_key(10)
+        self.assertIsNone(bar.agent_choice)
+        self.assertIsNotNone(self.alive("work-a"))
