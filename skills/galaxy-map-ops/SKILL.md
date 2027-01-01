@@ -17,7 +17,7 @@ If a `LOCAL.md` sits next to this `SKILL.md`, read it before acting: it holds th
 - Run from a tracker root containing a real `.beads` directory, one root per invocation. No ancestor/global tracker fallback. `gmap launch` is the exception: it takes the root from the link's alias and works from any directory on this box.
 - Each mapped work folder carries a `.gmap.yaml` manifest (`version: 1`, `label: topic:...`, `name`, optional `description` and `id_prefix`).
 - Requires Beads, tmux, and each configured harness command on PATH.
-- Harnesses are configured per machine in `~/.config/gmap/config.toml` as `[harness.<name>]` tables; gmap offers no harness without one. `claude`, `codex` and `spectre` are presets (a bare table enables one); any other name, such as `devin`, needs at least `key` and `command`.
+- Harnesses are configured per machine in `~/.config/gmap/config.toml` as `[harness.<name>]` tables; gmap offers no harness without one. `claude`, `codex`, `spectre` and `opencode` are presets (a bare table enables one); any other name, such as `devin`, needs at least `key` and `command`.
 - `inject` (`argv`, `paste` or `none`) decides whether a fresh start hands the harness the `[warmup]` briefing and a launch prompt. A harness with `none` starts bare.
 
 ## Commands
@@ -61,7 +61,7 @@ Launch: [gmap://start/<alias>/<bead>?harness=<h>&prompt=<slug>](gmap://start/<al
 
 - `<link>` repeats the same link.
 - `<alias>` is the bead's tracker root alias from the `[roots]` table in `~/.config/gmap/config.toml`. Use the alias whose path is the root of the workspace you are in; never emit a link into another root's tracker.
-- `<h>` is the harness the user named for the work; otherwise the harness you are running in (Claude Code `claude`, Codex `codex`, Spectre `spectre`, or any custom name) when `~/.config/gmap/config.toml` has a `[harness.<h>]` entry for it; otherwise omit the line.
+- `<h>` is the harness the user named for the work; otherwise the harness you are running in (Claude Code `claude`, Codex `codex`, OpenCode `opencode`, Spectre `spectre`, or any custom name) when `~/.config/gmap/config.toml` has a `[harness.<h>]` entry for it; otherwise omit the line.
 - `prompt=<slug>` names a `<prompt_dir>/<slug>.txt` file you wrote holding the prompt; `text=<percent-encoded text>` carries a short prompt instead; omit both when there is no prompt, and never use both.
 - The user clicks the link (with the URL handler from `contrib/url-handler` installed) or runs the command.
 - Omit the line when the bead's tracker has no alias or the link would not fit on one line.

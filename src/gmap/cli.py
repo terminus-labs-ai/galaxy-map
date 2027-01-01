@@ -77,7 +77,8 @@ def main():
             # FR 31: warmup is on by default; this launches a fresh session bare.
             command.add_argument("--no-warmup", action="store_true")
     commands.add_parser("hook").add_argument("event", nargs="?", default="")
-    commands.add_parser("hooks")
+    commands.add_parser("hooks").add_argument(
+        "harness", nargs="?", choices=("claude", "opencode"), default="claude")
     # Launch links FR 2, 14: any count is accepted here so a wrong one is a
     # one-line gmap: failure, not an argparse usage exit.
     commands.add_parser("launch").add_argument("text", nargs="*")
@@ -92,7 +93,9 @@ def main():
         return 0
     if args.command == "hooks":
         # FR 4: the install block; no tracker root, no file written.
-        print(json.dumps(hook.block(os.path.abspath(sys.argv[0])), indent=2))
+        executable = os.path.abspath(sys.argv[0])
+        print(hook.opencode_plugin(executable) if args.harness == "opencode"
+              else json.dumps(hook.block(executable), indent=2))
         return 0
     try:
         prompt = None  # Launch links FR 10: only a launch link carries one.

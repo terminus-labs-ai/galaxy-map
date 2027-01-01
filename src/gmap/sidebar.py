@@ -124,13 +124,21 @@ def update_suffix(keys):
   return f" · Update: {keys['quit']}, gmap"
 
 
-def help_line(keys, registry, quick=()):
+def uses_default(quick):
+  """Whether a quick entry names no harness, so the default one matters."""
+  return any(entry["harness"] is None for entry in quick)
+
+
+def help_line(keys, registry, quick=(), default=None):
   """The work list's footer lines: one line when every shortcut fits the
-  sidebar, otherwise the actions first and the harnesses below (wrapped)."""
+  sidebar, otherwise the actions first and the harnesses below (wrapped).  The
+  default harness carries a `*` when a quick entry uses it."""
+  marked = default if uses_default(quick) else None
   actions = ["Enter Select", f"{keys['new']} Open", f"{keys['view']} Details",
              *[f"{entry['key']} {entry['label']}" for entry in quick],
              f"{keys['help']} Keys", f"{keys['quit']} Quit"]
-  starts = [f"{entry['key']} {entry['label']}" for entry in registry.values()]
+  starts = [f"{entry['key']} {entry['label']}{'*' if name == marked else ''}"
+            for name, entry in registry.items()]
   if len(" ".join([*actions, *starts])) <= WIDTH - 1:
     return [" ".join([*actions[:-2], *starts, *actions[-2:]])]
   lines = [" ".join(actions), ""]
@@ -163,7 +171,7 @@ def agent_help(keys):
   return [f"Up/Down Choose agent  Enter Launch  Esc Back  {keys['quit']} Quit"]
 
 
-def keys_lines(keys, registry, warmup=True, quick=(), version=None):
+def keys_lines(keys, registry, warmup=True, quick=(), version=None, default=None):
   """The Keys overlay.  dec-39: one `c / x / s  start Claude / Codex / Spectre`
   line while it fits the sidebar, otherwise one line per harness, each cut to
   the sidebar width; an empty registry has no start line.  FR 31: the warmup
@@ -201,6 +209,9 @@ def keys_lines(keys, registry, warmup=True, quick=(), version=None):
     f"{keys['search']:<{KEY_COLUMN}}search id/title; Esc clears",
     "→ / ←               show / hide children",
     *[f"{entry['key']:<{KEY_COLUMN}}{entry['label']} ({entry['topic']})"[: WIDTH - 1] for entry in quick],
+    *([f"{keys['default']:<{KEY_COLUMN}}default harness (*): "
+       f"{registry[default]['label']}"[: WIDTH - 1]]
+      if default in registry and uses_default(quick) else []),
     "Ctrl-d              close selected session",
     f"{keys['quit']:<{KEY_COLUMN}}quit sidebar; work runs",
     *KEYS[KEYS.index("") :],
@@ -895,14 +906,12 @@ class Sidebar:
     produces none."""
     self.key_map, self.registry, self.harness_warnings = harnesses.load()
     self.quick, quick_warnings = harnesses.load_quick(self.key_map, self.registry)
-    self.harness_warnings = [*self.harness_warnings, *quick_warnings]
+    self.default_harness, default_warnings = harnesses.load_default(self.registry)
+    self.harness_warnings = [*self.harness_warnings, *quick_warnings, *default_warnings]
     keys = self.key_map
-    self.help = help_line(keys, self.registry, getattr(self, "quick", {}).values())
     self.picker_help = picker_help(keys, self.registry)
     self.agent_help = agent_help(keys)
-    self.key_lines = keys_lines(keys, self.registry, getattr(self, "warmup", True),
-                                getattr(self, "quick", {}).values(),
-                                (getattr(self, "update_start", None) or {}).get("version"))
+    self.build_help()
     self.placeholder = placeholder_text(self.registry)
     self.harness_keys = {ord(e["key"]): name for name, e in self.registry.items()}
     self.actions = {
@@ -922,6 +931,7 @@ class Sidebar:
       ord(keys["warmup"]): self.toggle_warmup,
       ord(keys["view"]): self.read,
       ord(keys["search"]): self.search,
+      ord(keys["default"]): self.open_default,
       4: self.ask_close,
     }
     for code, name in self.harness_keys.items():
@@ -929,6 +939,15 @@ class Sidebar:
     for name, entry in getattr(self, "quick", {}).items():
       self.actions[ord(entry["key"])] = lambda name=name: self.quick_start(name)
     self.message = "; ".join(self.harness_warnings)
+
+  def build_help(self):
+    """The footer and the Keys overlay, from the maps of the last refresh."""
+    quick = getattr(self, "quick", {}).values()
+    default = getattr(self, "default_harness", None)
+    self.help = help_line(self.key_map, self.registry, quick, default)
+    self.key_lines = keys_lines(self.key_map, self.registry, getattr(self, "warmup", True),
+                                quick, (getattr(self, "update_start", None) or {}).get("version"),
+                                default)
 
   def refresh_now(self):
     try:
@@ -1410,6 +1429,7 @@ class Sidebar:
       getattr(self, "picker", None) is not None
       or getattr(self, "agent_choice", None) is not None
       or getattr(self, "restore", None) is not None
+      or getattr(self, "default_choice", None) is not None
       or getattr(self, "keys", False)
       or getattr(self, "confirm", None) is not None
     )
@@ -2081,6 +2101,7 @@ class Sidebar:
     entry's harness on it with warmup and the entry's prompt.  The row shows
     at once, selected and starting; the session takes the focus."""
     entry = self.quick[name]
+    harness = entry["harness"] or self.default_harness
     if self.error:
       self.message = "Start disabled until Refresh succeeds"
       return
@@ -2101,7 +2122,7 @@ class Sidebar:
                    labels=tracker.create_labels(topic["label"], entry["labels"]))
     row = work_rows(self.root, [pending], folders)[0]
     row.update(state="Alive", reason="starting…", starting=dict(
-      launch=(entry["harness"], None), reason=row["reason"], launched=None,
+      launch=(harness, None), reason=row["reason"], launched=None,
       warmup=True, prompt=entry["prompt"]))
     self._bead_view = None
     self.all_rows.append(row)
@@ -2561,6 +2582,43 @@ class Sidebar:
       if not restore["rows"]:
         self.restore = None
 
+  def open_default(self):
+    """Open the list that picks the default harness."""
+    if not uses_default(getattr(self, "quick", {}).values()):
+      self.message = "Every [quick.*] entry names its harness" if self.quick else "No [quick.*] entry uses a default"
+      return
+    choices = harnesses.default_choices(self.registry)
+    self.default_choice = dict(choices=choices, index=choices.index(self.default_harness))
+
+  def default_key(self, key):
+    """Keys while the default list is open; every key but a resize is consumed."""
+    choice = getattr(self, "default_choice", None)
+    if choice is None or key == curses.KEY_RESIZE:
+      return False
+    keys, choices = self.key_map, choice["choices"]
+    if key in (27, ord(keys["quit"]), ord(keys["default"])):
+      self.default_choice = None
+    elif key in (ord(keys["down"]), curses.KEY_DOWN):
+      choice["index"] = min(choice["index"] + 1, len(choices) - 1)
+    elif key in (ord(keys["up"]), curses.KEY_UP):
+      choice["index"] = max(choice["index"] - 1, 0)
+    elif key in (10, 13, curses.KEY_ENTER):
+      self.choose_default(choices[choice["index"]])
+    elif self.harness_keys.get(key) in choices:
+      self.choose_default(self.harness_keys[key])
+    return True
+
+  def choose_default(self, name):
+    self.default_choice = None
+    try:
+      harnesses.save_default(name)
+    except ValueError as exc:
+      self.message = str(exc)
+      return
+    self.default_harness = name
+    self.build_help()
+    self.message = f"Default harness: {self.registry[name]['label']}"
+
   def toggle_keys(self):
     """Show or hide the keys panel in place of the rows."""
     self.keys = not self.keys
@@ -2568,8 +2626,7 @@ class Sidebar:
   def toggle_warmup(self):
     """FR 31: flip this run's warmup; the title line and Keys overlay follow."""
     self.warmup = not self.warmup
-    self.key_lines = keys_lines(self.key_map, self.registry, self.warmup,
-                                version=(getattr(self, "update_start", None) or {}).get("version"))
+    self.build_help()
 
   def wheel_card(self):
     """gmap-32: the wheel on the selected row cycles the bead card: fallback
@@ -2596,6 +2653,8 @@ class Sidebar:
         self.agent_key(step)
       elif self.picker is not None:
         self.picker_key(step)
+      elif self.default_key(step):
+        pass
       elif self.keys:
         pass  # The keys panel has no scrollable list.
       elif row_y >= 1 and self.top + row_y - 1 == self.index and self.wheel_card():
@@ -2608,6 +2667,10 @@ class Sidebar:
         self.agent_click(row_y)
       elif self.picker is not None:
         self.picker_click(row_y)
+      elif getattr(self, "default_choice", None) is not None:
+        choices = self.default_choice["choices"]
+        if 1 <= row_y <= len(choices):
+          self.choose_default(choices[row_y - 1])
       else:
         self.click(row_y, x)
 
@@ -2670,6 +2733,8 @@ class Sidebar:
       if self.picker
       else self.RESTORE_HELP
       if getattr(self, "restore", None)
+      else ["Up/Down or a harness key  Enter Choose  Esc Back"]
+      if getattr(self, "default_choice", None)
       else [f"{getattr(self, 'key_map', harnesses.ACTIONS)['search']}{self.query}▏ Enter keep  Esc clear"]
       if getattr(self, "searching", False)
       else self.help + (
@@ -2697,7 +2762,8 @@ class Sidebar:
       except curses.error:
         pass
 
-    if not (self.agent_choice or self.picker or getattr(self, "restore", None)):
+    if not (self.agent_choice or self.picker or getattr(self, "restore", None)
+            or getattr(self, "default_choice", None)):
       # FR 31: the title ends with the warmup toggle's effective key and state.
       keys = getattr(self, "key_map", harnesses.ACTIONS)
       view = "active" if self.active else "open" if getattr(self, "ledger", False) else "show"
@@ -2777,12 +2843,19 @@ class Sidebar:
         put(y, text, curses.A_REVERSE if top + y - 1 == restore["index"] else 0)
       if not rows:
         put(1, "Nothing to restore")
+    elif getattr(self, "default_choice", None):
+      put(0, "Default harness for new sessions", curses.A_BOLD)
+      for y, name in enumerate(self.default_choice["choices"][:body]):
+        entry = self.registry[name]
+        put(y + 1, f"{entry['key']} {entry['label']}{'*' if name == self.default_harness else ''}",
+            curses.A_REVERSE if y == self.default_choice["index"] else 0)
     elif self.keys:
       for y, line in enumerate(self.key_lines[:body], first):
         palette.draw(screen, y, keys_segments(line))
     drawn = (
       []
       if self.keys or self.picker or self.agent_choice or getattr(self, "restore", None)
+      or getattr(self, "default_choice", None)
       else self.rows[self.top : self.top + body]
     )
     if drawn:
@@ -2803,7 +2876,8 @@ class Sidebar:
           None if row.get("child") or not row.get("children")
           else row["record"]["id"] in getattr(self, "expanded", ()),
         )
-    if not (self.keys or self.picker or self.agent_choice or getattr(self, "restore", None) or self.error) and not any(
+    if not (self.keys or self.picker or self.agent_choice or getattr(self, "restore", None)
+            or getattr(self, "default_choice", None) or self.error) and not any(
       row["record"] for row in self.rows
     ):
       empty = ("No active work. a: show / open" if self.active else tracker.NONE_SELECTED)
@@ -2931,6 +3005,8 @@ class Sidebar:
       if self.picker_key(key):
         continue
       if getattr(self, "restore", None) is not None and self.restore_key(code):
+        continue
+      if self.default_key(code):
         continue
       if self.search_key(code, key if isinstance(key, str) else chr(key) if 32 <= key < 127 else ""):
         continue

@@ -7,6 +7,7 @@ never fails and reads nothing but its stdin and the calling pane's tags
 import json
 import shlex
 import subprocess
+from pathlib import Path
 
 from gmap import sessions
 
@@ -99,3 +100,9 @@ def block(executable):
       entry = {"matcher": "|".join(ASK_TOOLS), **entry}
     hooks[event] = [entry]
   return {"hooks": hooks}
+
+
+def opencode_plugin(executable):
+  """The OpenCode TUI plugin that reports through `<executable> hook <Event>`."""
+  source = Path(__file__).with_name("opencode_plugin.js").read_text(encoding="utf-8")
+  return source.replace('"@GMAP@"', json.dumps(executable))
