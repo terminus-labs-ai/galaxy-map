@@ -1866,7 +1866,7 @@ class Sidebar:
       self.message = "Starting; wait for its launch"  # FR 20: no launch before its write.
       return
     if agent is None and self.registry.get(harness, {}).get("agents"):
-      self.choose_agent(row["record"], "work", harness)
+      self.choose_agent(row["record"], "work", harness, row=row)
       return
     try:
       if "gmap:show" not in row["record"].get("labels", []):
@@ -2115,14 +2115,17 @@ class Sidebar:
     )
     self.message = ""
 
-  def choose_agent(self, record, origin, harness):
+  def choose_agent(self, record, origin, harness, row=None, restore_item=None):
     # The chooser opens on the default agent: the preferred default when
     # discovered, else the first agent in sorted order; an empty roster
     # selects nothing.  FR 15: it launches the registry entry that opened it.
+    # The row (start) or modal item (restore_submit) rides along so Enter
+    # relaunches that target, not self.selected() (gmap-202).
     agents = sessions.spectre_agents()
     index = agents.index(sessions.default_agent(agents)) if agents else 0
     self.agent_choice = dict(
-      record=record, origin=origin, index=index, harness=self.registry[harness]
+      record=record, origin=origin, index=index, harness=self.registry[harness],
+      row=row, restore_item=restore_item,
     )
     self.message = ""
 
@@ -2158,8 +2161,16 @@ class Sidebar:
       self.agent_choice = None
       if choice["origin"] == "harness":
         self.pick_harness(choice["harness"]["name"], agent)
+      elif choice.get("restore_item") is not None:
+        # gmap-202: the picked agent completes the interrupted restore
+        # submission; the launch re-enters the normal restore activation
+        # path (refresh, guards and snapshot handling all still apply)
+        # instead of start() falling back to self.selected() — None under
+        # the modal, which silently no-op'd the launch.
+        choice["restore_item"]["entry"]["agent"] = agent
+        self.restore_activate()
       else:
-        self.start(choice["harness"]["name"], agent)
+        self.start(choice["harness"]["name"], agent, choice.get("row"))
     return True
 
   def picker_key(self, key):
@@ -2462,7 +2473,7 @@ class Sidebar:
       return
     harness, agent = entry["harness"], entry.get("agent")
     if agent is None and self.registry.get(harness, {}).get("agents"):
-      self.choose_agent(record, "work", harness)  # As Sidebar.start does.
+      self.choose_agent(record, "work", harness, restore_item=item)  # As Sidebar.start does.
       return
     if row in self.rows:
       self.select(self.rows.index(row))
