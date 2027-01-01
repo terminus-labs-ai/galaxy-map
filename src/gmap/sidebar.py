@@ -17,7 +17,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
-from gmap import card, harnesses, links, mapping, sessions, tracker, update
+from gmap import card, errlog, harnesses, links, mapping, sessions, tracker, update
 
 WIDTH = 58
 GRAY = 8  # Color 8 on 16+ color terminals; A_DIM below that (FR 7).
@@ -611,6 +611,52 @@ def clipped(text, width):
       break
     result += ch
   return result
+
+
+def front_clipped(text, width):
+  """The last `width` DISPLAY CELLS of text, keeping whole characters, so a
+  slice of a path with wide glyphs stays inside the pane.  gmap-151: the
+  error row gives up its head from the front when the log path is wider than
+  the pane; clipped() would cut that row at the end and lose the path."""
+  result = ""
+  for ch in reversed(text):
+    if cells(ch) > width:
+      break
+    result = ch + result
+    width -= cells(ch)
+  return result
+
+
+def pointer_line(path, width):
+  """gmap-151 (Wanted 2): the error row for a pane `width` cells wide.
+  Returns the full intended line and the slice that reaches the screen.
+
+  1. head and flag tail go together, entirely: "see <log path>".  A head
+     chopped in place ("Refresh failed (") names neither the failure nor
+     where to read it, and "; starts disabled" with no pointer is what the
+     shipped build drew — it cut the tail at every reachable path length,
+     because the head+tail overhead (34 cells) leaves room for a path under
+     23 cells while the default path is ~30;
+  2. only then the pointer, and from the FRONT (front_clipped), so the slice
+     still ENDS at the end of the log path ("...cal/state/gmap/errors.log")
+     instead of mid-path.  The slice keeps the "see " label whenever the pane
+     has room for it; a path that is wider than the pane minus those four
+     cells is the only case that loses the label.  Step 2 reaches the slice
+     only for a log path wider than the pane (default paths are ~30 cells,
+     the pane is 57).
+
+  No ")" ever stays on screen: the drawn slice must terminate at the end of
+  the log path, and a dangling ")" would read as part of a path the log does
+  not have; the tail never rides a line whose pointer is clipped."""
+  pointer = f"see {path}"
+  text = f"Refresh failed ({pointer}); starts disabled"
+  if len(text) > width:
+    # The head goes entirely together with the flag tail: a chopped
+    # "Refresh failed (" explains nothing, and the tail never rides a line
+    # whose pointer is itself clipped (that would print "; starts disabled"
+    # without the path it points at).
+    text = pointer
+  return text, text if len(text) <= width else front_clipped(text, width)
 
 
 def pick_precheck(record, harness, agent):
@@ -1474,6 +1520,10 @@ class Sidebar:
         row["session"], row["state"] = session, state
         if reason:
           row["reason"] = reason
+      # gmap-151 (Wanted 3): this successful read — a reconcile tick, the
+      # scheduled full read as well as the tmux-only one — clears a sticky
+      # failure line; only the applied read clears (apply=False is read-only).
+      self.error = ""
       # In-place sync by record identity: the bead track may reorder
       # records between reconciliations, so the read rows arrive in a
       # different order than the held rows.  Surviving rows keep their
@@ -2825,11 +2875,17 @@ class Sidebar:
     else:
       put(height - len(footer) - 2, self.message)
     if self.error:
-      palette.draw(
-        screen,
-        height - len(footer) - 1,
-        [(f"Refresh failed: {self.error}; starts disabled", "error")],
-      )
+      # gmap-151 (Wanted 2): exactly one error row that ENDS WITH the pointer
+      # to the append-only error log.  The failure text never reached this
+      # 58-column pane intact (that truncation is the incident), so it is
+      # dropped here entirely.  The line is composed for the pane
+      # (palette.width = min(WIDTH, screen - 1)): the head and the "; starts
+      # disabled" tail ride along only while the whole line fits; from there
+      # the head goes first and the tail closes to ")"; a pointer still too
+      # wide is clipped from the FRONT by pointer_line(), so the visible
+      # slice always terminates at the log path instead of mid-path.
+      text, visible = pointer_line(errlog.log_path(), palette.width)
+      palette.draw(screen, height - len(footer) - 1, [(visible, "error")])
     for y, line in enumerate(footer, height - len(footer)):
       palette.draw(screen, y, [(line, None)] if self.confirm else footer_segments(line))
     screen.refresh()

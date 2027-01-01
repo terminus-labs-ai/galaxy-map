@@ -32,7 +32,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tests.unit.test_row_format import Screen, line
-from gmap import mapping, sessions, sidebar
+from gmap import errlog, mapping, sessions, sidebar
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 DRAIN = object()  # Script key: complete pending work, tick, until no work is pending.
@@ -354,7 +354,12 @@ class BackgroundReads(TestCase):
         self.assertEqual((self.ids(bar), self.shown_states(bar)), before,
                          "a failed background read keeps the last rows")
         self.assertIn(message, bar.error)
-        self.assertIn(message, text(screen.frames[-1]), "the error is shown")
+        # gmap-151 (Wanted 2): the frame never draws the failure text; it
+        # draws the single short error line ending with "see " + the log
+        # path (the pane is the full 58-col width, so the whole line fits).
+        frame = text(screen.frames[-1])
+        self.assertIn("see " + str(errlog.log_path()), frame, "the pointer line is shown")
+        self.assertNotIn(message, frame, "the failure text is not drawn on screen")
 
     def test_failed_background_read_keeps_rows_and_shows_error(self):
         self.failing("tracker")

@@ -9,7 +9,7 @@ import subprocess
 import threading
 import tomllib
 
-from gmap import sessions
+from gmap import errlog, sessions
 
 NONE_SELECTED = "No work selected: label records gmap:show; .gmap.yaml manifests group them (README Setup)"
 SHOWN = "open,in_progress,blocked,deferred,pinned,hooked"  # Every non-closed bd status.
@@ -44,6 +44,10 @@ def invoke(root, *args, readonly=True):
                                 capture_output=True, text=True, check=True, timeout=30)
         return json.loads(result.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        # gmap-151: the full context the 58-column error line cannot show goes
+        # to the error log (append-only, outside the tracker root); recording
+        # never raises, so the failure below is what the caller sees.
+        errlog.record_failure(root, argv, getattr(exc, "stderr", None))
         detail = getattr(exc, "stderr", None) or str(exc)
         raise ValueError(f"tracker: live {'read' if readonly else 'write'} failed: {detail.strip()}") from exc
 
