@@ -128,7 +128,8 @@ def load():
 # [quick.<name>]: one key that creates a record in a topic and starts a
 # harness on it with a prompt.  Modal actions (create in the picker, confirm
 # in the close prompt) do not hold their key on the work list.
-QUICK_FIELDS = ("key", "label", "topic", "harness", "title", "type", "assignee", "labels", "prompt")
+QUICK_FIELDS = ("key", "label", "topic", "harness", "title", "type", "assignee", "labels", "prompt",
+                "create")
 MODAL_ACTIONS = ("create", "confirm")
 
 
@@ -178,7 +179,10 @@ def _quick_entry(name, fields, registry):
   entry = dict(name=name, key=fields["key"], label=label, topic=fields["topic"],
                harness=fields["harness"], title=fields.get("title", f"New {label}"),
                type=fields.get("type", "task"), assignee=fields.get("assignee"),
-               labels=fields.get("labels", []), prompt=fields.get("prompt"))
+               labels=fields.get("labels", []), prompt=fields.get("prompt"),
+               create=fields.get("create", True))
+  if not isinstance(entry["create"], bool):
+    return None, "create must be true or false"
   for field in ("label", "topic", "title", "type"):
     if not isinstance(entry[field], str) or not entry[field].strip():
       return None, f"{field} must be a non-empty string"

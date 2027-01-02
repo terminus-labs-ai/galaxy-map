@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-from gmap import hook, links, mapping, sessions, sidebar, tracker
+from gmap import hook, links, mapping, sessions, sidebar, tracker, warmup
 
 BUSY = "controller: another start or sidebar owns this root"
 POLL = 0.05  # Seconds between the handoff's file and lock checks.
@@ -60,6 +60,28 @@ def handoff(root, link, prompt):
     return 0 if ok else 1
 
 
+def adopt(bead):
+    """Give the draft session this runs in to an existing bead, and print the
+    bead's warmup briefing, which the session started without."""
+    pane = os.environ.get("TMUX_PANE")
+    root, draft = sessions.draft_pane(pane)
+    links.find(root, bead)
+    links.check_session(root, bead)
+    record = links.label(root, bead)
+    sessions.adopt(root, draft, bead, pane)
+    print(mapping.text(f"gmap: this session is now {bead}"))
+    try:
+        settings, warnings = warmup.load()
+        brief, rendered = warmup.render(record, settings)
+    except ValueError as exc:
+        print(mapping.text(f"warmup: {exc}"), file=sys.stderr)
+        return
+    for warning in warnings + rendered:
+        print(mapping.text(warning), file=sys.stderr)
+    if brief:
+        print("\n" + brief)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="gmap")
     commands = parser.add_subparsers(dest="command")
@@ -76,6 +98,7 @@ def main():
             command.add_argument("--agent", metavar="NAME")
             # FR 31: warmup is on by default; this launches a fresh session bare.
             command.add_argument("--no-warmup", action="store_true")
+    commands.add_parser("adopt").add_argument("work_id")
     commands.add_parser("hook").add_argument("event", nargs="?", default="")
     commands.add_parser("hooks")
     # Launch links FR 2, 14: any count is accepted here so a wrong one is a
@@ -95,6 +118,9 @@ def main():
         print(json.dumps(hook.block(os.path.abspath(sys.argv[0])), indent=2))
         return 0
     try:
+        if args.command == "adopt":
+            adopt(args.work_id)
+            return 0
         prompt = None  # Launch links FR 10: only a launch link carries one.
         if args.command == "launch":
             # Launch links FR 1-5, 11-12: link, root alias, prompt, harness,

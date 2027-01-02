@@ -84,9 +84,10 @@ gmap start <work-id> --harness claude --no-warmup
 gmap open <work-id>
 gmap status <work-id>
 gmap launch <text>
+gmap adopt <work-id>
 ~~~
 
-`gmap launch` starts a bead's session from a `gmap://start/` link, from any directory; see [Launch links](#launch-links).
+`gmap launch` starts a bead's session from a `gmap://start/` link, from any directory; see [Launch links](#launch-links). `gmap adopt` runs inside a session started without a bead; see [Talk first, bead later](#talk-first-bead-later-create--false).
 
 Spectre agents are discovered from `$SR2_HOME/agents` (default `~/.sr2/agents`):
 every `*.yaml` there is an agent, named by its file stem, except `base.yaml`,
@@ -502,12 +503,44 @@ labels = ["needs-triage"]    # optional; added to the topic label, gmap:show and
 prompt = """
 Ask me what this is about, then rewrite the title and description.
 """                          # optional; at most 4000 characters
+create = true                # optional; false starts the session without a record
 ~~~
 
 The record gets the topic's label, `gmap:show`, `gmap:session` and `labels`.
 Something that sweeps the topic (a triage bot, say) can recognize records a
 session is still working on by `gmap:session`. An invalid entry, or one whose
 key is already bound to an action or a harness, is skipped with a warning.
+
+#### Talk first, bead later: `create = false`
+
+With `create = false` the key creates no record. The session starts in the
+topic's folder with the entry's prompt and no warmup briefing, and its row
+shows a draft ID such as `~new-1` with the entry's title. `type`, `assignee`
+and `labels` are not used.
+
+Once it is clear what the work is, run `gmap adopt <work-id>` inside that
+session, usually from the agent after it created or found the bead:
+
+~~~toml
+[quick.new]
+key = "+"
+topic = "inbox"
+harness = "claude"
+title = "New (no bead yet)"
+create = false
+prompt = """
+Ask me what this is about. Then create the bead, or find the open one that
+covers it, and run: gmap adopt <work-id>
+"""
+~~~
+
+`adopt` adds `gmap:show` to the bead, gives it the session and prints the
+bead's warmup briefing. The terminal and its conversation continue, and the
+selection follows to the bead's row. It fails, changing nothing, when the bead
+is closed, does not exist or already has a session.
+
+To give up, close the session with Ctrl-d; no record was created. Drafts are
+not offered for restore after a reboot, since there is no bead to restart on.
 
 ### Action-wins clash rule
 

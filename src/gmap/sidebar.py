@@ -558,6 +558,16 @@ def work_rows(root, records, folders, ledger=None, children=None):
   return rows
 
 
+def draft_row(work_id, title, folder):
+  """The row of a session without a bead; gmap:show keeps every path that
+  would select it in the tracker away from one."""
+  return dict(
+    record=dict(id=work_id, title=title, status="open", labels=["gmap:show"]),
+    folder=folder, reason="no bead yet", session=None, state=sessions.NOT_STARTED,
+    ledger=False, level1=False, children=[],
+  )
+
+
 def children_of(root):
   """tracker.children, or none when that read fails: the ▸ markers are an
   aid, and a failed read must not cost the work list."""
@@ -1003,7 +1013,9 @@ class Sidebar:
 
   def fetch_states(self, rows, warnings, synced):
     """Background read: one batched tmux read; the states apply on the loop."""
-    states = [(item[0]["record"]["id"],) + item[1:] for item in self._reconcile_rows(rows)]
+    read = self._reconcile_rows(rows)
+    states = [(item[0]["record"]["id"],) + item[1:] for item in read]
+    rows = [item[0] for item in read]
     return rows, warnings, synced, states
 
   def collect(self):
@@ -1364,6 +1376,8 @@ class Sidebar:
         self.request_read()
       return
     selected = self.selected()
+    drafts = [row for row in self.all_rows
+              if sessions.is_draft(row["record"]["id"]) and not row.get("starting")]
     if warnings is not None and synced[0] == self._synced:
       self.error = ""
       warnings = [*getattr(self, "harness_warnings", ()), *warnings]
@@ -1387,10 +1401,23 @@ class Sidebar:
           continue  # FR 20: read before the launch completed; keep starting.
         row["reason"] = start["reason"]
         del row["starting"]
+      if (row is not None and row in drafts and state == sessions.NOT_STARTED
+          and row["session"] and sessions.origin(row["session"])):
+        ended = True  # Adopted: the tracker read brings its bead's row.
+        continue
       if row is not None:
         row["session"], row["state"] = session, state
         if reason:
           row["reason"] = reason
+    names = {(row["session"] or {}).get("name") for row in self.all_rows}
+    for row in drafts:
+      name = (row["session"] or {}).get("name")
+      if (name and name not in names and row["record"]["id"] not in held
+          and not row.get("gone") and sessions.origin(row["session"])):
+        # Adopted after the tracker read, before the tmux one: its bead comes
+        # with the next read, and the selection must not move meanwhile.
+        row["gone"] = ended = True
+        self.all_rows.append(row)
     self.filter_rows(selected)
     if ended:  # The agent may have changed its bead: read the tracker.
       self.request_read()
@@ -1421,10 +1448,25 @@ class Sidebar:
     reads are routed through it row by row."""
     if sessions.status is _status:
       results = sessions.status_all(self.root, [row["record"]["id"] for row in rows])
+      rows = [*rows, *self.draft_rows(results, rows)]
       values = [results[row["record"]["id"]] for row in rows]
     else:
       values = [sessions.status(self.root, row["record"]["id"]) for row in rows]
     return [(row,) + value for row, value in zip(rows, values)]
+
+  def draft_rows(self, results, rows):
+    """Rows for the read's draft sessions that no given row covers: the
+    tracker knows none of them, so the session is their only source."""
+    held = {row["record"]["id"] for row in rows}
+    drafts = [work_id for work_id in results if sessions.is_draft(work_id) and work_id not in held]
+    folders = mapping.discover(self.root)[0] if drafts else []
+    out = []
+    for work_id in drafts:
+      entry = getattr(self, "quick", {}).get(work_id[1:].rpartition("-")[0], {})
+      cwd = (results[work_id][0] or {}).get("workspace")
+      folder = next((f for f in folders if str(Path(f["path"]).resolve()) == cwd), None)
+      out.append(draft_row(work_id, entry.get("title", "No bead yet"), folder))
+    return out
 
   def snapshot_warning(self):
     """A snapshot IO warning from the latest pane read, shown once."""
@@ -1464,6 +1506,7 @@ class Sidebar:
           self.root, tracker.selected(self.root), mapping.discover(self.root)[0]
         ))
       read = self._reconcile_rows(rows)
+      rows = [item[0] for item in read]
     except (OSError, ValueError) as exc:
       self.error = str(exc)  # Keep the last rows; existing terminals continue.
       return False
@@ -1645,6 +1688,10 @@ class Sidebar:
       for i in choices
       if selected and self.rows[i]["record"]["id"] == selected["record"]["id"]
     ]
+    if not kept and selected and sessions.is_draft(selected["record"]["id"]) and selected["session"]:
+      # An adopted draft: the selection follows its session to the bead's row.
+      kept = [i for i in choices
+              if (self.rows[i]["session"] or {}).get("name") == selected["session"]["name"]]
     self.index = None
     follow = getattr(self, "follow", True)
     if choices:
@@ -1767,7 +1814,7 @@ class Sidebar:
       # stays the final line (and final argument).
       details = details_lines(row["record"]) if row else []
       key, command = None, [*PLACEHOLDER, *details, self.placeholder]
-      if row and row["record"].get("id"):
+      if row and row["record"].get("id") and not sessions.is_draft(row["record"]["id"]):
         # The bead's card (gmap.card) in the pane, unfocused; v focuses it.
         pane = os.environ.get("TMUX_PANE")
         back = nested("select-pane", "-t", pane) if pane else ["true"]
@@ -1804,6 +1851,9 @@ class Sidebar:
     row = self.selected()
     record = record or (row and row["record"])
     if not record or not record.get("id"):
+      return
+    if sessions.is_draft(record["id"]):
+      self.message = "No bead yet; nothing to read"
       return
     pane = os.environ.get("TMUX_PANE")
     back = nested("select-pane", "-t", pane) if pane else ["true"]
@@ -1891,6 +1941,9 @@ class Sidebar:
       return
     if row["state"] == "Alive":
       self.message = "Cannot hide Alive work; wait for it to exit"
+      return
+    if sessions.is_draft(row["record"]["id"]):
+      self.message = "No bead yet; Ctrl-d closes the session"
       return
     if getattr(self, "runner", None) is not None:
       # FR 19: the row leaves the next frame; the write is queued.
@@ -2079,7 +2132,8 @@ class Sidebar:
     """[quick.<name>]: create a record in the entry's topic (its label,
     gmap:show, gmap:session, the entry's labels and assignee) and start the
     entry's harness on it with warmup and the entry's prompt.  The row shows
-    at once, selected and starting; the session takes the focus."""
+    at once, selected and starting; the session takes the focus.  With
+    create = false no record is created: the session starts as a draft."""
     entry = self.quick[name]
     if self.error:
       self.message = "Start disabled until Refresh succeeds"
@@ -2096,6 +2150,18 @@ class Sidebar:
     topic = next((f for f in folders if Path(f["path"]).resolve() == where), None)
     if topic is None:
       self.message = f"{entry['label']}: no topic folder {entry['topic']}"
+      return
+    if not entry["create"]:
+      held = [row["record"]["id"] for row in self.all_rows]
+      row = draft_row(sessions.draft_id(self.root, name, held), entry["title"], topic)
+      row.update(state="Alive", reason="starting…", starting=dict(
+        launch=(entry["harness"], None), reason=row["reason"], launched=None,
+        warmup=True, prompt=entry["prompt"]))
+      self._bead_view = None
+      self.all_rows.append(row)
+      self.filter_rows(row)
+      self.message = ""
+      self.launch_start(row)
       return
     pending = dict(id="", title=entry["title"], status="open", issue_type=entry["type"],
                    labels=tracker.create_labels(topic["label"], entry["labels"]))
