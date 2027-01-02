@@ -192,7 +192,7 @@ and icon legend.
 | a | Cycle active sessions → show (all gmap:show work) → open: first-level open beads of the whole ledger (children of a root such as an area epic, and lone beads; no roots, no subtasks), grouped by topic (named once per group, unfiled last), then by status (in progress, blocked, open, deferred), then by ID |
 | h | Hide the selected row unless its session is Alive |
 | v | Read the selected bead in the right pane (no session) |
-| / | Search by id or title across the whole ledger; Enter keeps the filter, Esc clears it |
+| / | Search by id or title across the whole ledger; Enter keeps the filter, Esc or starting a session clears it |
 | → / ← | Show or hide the selected bead's children (one level) under it: a row with children shows ▸ in the topic column's last cell, ▾ when open. Only non-closed children list, sorted by status, then ID; a child with a session shows its state. ← from a child closes its parent's list |
 | Ctrl-d | Close the selected row's tmux session after a y confirmation |
 | ? | Toggle the keys panel and icon legend |
@@ -464,7 +464,7 @@ in the same config file:
 | `confirm` | `y` | Confirm the close prompt |
 | `create` | `+` | Create a new record |
 | `warmup` | `w` | Toggle the warmup briefing for this sidebar run |
-| `view` | `v` | Read the bead in the right pane |
+| `view` | `v` | Read the bead in the right pane; a harness key there starts it (needs less 6xx) |
 | `search` | `/` | Search the ledger by id or title |
 | `restore` | `u` | Open the restore list after a reboot |
 
