@@ -162,6 +162,8 @@ def briefing(harness, record, warn=None, prompt=None, result=None):
     return entry, prompt, settings["paste_wait"]
   for warning in warnings + rendered:
     warn(warning)
+  if is_draft(record["id"]):
+    brief = ""  # No bead to brief on: gmap adopt prints its briefing.
   if prompt is not None:
     brief = f"{brief}\n\n{prompt}" if brief else prompt
   return entry, brief, settings["paste_wait"]
@@ -225,6 +227,65 @@ def identity(root, work_id):
   bead = quote(work_id, safe="-").replace(".", "%2E")
   root_hash = hashlib.sha256(str(root).encode()).hexdigest()[:12]
   return f"gmap-{bead}-{root_hash}"
+
+
+# A session started before its bead exists ([quick.*] create = false) has a draft
+# work ID, "~<entry>-<n>"; gmap adopt gives the session its bead's identity.
+DRAFT = "~"
+
+
+def is_draft(work_id):
+  return work_id.startswith(DRAFT)
+
+
+def draft_id(root, name, held=()):
+  """A free draft ID for a quick entry.  An adopted session keeps its draft's
+  scope, so the ID it started under stays taken while it lives."""
+  taken = {json.dumps(work_id) for work_id in held}
+  tags = subprocess.run(
+    command("list-panes", "-a", "-F", "#{@gmap-root}\t#{@gmap-work}\t#{@gmap-origin}"),
+    capture_output=True, text=True, check=False, timeout=10,
+  ).stdout
+  for line in tags.splitlines():
+    owner, *works = line.split("\t")
+    if owner == json.dumps(str(root)):
+      taken.update(works)
+  number = 1
+  while json.dumps(f"{DRAFT}{name}-{number}") in taken:
+    number += 1
+  return f"{DRAFT}{name}-{number}"
+
+
+def draft_pane(pane):
+  """(root, draft ID) of the draft session running in this tmux pane."""
+  tags = [tmux("show-options", "-pqv", "-t", pane, "@gmap-" + key)
+          for key in ("root", "work")] if pane else ["", ""]
+  if not all(tags):
+    raise ValueError("adopt: run it inside a gmap session")
+  root, work_id = map(json.loads, tags)
+  if not is_draft(work_id):
+    raise ValueError(f"adopt: this session already belongs to {work_id}")
+  return Path(root), work_id
+
+
+def adopt(root, draft, work_id, pane):
+  """Give a draft's session its bead's name and work tag.  One tmux command
+  list: a name already taken fails the rename and runs nothing after it."""
+  tmux(
+    "rename-session", "-t", pane, identity(root, work_id),
+    ";", "set-option", "-p", "-t", pane, "@gmap-work", json.dumps(work_id),
+    ";", "set-option", "-p", "-t", pane, "@gmap-origin", json.dumps(draft),
+  )
+
+
+def origin(session):
+  """The draft ID an adopted session started under; "" for any other session
+  and for one that is gone."""
+  try:
+    tag = tmux("show-options", "-pqv", "-t", session["pane"], "@gmap-origin")
+  except ValueError:
+    return ""
+  return json.loads(tag) if tag else ""
 
 
 def platform():
@@ -448,6 +509,7 @@ def snapshot_sync(root, rows):
       or not work_id
       or work_id == "controller"
       or work_id.startswith("\0")
+      or is_draft(work_id)  # No bead to restore it on.
       or not harnesses.NAME_RULE.match(row[4])
     ):
       continue
@@ -606,10 +668,12 @@ def cleanup(root, work_id, session, kill):
   darwin reads its candidates while the pane is alive, kills, then sweeps.
   The work's snapshot entry is dropped once the kill succeeded."""
   system = platform()
+  # An adopted session's scope and environment keep its draft's identity.
+  name = identity(root, origin(session) or work_id)
   if system == "darwin":
     pane_pid = int(session["pid"]) if session["state"] == "Alive" else None
     try:
-      candidates = owned(identity(root, work_id), pane_pid)
+      candidates = owned(name, pane_pid)
     except ValueError as exc:
       candidates = exc
   kill()
@@ -621,7 +685,7 @@ def cleanup(root, work_id, session, kill):
     suffix = ""
   if system == "linux":
     try:
-      stop_scope(scope_unit(identity(root, work_id)))
+      stop_scope(scope_unit(name))
     except ValueError as exc:
       return suffix + f"; scope stop failed: {exc}"
   elif system == "darwin":
@@ -780,9 +844,13 @@ def _session(pane, row, root, work_id):
 def work_ids(root):
   """The work IDs with an owned pane in this root, from the batched
   list-panes read (a failed read reads as no sessions); internal identities
-  are left out."""
+  and drafts, which no tracker knows, are left out."""
+  return {work for work in _works(list_panes(root), root) if not is_draft(work)}
+
+
+def _works(rows, root):
   works = set()
-  for row in list_panes(root):
+  for row in rows:
     # The tag indices (0..10) are stable; a row from a read that pre-dates
     # the agent field (11 fields) still names its root and work.
     if len(row) >= 11 and row[2] == json.dumps(str(root)):
@@ -1230,7 +1298,8 @@ def status_all(root, work_ids):
   for all work IDs at once: a work ID with no matching pane is "Not started"
   exactly as the per-row probe reports it; no per-row re-probe follows.  An
   unreachable tmux server raises ValueError once per batched read, the same
-  outcome the per-row probe reports."""
+  outcome the per-row probe reports.  The root's drafts are added to the
+  results: their sessions are the only place they exist."""
   results = {}
   rows, error = _read_panes(root)
   if error:
@@ -1238,7 +1307,8 @@ def status_all(root, work_ids):
     # once per batched read.
     raise _read_failure(error)
   shared = _occupied(rows)
-  for work_id in work_ids:
+  drafts = sorted(filter(is_draft, _works(rows, root)))
+  for work_id in dict.fromkeys([*work_ids, *drafts]):
     results[work_id] = _row_view(rows, root, work_id, shared)
   # FR 26: activity comes after the ownership pass, one visible-screen
   # capture per distinct Alive owned pane per run (a pane matched by several
