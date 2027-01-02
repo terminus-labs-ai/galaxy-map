@@ -9,6 +9,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))  # tests/ for discovery.
 from fixtures import Fixture  # noqa: E402
@@ -72,6 +73,23 @@ class WorkSearch(Fixture):
                       if r["id"] == "work-c")["labels"]
         self.assertIn("gmap:show", labels)
         self.assertIsNotNone(sessions.inspect(self.root, "work-c"))
+
+    def test_starting_a_session_clears_the_search_and_keeps_the_selection(self):
+        bar = sidebar.Sidebar(self.root, self.viewer)
+        drive(bar, "a")
+        everything = self.ids(bar)
+        frames = drive(bar, "/", *"work-b", "\n", "c")
+        self.assertIsNotNone(sessions.inspect(self.root, "work-b"))
+        self.assertEqual((bar.query, sorted(self.ids(bar))), ("", sorted(everything)))
+        self.assertEqual(bar.selected()["record"]["id"], "work-b")
+        self.assertNotIn("/work-b", frames[-1][0])
+
+    def test_a_failed_start_keeps_the_search(self):
+        bar = sidebar.Sidebar(self.root, self.viewer)
+        drive(bar, "a", "/", *"work-b", "\n")
+        with patch("gmap.sessions.launch", side_effect=ValueError("launch: nope")):
+            bar.start("claude")
+        self.assertEqual((bar.query, self.ids(bar), bar.message), ("work-b", ["work-b"], "launch: nope"))
 
     def test_a_cycles_to_the_first_level_open_view_and_back(self):
         self.records += [

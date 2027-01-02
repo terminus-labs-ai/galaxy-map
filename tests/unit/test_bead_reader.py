@@ -139,6 +139,49 @@ class BeadReader(Fixture):
         sessions.tmux("send-keys", "-t", self.viewer, "Escape", "Escape")
         self.assertTrue(self.wait(lambda: self.screen()[:len(WORK_B)] == WORK_B), self.screen())
 
+    def card_keys(self, work_id="work-b"):
+        """Open work_id's card beside a stand-in sidebar pane that echoes its input."""
+        if not sidebar.esc_quits(shutil.which("less")):
+            self.skipTest("this less cannot bind keys")
+        side = sessions.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "cat")
+        bar = self.bar()
+        self.select(bar, work_id)
+        with patch.dict("os.environ", TMUX_PANE=side, TMUX=""):
+            bar.read()
+        self.assertTrue(self.wait(lambda: "q or Esc Esc back" in "\n".join(self.screen())), self.screen())
+        return side
+
+    def test_every_harness_key_in_the_card_reaches_the_sidebar(self):
+        config = Path(self.temp.name) / "config" / "gmap"
+        config.mkdir(parents=True)
+        (config / "config.toml").write_text(
+            "[harness.claude]\n[harness.codex]\n"
+            '[harness.opencode]\ncommand = ["opencode"]\nkey = "o"\nlabel = "OpenCode"\n'
+            '[harness.semi]\ncommand = ["semi"]\nkey = ";"\nlabel = "Semi"\n'
+            '[harness.hash]\ncommand = ["hash"]\nkey = "#"\nlabel = "Hash"\n')
+        with patch.dict("os.environ", XDG_CONFIG_HOME=str(config.parent)):
+            for key in "cxo;#":
+                with self.subTest(key=key):
+                    side = self.card_keys()
+                    sessions.tmux("send-keys", "-t", self.viewer, "-H", f"{ord(key):x}")
+                    self.assertTrue(self.wait(lambda: sessions.tmux(
+                        "capture-pane", "-p", "-t", side).strip() == key),
+                        (sessions.tmux("capture-pane", "-p", "-t", side), self.screen()))
+
+    def test_q_in_the_card_sends_nothing_to_the_sidebar(self):
+        side = self.card_keys()
+        sessions.tmux("send-keys", "-t", self.viewer, "q")
+        self.assertTrue(self.wait(lambda: self.screen()[:len(WORK_B)] == WORK_B), self.screen())
+        self.assertEqual(sessions.tmux("capture-pane", "-p", "-t", side).strip(), "")
+
+    def test_the_card_of_a_row_with_a_session_binds_no_harness_key(self):
+        self.cli("start", "work-a", "--harness", "claude")
+        bar = self.bar()
+        self.select(bar, "work-a")
+        with patch.dict("os.environ", TMUX_PANE=self.viewer, TMUX=""):
+            respawns = self.respawns(bar.read)
+        self.assertNotIn("send-keys", script(respawns[0]))
+
     def test_leaving_the_picker_harness_step_closes_its_read(self):
         bar = self.bar()
         bar.open_picker()

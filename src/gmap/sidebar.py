@@ -268,12 +268,26 @@ def esc_quits(pager):
   return [] if "There is no" in probe.stdout + probe.stderr else [option]
 
 
-def reader_command(root, record, back, details, hint=""):
+def start_keys(pager, keys, pane):
+  """(less options, shell case) that hand a harness key pressed in the card to
+  the sidebar pane, which starts that harness: less quits with the key's code
+  as its status.  Nothing without a sidebar pane or a less that can bind keys."""
+  if not (keys and pane and esc_quits(pager)):
+    return [], ""
+  # Octal, so a key such as ; or # is not lesskey syntax.
+  binds = ";".join(f"\\{ord(key):03o} quit \\{ord(key):03o}" for key in keys)
+  send = " ".join(f"{ord(key)}) {shlex.join(nested('send-keys', '-t', pane, '-H', f'{ord(key):x}'))};;"
+                  for key in keys)
+  return [f"--lesskey-content={binds}"], f" case $code in {send} esac >/dev/null 2>&1;"
+
+
+def reader_command(root, record, back, details, hint="", keys=()):
   """The right pane's card of one bead (gmap.card: bd show, comments and
   history, rooted and read-only like every tracker read) in less with
   mouse-wheel scrolling; hint is its agent-session line.  On q the pane runs
   `back` (focus returns to the sidebar) and then execs `details`, passed as
-  the shell's arguments.  No session, no label, no tracker write."""
+  the shell's arguments; a harness key in `keys` leaves like q and then goes
+  to the sidebar (start_keys).  No session, no label, no tracker write."""
   pager = shutil.which("less")
   if pager is None:
     raise ValueError("read: less unavailable")
@@ -283,15 +297,16 @@ def reader_command(root, record, back, details, hint=""):
   prompt = re.sub(r"([?:.%\\])", r"\\\1", record["id"]) + " · q or Esc Esc back · / search · wheel scrolls"
   # --clear-screen paints from the top (a short card sat at the bottom);
   # --tilde leaves the rows past the end blank.
-  options = [*esc_quits(pager), "--clear-screen", "--tilde", "-R", "--mouse", "--wheel-lines=3",
+  binds, send = start_keys(pager, keys, os.environ.get("TMUX_PANE"))
+  options = [*esc_quits(pager), *binds, "--clear-screen", "--tilde", "-R", "--mouse", "--wheel-lines=3",
              "-Ps" + prompt, "-Pm" + prompt]
   render = shlex.join([sys.executable, "-m", "gmap.card", *(["--hint", hint] if hint else []),
                        *bd, "--", record["id"]])
   # The whole card is read before the pager starts: less fed a slow pipe can
   # open away from the top.
   script = (f"card=$({render} 2>&1); printf '%s\\n' \"$card\""
-            f" | {shlex.join([pager, *options])};"
-            f' {shlex.join(back)} >/dev/null 2>&1; exec "$@"')
+            f" | {shlex.join([pager, *options])};{' code=$?;' if send else ''}"
+            f' {shlex.join(back)} >/dev/null 2>&1;{send} exec "$@"')
   return ["-c", str(Path(root).resolve()), "sh", "-c", script, "gmap-card", *details]
 
 
@@ -1772,7 +1787,8 @@ class Sidebar:
         pane = os.environ.get("TMUX_PANE")
         back = nested("select-pane", "-t", pane) if pane else ["true"]
         try:
-          command = reader_command(self.root, row["record"], back, command, self.no_session_hint())
+          command = reader_command(self.root, row["record"], back, command, self.no_session_hint(),
+                                   self.start_key_list())
         except ValueError:
           pass  # No less: the plain details.
     viewing = command if row and not key else None
@@ -1808,7 +1824,7 @@ class Sidebar:
     pane = os.environ.get("TMUX_PANE")
     back = nested("select-pane", "-t", pane) if pane else ["true"]
     details = [*PLACEHOLDER, *details_lines(record), self.placeholder]
-    hint = self.no_session_hint()
+    hint, keys = self.no_session_hint(), self.start_key_list()
     session = row and record is row["record"] and row["session"]
     if session and row["state"] != sessions.UNKNOWN:
       # A row with a session: q puts its terminal back in the pane.
@@ -1816,8 +1832,9 @@ class Sidebar:
       agent = entry.get("label") or session.get("harness") or "agent"
       details, hint = nested("attach-session", "-t", session["name"]), (
         f"{agent} session: {row['state']} · q returns to it · Enter focuses it")
+      keys = ()
     try:
-      self.respawn_viewer(*reader_command(self.root, record, back, details, hint))
+      self.respawn_viewer(*reader_command(self.root, record, back, details, hint, keys))
       sessions.tmux("select-pane", "-t", self.viewer)
     except (OSError, ValueError) as exc:
       self.message = str(exc)
@@ -1833,6 +1850,10 @@ class Sidebar:
     """The card's line for a bead without an agent session."""
     choices = " · ".join(f"{e['key']} {e['label']}" for e in self.registry.values())
     return "No agent session" + (f" · start one: {choices}" if choices else "")
+
+  def start_key_list(self):
+    """The harness keys the card of a bead without a session offers."""
+    return [entry["key"] for entry in self.registry.values()]
 
   def open(self):
     if getattr(self, "_bead_view", None) is not None:
@@ -1878,6 +1899,7 @@ class Sidebar:
         self.root, row["record"], row["folder"], harness, agent, **self.warmup_off()
       ))
       row["state"] = row["session"]["state"]
+      self.query = ""  # The search found its bead: the whole list returns.
       self.filter_rows(row)
       if self.runner is not None:
         self.request_states()  # FR 13/17, B12: post-launch tmux-state read.
@@ -2062,7 +2084,7 @@ class Sidebar:
         warmup=getattr(self, "warmup", True),
       ),
     )
-    self.picker = None
+    self.picker, self.query = None, ""  # As in start: the whole list returns.
     self.all_rows = [r for r in self.all_rows if r["record"]["id"] != record["id"]]
     self.all_rows.append(row)
     self.filter_rows(row)
@@ -2104,6 +2126,7 @@ class Sidebar:
       launch=(entry["harness"], None), reason=row["reason"], launched=None,
       warmup=True, prompt=entry["prompt"]))
     self._bead_view = None
+    self.query = ""  # As in start: a kept search would hide the new row.
     self.all_rows.append(row)
     self.filter_rows(row)
     created = []

@@ -145,6 +145,12 @@ class FrontendLifecycleJourneys(Fixture):
             return work if work and work["state"] == "Alive" else None
         work = self.until(alive, "native work started")
         self.wait_output(work, "NATIVE")
+        # The start focuses the new session last; selecting a pane before
+        # that loses the focus to it again.
+        sidebar = self.living_sidebar()[0]
+        self.until(lambda: sidebar[1] + "\t0" in sessions.tmux(
+            "list-panes", "-t", sidebar[0], "-F", "#{pane_id}\t#{pane_active}").splitlines(),
+            "new session focused")
         return work
 
     def extra_window(self):
