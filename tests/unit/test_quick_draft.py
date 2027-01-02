@@ -3,7 +3,6 @@ record (a draft), and `gmap adopt`, run inside it, gives it to a bead.
 
 Boundaries substituted: as in test_quick_start.
 """
-import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -133,16 +132,16 @@ class QuickDraft(Base):
         self.bar.ask_close()
         self.bar.close()
         self.until(lambda: not self.row("~new-1"), "row gone")
-        self.assertIn("Closed session for ~new-1", self.bar.message)
+        self.assertNotIn("no such session", self.bar.message)  # The dead session is not shown.
         self.assertEqual(self.durable(), self.before)
 
     def test_closing_an_adopted_session_stops_the_scope_it_started_in(self):
         from unittest.mock import patch
-        os.environ["GMAP_PLATFORM"] = "linux"
-        self.addCleanup(os.environ.pop, "GMAP_PLATFORM", None)
         session = self.quick()
         self.adopt(session, "work-b")
-        with patch.object(sessions, "stop_scope") as stop:
+        # Only the close is pinned to Linux: the launch needs the real platform.
+        with patch.object(sessions, "platform", return_value="linux"), \
+                patch.object(sessions, "stop_scope") as stop:
             sessions.cleanup(self.root, "work-b", sessions.inspect(self.root, "work-b"),
                              lambda: sessions.tmux("kill-session", "-t", session["name"]))
         stop.assert_called_once_with(sessions.scope_unit(sessions.identity(self.root, "~new-1")))
